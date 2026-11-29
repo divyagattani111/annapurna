@@ -827,6 +827,8 @@ test("A42 issue-time account snapshot remains unchanged on reprint", async () =>
   const cookie = await authCookie(f, "owner"),
     r = await request(cookie, "documents/" + b.id),
     d = await r.json();
+  expect(typeof d.actor_initial).toBe("string");
+  expect(d.actor_initial.length).toBe(1);
   expect(d.data.issueBalance).toBe("1000.00");
   expect(await due(f)).toBe("500.00");
 });
@@ -2143,4 +2145,100 @@ test("Reversing a route receipt excludes it from inbound pending handovers and d
   expect(pendingAfter).toHaveLength(0);
   expect(dash.segments.mubashir_collections).toBe("0.00");
 });
+
+test("Day-wise ledger report and unclosed check return structured reconciliations", async () => {
+  const f = await fixture();
+  const cookie = await authCookie(f, "owner");
+  const date = businessDate();
+
+  const res = await request(cookie, `reports/day_ledger?date=${date}`);
+  expect(res.status).toBe(200);
+  const data = await res.json();
+
+  expect(data.date).toBe(date);
+  expect(typeof data.is_closed).toBe("boolean");
+  expect(data.cash_summary).toBeDefined();
+  expect(data.cash_summary.opening).toBeDefined();
+  expect(data.cash_summary.expected).toBeDefined();
+  expect(data.collections_summary).toBeDefined();
+  expect(data.collections_summary.cigarettes_cash).toBeDefined();
+  expect(data.collections_summary.foods_cash).toBeDefined();
+  expect(data.collections_summary.sony_cash).toBeDefined();
+  expect(data.outflows_summary).toBeDefined();
+  expect(data.sales_summary).toBeDefined();
+  expect(data.accounts_summary).toBeDefined();
+  expect(Array.isArray(data.accounts_summary)).toBe(true);
+  expect(data.integrity).toBeDefined();
+  expect(data.integrity.balanced).toBe(true);
+
+  const unclosedRes = await request(cookie, "reports/unclosed_check");
+  expect(unclosedRes.status).toBe(200);
+  const unclosedData = await unclosedRes.json();
+  expect(typeof unclosedData.has_unclosed).toBe("boolean");
+});
+
+test("Online transactions verification report and batch recheck workflow", async () => {
+  const f = await fixture();
+  const cookie = await authCookie(f, "owner");
+  const testDate = businessDate();
+
+  // Create an online receipt document
+  const recRes = await request(cookie, "commands/receipt", {
+    date: testDate,
+    salesmanId: f.s1,
+    amount: "1500.00",
+    accountId: f.bank,
+    method: "online",
+    actualDate: testDate,
+    reference: "UPI test #12345",
+  });
+  expect(recRes.status).toBe(201);
+  const recDoc = (await recRes.json()) as { id: string };
+  const docId = recDoc.id;
+
+  // Query pending online verification report
+  const repRes = await request(cookie, `reports/online_verification?from=${testDate}&to=${testDate}&status=pending`);
+  expect(repRes.status).toBe(200);
+  const repData = (await repRes.json()) as { rows: any[] };
+  const found = repData.rows.find((r: any) => r.id === docId);
+  expect(found).toBeDefined();
+  expect(found.amount).toBe("1500.00");
+  expect(found.rechecked).toBe(false);
+
+  // Mark rechecked via batch recheck endpoint
+  const batchRes = await request(cookie, "online-transactions/batch-recheck", {
+    documentIds: [docId],
+    recheck: true,
+  });
+  expect(batchRes.status).toBe(200);
+  const batchData = (await batchRes.json()) as { success: boolean; count: number };
+  expect(batchData.success).toBe(true);
+  expect(batchData.count).toBe(1);
+
+  // Check pending report again: should no longer appear in pending!
+  const pendingAfter = await request(cookie, `reports/online_verification?from=${testDate}&to=${testDate}&status=pending`);
+  const pendingDataAfter = (await pendingAfter.json()) as { rows: any[] };
+  expect(pendingDataAfter.rows.some((r: any) => r.id === docId)).toBe(false);
+
+  // Check rechecked report: should now appear in rechecked!
+  const recheckedAfter = await request(cookie, `reports/online_verification?from=${testDate}&to=${testDate}&status=rechecked`);
+  const recheckedDataAfter = (await recheckedAfter.json()) as { rows: any[] };
+  const foundRechecked = recheckedDataAfter.rows.find((r: any) => r.id === docId);
+  expect(foundRechecked).toBeDefined();
+  expect(foundRechecked.rechecked).toBe(true);
+
+  // Test Undo: move back to pending
+  const undoRes = await request(cookie, "online-transactions/batch-recheck", {
+    documentIds: [docId],
+    recheck: false,
+  });
+  expect(undoRes.status).toBe(200);
+
+  // Check pending report once more: should be back in pending!
+  const pendingUndo = await request(cookie, `reports/online_verification?from=${testDate}&to=${testDate}&status=pending`);
+  const pendingDataUndo = (await pendingUndo.json()) as { rows: any[] };
+  expect(pendingDataUndo.rows.some((r: any) => r.id === docId)).toBe(true);
+});
+
+
 

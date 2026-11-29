@@ -34,7 +34,7 @@ import {
   encodeCsvRows,
 } from "@ledger/contracts";
 import { api } from "../api";
-import { Button, Table, DocLink, Empty, Field } from "../components/ui";
+import { Button, Table, DocLink, Empty, Field, ActorBadge } from "../components/ui";
 import {
   D, str, arr, rupees, formatCents, parseCents, parseMoneyNumber,
   formatBilledCaption, dateLabel, timeOnlyLabel, formatDateTime, type Row,
@@ -65,7 +65,7 @@ function buildWhatsAppMessage(d: Row, businessName: string): string {
 
   const kind = str(d.kind);
   const number = str(d.number);
-  const dateStr = str(d.business_date).split("T")[0];
+  const dateStr = dateLabel(d.business_date);
 
   const kindLabel: Record<string, string> = {
     bill: "📋 Bill / Invoice",
@@ -146,7 +146,7 @@ function buildWhatsAppMessage(d: Row, businessName: string): string {
     if (openClaims.length > 0) {
       lines.push(`*Open Online Claims:*`);
       for (const oc of openClaims) {
-        lines.push(`  • ${str(oc.actual_date)}: ₹${str(oc.amount)} (${str(oc.reference || "Online")})`);
+        lines.push(`  • ${dateLabel(oc.actual_date)}: ₹${str(oc.amount)} (${str(oc.reference || "Online")})`);
       }
     }
     if (d.settlement) lines.push(`Settlement status: ${str(d.settlement)}`);
@@ -2107,8 +2107,9 @@ function DocumentRecordDetail({
                             ? "Staff Advance Voucher"
                             : "Expense Voucher"}
                     </div>
-                    <div style={{ fontSize: 13, fontWeight: 700, color: "#1e293b" }}>
-                      Voucher #: {str(d.number)}
+                    <div style={{ fontSize: 13, fontWeight: 700, color: "#1e293b", display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <span>Voucher #: {str(d.number)}</span>
+                      <ActorBadge initial={str(d.actor_initial)} email={str(d.actor_email)} />
                     </div>
                     <div style={{ fontSize: 12, color: "#64748b" }}>
                       Date: <b>{dateLabel(d.business_date)}</b>
@@ -2327,8 +2328,9 @@ function DocumentRecordDetail({
               <p className="small muted">
                 {str((data?.businessProfile as Row | undefined)?.address)}
               </p>
-              <h2>
-                {d.kind === "return" ? `Sales Return ${str(d.number)}` : str(d.number)}{" "}
+              <h2 style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <span>{d.kind === "return" ? `Sales Return ${str(d.number)}` : str(d.number)}</span>
+                <ActorBadge initial={str(d.actor_initial)} email={str(d.actor_email)} />
                 {Boolean(d.reversed) && (
                   <span className="badge">
                     Reversed
@@ -2649,7 +2651,7 @@ function DocumentRecordDetail({
                         {claims.map((c) => (
                           <div key={str(c.id)} style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "#78350f", background: "#fef3c7", padding: "6px 10px", borderRadius: 4 }}>
                             <span>
-                              • {str(c.actual_date)} — Ref: <b>{str(c.reference || "Online Transfer")}</b>
+                              • {dateLabel(c.actual_date)} — Ref: <b>{str(c.reference || "Online Transfer")}</b>
                             </span>
                             <b>{rupees(c.amount)}</b>
                           </div>

@@ -27,6 +27,7 @@ import {
   balance,
   customerBalance,
   type Actor,
+  type Row,
 } from "./engine";
 import {
   businessDate,
@@ -106,6 +107,9 @@ app.get("/api/v1/public/documents/:id", async (c) => {
   const [d] = await rows(
     db,
     sql`select d.*,
+      u.email as actor_email,
+      u.name as actor_name,
+      upper(substring(coalesce(u.email, u.name, 'U') from 1 for 1)) as actor_initial,
       o.name business_name,
       o.setup business_setup,
       s.name salesman_name,
@@ -119,6 +123,7 @@ app.get("/api/v1/public/documents/:id", async (c) => {
       (select orig.number from documents orig where orig.id=d.reverses and orig.org=d.org limit 1) original_number
     from documents d
     join organizations o on o.id = d.org
+    left join "user" u on u.id = d.actor
     left join salesmen s on s.id = d.salesman_id and s.org = d.org
     left join foods_salesmen fs on fs.id = case when (d.data->>'foodsSalesmanId') ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then (d.data->>'foodsSalesmanId')::uuid else null end and fs.org = d.org
     left join employees e on e.id = case when (d.data->>'employeeId') ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then (d.data->>'employeeId')::uuid else null end and e.org = d.org
@@ -170,7 +175,7 @@ app.use("/api/v1/*", async (c, next) => {
   ensure(session, "Please sign in", "UNAUTHORIZED", 401);
   const [m] = await rows<{
     org: string;
-    role: "owner" | "manager" | "salesman";
+    role: "owner" | "manager";
     active: boolean;
     capabilities: Record<string, boolean>;
   }>(
@@ -179,36 +184,8 @@ app.use("/api/v1/*", async (c, next) => {
   );
   ensure(m?.active, "Access revoked", "FORBIDDEN", 403);
   const salesmanId =
-    m?.role === "salesman"
-      ? (m.capabilities as unknown as Record<string, unknown>)?.salesmanId as string | undefined
-      : undefined;
-  // Salesman-role users may only access their own read-only data
-  if (m?.role === "salesman") {
-    const path = c.req.path;
-    const allowed =
-      path === "/api/v1/me" ||
-      path === "/api/v1/masters" ||
-      path.startsWith("/api/v1/statements/");
-    ensure(allowed, "Access restricted", "FORBIDDEN", 403);
-    // Only allow GET for salesman role
-    ensure(
-      ["GET", "HEAD"].includes(c.req.method),
-      "Read-only access",
-      "FORBIDDEN",
-      403,
-    );
-    // Restrict salesman statement to own account only
-    if (path.startsWith("/api/v1/statements/")) {
-      const urlSalesmanId = path.split("/")[4];
-      ensure(
-        urlSalesmanId === salesmanId,
-        "Access restricted to own account",
-        "FORBIDDEN",
-        403,
-      );
-    }
-  }
-  c.set("actor", { id: session.user.id, ...m, salesmanId });
+    (m.capabilities as unknown as Record<string, unknown>)?.salesmanId as string | undefined;
+  c.set("actor", { id: session.user.id, ...m, salesmanId, email: session.user.email });
   await next();
 });
 app.get("/api/v1/me", async (c) => {
@@ -867,6 +844,9 @@ app.get("/api/v1/documents", async (c) => {
     sql`
       select 
         d.*,
+        u.email as actor_email,
+        u.name as actor_name,
+        upper(substring(coalesce(u.email, u.name, 'U') from 1 for 1)) as actor_initial,
         coalesce(
           s.name, 
           d.data->>'foodsSalesman', 
@@ -918,6 +898,7 @@ app.get("/api/v1/documents", async (c) => {
         coalesce(qty.total_quantity, 0)::text total_quantity,
         coalesce(qty.lines_count, 0)::int lines_count
       from documents d 
+      left join "user" u on u.id = d.actor
       left join salesmen s on s.id=d.salesman_id 
       left join money_accounts src_acc on src_acc.org = d.org and src_acc.id::text = coalesce(d.data->>'sourceId', d.data->>'sourceAccountId')
       left join money_accounts dest_acc on dest_acc.org = d.org and dest_acc.id::text = coalesce(d.data->>'destinationId', d.data->>'accountId') 
@@ -984,6 +965,9 @@ app.get("/api/v1/documents/:id", async (c) =>
     const [d] = await rows(
       t,
       sql`select d.*,
+        u.email as actor_email,
+        u.name as actor_name,
+        upper(substring(coalesce(u.email, u.name, 'U') from 1 for 1)) as actor_initial,
         coalesce(s.phone, s.details->>'phone') salesman_phone,
         fs.phone foods_salesman_phone,
         e.phone employee_phone,
@@ -1021,6 +1005,7 @@ app.get("/api/v1/documents/:id", async (c) =>
           else false 
         end returned
       from documents d
+      left join "user" u on u.id = d.actor
       left join salesmen s on s.id = d.salesman_id and s.org = d.org
       left join foods_salesmen fs on fs.id = case when (d.data->>'foodsSalesmanId') ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then (d.data->>'foodsSalesmanId')::uuid else null end and fs.org = d.org
       left join employees e on e.id = case when (d.data->>'employeeId') ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then (d.data->>'employeeId')::uuid else null end and e.org = d.org
@@ -1222,7 +1207,7 @@ app.get("/api/v1/statements/:id", async (c) =>
     );
     const result = await rows(
       t,
-      sql`select d.id,d.number,d.kind,d.business_date::text date,d.created_at::text created_at,d.actual_date::text actual_date,d.data,sum(j.debit)::text debit,sum(j.credit)::text credit from documents d join journal j on j.document_id=d.id where j.org=${a.org} and j.account=${"trade:" + salesmanId} and d.business_date between ${from} and ${to} group by d.id order by d.business_date,d.created_at,d.id limit 1001`,
+      sql`select d.id,d.number,d.kind,d.business_date::text date,d.created_at::text created_at,d.actual_date::text actual_date,d.data,sum(j.debit)::text debit,sum(j.credit)::text credit,u.email as actor_email,upper(substring(coalesce(u.email, u.name, 'U') from 1 for 1)) as actor_initial from documents d join journal j on j.document_id=d.id left join "user" u on u.id=d.actor where j.org=${a.org} and j.account=${"trade:" + salesmanId} and d.business_date between ${from} and ${to} group by d.id, u.email, u.name order by d.business_date,d.created_at,d.id limit 1001`,
     );
     ensure(
       result.length <= 1000,
@@ -3028,6 +3013,601 @@ app.post("/api/v1/requests/:id/approve", async (c) => {
   );
   return c.json(result);
 });
+
+app.get("/api/v1/reports/unclosed_check", async (c) => {
+  const a = c.get("actor");
+  const today = businessDate();
+
+  // Find the most recent date before today that had transactions but is not closed
+  const unclosed = await rows<{ date: string; doc_count: string }>(
+    db,
+    sql`select d.business_date::text as date, count(distinct d.id)::text as doc_count
+        from documents d
+        left join periods p on p.org = d.org and p.date = d.business_date and p.closed = true
+        where d.org = ${a.org}
+          and d.business_date < ${today}::date
+          and p.id is null
+        group by d.business_date
+        having count(distinct d.id) > 0
+        order by d.business_date desc
+        limit 1`,
+  );
+
+  if (!unclosed.length) {
+    return c.json({ has_unclosed: false });
+  }
+
+  const unclosedDate = unclosed[0].date;
+  const docCount = Number(unclosed[0].doc_count);
+
+  const [cashBalance] = await rows<{ expected_cash: string }>(
+    db,
+    sql`select coalesce(sum(j.debit - j.credit), 0)::numeric(18,2)::text as expected_cash
+        from journal j
+        join documents d on d.id = j.document_id and d.org = j.org
+        join money_accounts m on j.account = 'money:' || m.id::text and m.org = j.org
+        where j.org = ${a.org}
+          and m.type = 'cash'
+          and (m.name not ilike '%mudhasir%' and m.name not ilike '%mubashir%')
+          and d.business_date <= ${unclosedDate}::date`,
+  );
+
+  return c.json({
+    has_unclosed: true,
+    unclosed_date: unclosedDate,
+    doc_count: docCount,
+    expected_cash: cashBalance?.expected_cash ?? "0.00",
+  });
+});
+
+app.get("/api/v1/reports/day_ledger", async (c) => {
+  const a = c.get("actor");
+  const date = dateSchema.parse(c.req.query("date") ?? businessDate());
+
+  // Check period close status
+  const [period] = await rows<{ closed: boolean }>(
+    db,
+    sql`select closed from periods where org = ${a.org} and date = ${date} and closed = true`,
+  );
+  const isClosed = !!period?.closed;
+
+  // Closes records if closed
+  const closeRecords = await rows<{
+    id: string;
+    account_id: string;
+    account_name: string;
+    expected: string;
+    counted: string;
+    difference: string;
+    reason: string;
+    created_at: string;
+    state: string;
+  }>(
+    db,
+    sql`select c.id, c.account_id, m.name as account_name, c.expected::text, c.counted::text, c.difference::text, c.reason, c.created_at::text, c.state
+        from closes c
+        join money_accounts m on m.id = c.account_id and m.org = c.org
+        where c.org = ${a.org} and c.date = ${date} and c.state = 'closed'
+        order by c.created_at desc`,
+  );
+
+  // 1. Opening Cash (sum of debit - credit on physical cash accounts before date)
+  const [openingCashRow] = await rows<{ opening_cash: string }>(
+    db,
+    sql`select coalesce(sum(j.debit - j.credit), 0)::numeric(18,2)::text as opening_cash
+        from journal j
+        join documents d on d.id = j.document_id and d.org = j.org
+        join money_accounts m on j.account = 'money:' || m.id::text and m.org = j.org
+        where j.org = ${a.org}
+          and m.type = 'cash'
+          and (m.name not ilike '%mudhasir%' and m.name not ilike '%mubashir%')
+          and d.business_date < ${date}::date`,
+  );
+  const openingCash = openingCashRow?.opening_cash ?? "0.00";
+
+  // 2. Physical Cash movements on date
+  const cashMovements = await rows<{
+    id: string;
+    no: string;
+    date: string;
+    created_at: string;
+    kind: string;
+    salesman_id: string | null;
+    salesman_name: string | null;
+    amount: string;
+    data: Row;
+    debit: string;
+    credit: string;
+    account_id: string;
+    account_name: string;
+  }>(
+    db,
+    sql`select 
+          d.id,
+          d.number as "no",
+          d.business_date::text as "date",
+          d.created_at::text as "created_at",
+          d.kind,
+          d.salesman_id,
+          s.name as "salesman_name",
+          d.amount::numeric(18,2)::text as "amount",
+          d.data,
+          j.debit::numeric(18,2)::text as "debit",
+          j.credit::numeric(18,2)::text as "credit",
+          m.id as "account_id",
+          m.name as "account_name"
+        from journal j
+        join documents d on d.id = j.document_id and d.org = j.org
+        join money_accounts m on j.account = 'money:' || m.id::text and m.org = j.org
+        left join salesmen s on s.id = d.salesman_id and s.org = d.org
+        where j.org = ${a.org}
+          and m.type = 'cash'
+          and (m.name not ilike '%mudhasir%' and m.name not ilike '%mubashir%')
+          and d.business_date = ${date}::date
+        order by d.created_at asc`,
+  );
+
+  // 3. Online/Bank Inflows for the date (excluding voided/reversed documents)
+  const onlineMovements = await rows<{
+    id: string;
+    no: string;
+    date: string;
+    created_at: string;
+    kind: string;
+    salesman_id: string | null;
+    salesman_name: string | null;
+    amount: string;
+    data: Row;
+    division: string;
+    party: string;
+    note: string;
+  }>(
+    db,
+    sql`select 
+          d.id,
+          d.number as "no",
+          d.business_date::text as "date",
+          d.created_at::text as "created_at",
+          d.kind,
+          d.salesman_id,
+          s.name as "salesman_name",
+          d.amount::numeric(18,2)::text as "amount",
+          d.data,
+          case 
+            when d.kind = 'foods_receipt' then 'Foods'
+            when d.kind = 'sony_receipt' then 'Sony'
+            when d.kind in ('receipt', 'identify') then 'Cigarettes'
+            else 'Others'
+          end as division,
+          case
+            when d.kind = 'foods_receipt' then coalesce(d.data->>'foodsSalesman', 'Foods')
+            when d.kind = 'sony_receipt' then coalesce('Sony (' || (d.data->>'area') || ')', 'Sony Collection')
+            when d.kind in ('receipt', 'identify') then coalesce(s.name, d.data->>'salesmanName', 'Salesman')
+            else coalesce(d.data->>'counterparty', 'Other')
+          end as party,
+          coalesce(d.data->>'reference', d.data->>'note', 'Online collection') as note
+        from documents d
+        left join "user" u on u.id = d.actor
+        left join salesmen s on s.id = d.salesman_id and s.org = d.org
+        where d.org = ${a.org}
+          and d.business_date = ${date}::date
+          and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id)
+          and (
+            (d.kind in ('receipt', 'identify') and (coalesce(d.data->>'method', 'cash') = 'online' or d.kind = 'identify'))
+            or (d.kind = 'foods_receipt' and (coalesce(d.data->>'method', '') = 'online' or coalesce((d.data->>'bankAmount')::numeric, 0) > 0))
+            or (d.kind = 'sony_receipt' and (coalesce(d.data->>'method', '') = 'online' or coalesce((d.data->>'bankAmount')::numeric, 0) > 0))
+          )
+        order by d.created_at asc`,
+  );
+
+  // 4. Sales & returns movements (excluding voided/reversed documents)
+  const billMovements = await rows<{
+    id: string;
+    no: string;
+    kind: string;
+    salesman_id: string | null;
+    salesman_name: string | null;
+    amount: string;
+    data: Row;
+  }>(
+    db,
+    sql`select 
+          d.id,
+          d.number as "no",
+          d.kind,
+          d.salesman_id,
+          s.name as "salesman_name",
+          d.amount::numeric(18,2)::text as "amount",
+          d.data
+        from documents d
+        left join "user" u on u.id = d.actor
+        left join salesmen s on s.id = d.salesman_id and s.org = d.org
+        where d.org = ${a.org}
+          and d.business_date = ${date}::date
+          and d.kind in ('bill', 'return')
+          and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id)
+        order by d.created_at asc`,
+  );
+
+  // 5. Salesmen daily ledger
+  const salesmenLedger = await rows<{
+    salesman_id: string;
+    salesman_name: string;
+    salesman_code: string;
+    opening_due: string;
+    billed_today: string;
+    returned_today: string;
+    cash_collected: string;
+    online_collected: string;
+    closing_due: string;
+  }>(
+    db,
+    sql`select 
+          s.id as salesman_id,
+          s.name as salesman_name,
+          s.code as salesman_code,
+          coalesce(sum(j.debit - j.credit) filter(where d.business_date < ${date}::date), 0)::numeric(18,2)::text as opening_due,
+          coalesce(sum(j.debit) filter(where d.business_date = ${date}::date and d.kind = 'bill' and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id)), 0)::numeric(18,2)::text as billed_today,
+          coalesce(sum(j.credit) filter(where d.business_date = ${date}::date and d.kind = 'return' and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id)), 0)::numeric(18,2)::text as returned_today,
+          coalesce(sum(j.credit) filter(where d.business_date = ${date}::date and d.kind in ('receipt', 'identify') and coalesce(d.data->>'method', 'cash') = 'cash'), 0)::numeric(18,2)::text as cash_collected,
+          coalesce(sum(j.credit) filter(where d.business_date = ${date}::date and d.kind in ('receipt', 'identify') and (coalesce(d.data->>'method', 'cash') = 'online' or d.kind = 'identify')), 0)::numeric(18,2)::text as online_collected,
+          coalesce(sum(j.debit - j.credit) filter(where d.business_date <= ${date}::date), 0)::numeric(18,2)::text as closing_due
+        from salesmen s
+        left join journal j on j.org = s.org and j.account = 'trade:' || s.id::text
+        left join documents d on d.id = j.document_id and d.org = s.org
+        where s.org = ${a.org}
+        group by s.id, s.name, s.code
+        having 
+          coalesce(sum(j.debit - j.credit) filter(where d.business_date <= ${date}::date), 0) != 0
+          or coalesce(sum(j.debit) filter(where d.business_date = ${date}::date), 0) != 0
+          or coalesce(sum(j.credit) filter(where d.business_date = ${date}::date), 0) != 0
+        order by s.code`,
+  );
+
+  // 6. Active physical cash accounts with individual balances as of date
+  const activeCashAccounts = await rows<{
+    id: string;
+    name: string;
+    holder: string;
+  }>(
+    db,
+    sql`select id, name, holder from money_accounts where org = ${a.org} and type = 'cash' and active = true and (name not ilike '%mudhasir%' and name not ilike '%mubashir%') order by name`,
+  );
+
+  const accountsSummary = await Promise.all(
+    activeCashAccounts.map(async (acc) => {
+      const [balRow] = await rows<{ bal: string }>(
+        db,
+        sql`select coalesce(sum(j.debit - j.credit), 0)::numeric(18,2)::text as bal
+            from journal j
+            join documents d on d.id = j.document_id and d.org = j.org
+            where j.org = ${a.org}
+              and j.account = 'money:' || ${acc.id}::text
+              and d.business_date <= ${date}::date`,
+      );
+      const closeRec = closeRecords.find((c) => c.account_id === acc.id);
+      return {
+        account_id: acc.id,
+        account_name: acc.name,
+        holder: acc.holder,
+        expected: balRow?.bal ?? "0.00",
+        counted: closeRec ? closeRec.counted : null,
+        difference: closeRec ? closeRec.difference : null,
+        reason: closeRec ? closeRec.reason : null,
+      };
+    }),
+  );
+
+  // 7. Double-entry integrity check for date
+  const [integrityRow] = await rows<{
+    doc_count: string;
+    total_debits: string;
+    total_credits: string;
+    diff: string;
+  }>(
+    db,
+    sql`select 
+          count(distinct d.id)::text as doc_count,
+          coalesce(sum(j.debit), 0)::numeric(18,2)::text as total_debits,
+          coalesce(sum(j.credit), 0)::numeric(18,2)::text as total_credits,
+          coalesce(sum(j.debit - j.credit), 0)::numeric(18,2)::text as diff
+        from documents d
+        join journal j on j.document_id = d.id and j.org = d.org
+        where d.org = ${a.org} and d.business_date = ${date}::date`,
+  );
+
+  // Classify cash inflows
+  let cigCashIn = new Decimal(0);
+  let foodsCashIn = new Decimal(0);
+  let sonyCashIn = new Decimal(0);
+  let otherCashIn = new Decimal(0);
+
+  // Classify cash outflows
+  let expensesCashOut = new Decimal(0);
+  let salariesCashOut = new Decimal(0);
+  let depositsCashOut = new Decimal(0);
+  let refundsCashOut = new Decimal(0);
+  let otherCashOut = new Decimal(0);
+
+  const inflowItems: Array<{
+    id: string;
+    no: string;
+    time: string;
+    division: "Cigarettes" | "Foods" | "Sony" | "Others";
+    method: "cash" | "online";
+    party: string;
+    amount: string;
+    note: string;
+  }> = [];
+
+  const outflowItems: Array<{
+    id: string;
+    no: string;
+    time: string;
+    category: "expense" | "salary" | "deposit" | "refund" | "other";
+    party: string;
+    amount: string;
+    note: string;
+  }> = [];
+
+  for (const m of cashMovements) {
+    const debit = new Decimal(m.debit);
+    const credit = new Decimal(m.credit);
+    const time = m.created_at ? m.created_at.slice(11, 16) : "--:--";
+    const note = String(m.data?.note ?? m.data?.reference ?? m.data?.category ?? m.data?.reason ?? "");
+
+    if (debit.gt(0)) {
+      let division: "Cigarettes" | "Foods" | "Sony" | "Others" = "Cigarettes";
+      let party = m.salesman_name ?? "Counter cash";
+
+      const isHandover =
+        m.data?.isHandoverConfirmation === true ||
+        m.data?.isHandoverConfirmation === "true" ||
+        (typeof m.data?.reference === "string" && m.data.reference.includes("Cash handover confirmed")) ||
+        (m.kind === "transfer" && (m.salesman_id || m.data?.salesmanId));
+
+      if (isHandover) {
+        division = "Cigarettes";
+        party = m.salesman_name ?? String(m.data?.salesmanName ?? "Salesman Cash Handover");
+        cigCashIn = cigCashIn.plus(debit);
+      } else if (m.kind === "foods_receipt" || m.data?.foodsSalesman) {
+        division = "Foods";
+        party = String(m.data?.foodsSalesman ?? "Foods Collection");
+        foodsCashIn = foodsCashIn.plus(debit);
+      } else if (m.kind === "sony_receipt" || m.data?.area) {
+        division = "Sony";
+        party = "Sony (" + String(m.data?.area ?? "Collection") + ")";
+        sonyCashIn = sonyCashIn.plus(debit);
+      } else if (m.kind === "receipt" || m.kind === "bill") {
+        division = "Cigarettes";
+        party = m.salesman_name ?? "Salesman cash";
+        cigCashIn = cigCashIn.plus(debit);
+      } else {
+        division = "Others";
+        party = String(m.data?.counterparty ?? m.data?.employeeName ?? m.kind);
+        otherCashIn = otherCashIn.plus(debit);
+      }
+
+      inflowItems.push({
+        id: m.id,
+        no: m.no,
+        time,
+        division,
+        method: "cash",
+        party,
+        amount: debit.toFixed(2),
+        note,
+      });
+    }
+
+    if (credit.gt(0)) {
+      let category: "expense" | "salary" | "deposit" | "refund" | "other" = "other";
+      let party = "General";
+
+      if (m.kind === "expense") {
+        category = "expense";
+        party = String(m.data?.category ?? m.data?.payee ?? "Expense");
+        expensesCashOut = expensesCashOut.plus(credit);
+      } else if (m.kind === "salary") {
+        category = "salary";
+        party = String(m.data?.payee ?? m.data?.employeeName ?? "Staff wage");
+        salariesCashOut = salariesCashOut.plus(credit);
+      } else if (m.kind === "deposit") {
+        category = "deposit";
+        party = "Deposit to bank";
+        depositsCashOut = depositsCashOut.plus(credit);
+      } else if (m.kind === "refund" || m.kind === "return") {
+        category = "refund";
+        party = m.salesman_name ?? "Customer refund";
+        refundsCashOut = refundsCashOut.plus(credit);
+      } else {
+        category = "other";
+        party = m.kind === "reversal" ? (m.salesman_name ? `${m.salesman_name} (Reversal)` : "Reversal") : String(m.data?.counterparty ?? m.kind);
+        otherCashOut = otherCashOut.plus(credit);
+      }
+
+      outflowItems.push({
+        id: m.id,
+        no: m.no,
+        time,
+        category,
+        party,
+        amount: credit.toFixed(2),
+        note,
+      });
+    }
+  }
+
+  // Also append online inflows
+  let cigOnlineIn = new Decimal(0);
+  let foodsOnlineIn = new Decimal(0);
+  let sonyOnlineIn = new Decimal(0);
+  let otherOnlineIn = new Decimal(0);
+
+  for (const om of onlineMovements) {
+    const amt = new Decimal(om.amount);
+    const div = om.division as "Cigarettes" | "Foods" | "Sony" | "Others";
+    if (div === "Cigarettes") cigOnlineIn = cigOnlineIn.plus(amt);
+    else if (div === "Foods") foodsOnlineIn = foodsOnlineIn.plus(amt);
+    else if (div === "Sony") sonyOnlineIn = sonyOnlineIn.plus(amt);
+    else otherOnlineIn = otherOnlineIn.plus(amt);
+
+    inflowItems.push({
+      id: om.id,
+      no: om.no,
+      time: om.created_at ? om.created_at.slice(11, 16) : "--:--",
+      division: div,
+      method: "online",
+      party: om.party,
+      amount: amt.toFixed(2),
+      note: om.note,
+    });
+  }
+
+  // Also query bank outflows (expenses/salaries paid directly via bank/online)
+  const bankOutflowMovements = await rows<{
+    id: string;
+    no: string;
+    date: string;
+    created_at: string;
+    kind: string;
+    salesman_id: string | null;
+    salesman_name: string | null;
+    amount: string;
+    data: Row;
+    credit: string;
+    account_id: string;
+    account_name: string;
+  }>(
+    db,
+    sql`select 
+          d.id,
+          d.number as "no",
+          d.business_date::text as "date",
+          d.created_at::text as "created_at",
+          d.kind,
+          d.salesman_id,
+          s.name as "salesman_name",
+          d.amount::numeric(18,2)::text as "amount",
+          d.data,
+          j.credit::numeric(18,2)::text as "credit",
+          m.id as "account_id",
+          m.name as "account_name"
+        from journal j
+        join documents d on d.id = j.document_id and d.org = j.org
+        join money_accounts m on j.account = 'money:' || m.id::text and m.org = j.org
+        left join salesmen s on s.id = d.salesman_id and s.org = d.org
+        where j.org = ${a.org}
+          and m.type = 'bank'
+          and j.credit > 0
+          and d.kind not in ('deposit', 'transfer')
+          and d.business_date = ${date}::date
+          and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id)
+        order by d.created_at asc`,
+  );
+
+  let expensesBankOut = new Decimal(0);
+  let salariesBankOut = new Decimal(0);
+
+  for (const bm of bankOutflowMovements) {
+    const credit = new Decimal(bm.credit);
+    const time = bm.created_at ? bm.created_at.slice(11, 16) : "--:--";
+    const note = String(bm.data?.note ?? bm.data?.reference ?? bm.data?.category ?? bm.data?.reason ?? "");
+    let category: "expense" | "salary" | "deposit" | "refund" | "other" = "other";
+    let party = bm.account_name;
+
+    if (bm.kind === "expense") {
+      category = "expense";
+      party = String(bm.data?.category ?? bm.data?.payee ?? bm.account_name);
+      expensesBankOut = expensesBankOut.plus(credit);
+    } else if (bm.kind === "salary") {
+      category = "salary";
+      party = String(bm.data?.payee ?? bm.data?.employeeName ?? "Staff wage");
+      salariesBankOut = salariesBankOut.plus(credit);
+    }
+
+    outflowItems.push({
+      id: bm.id,
+      no: bm.no,
+      time,
+      category,
+      party,
+      amount: credit.toFixed(2),
+      note: `${bm.account_name}${note ? ` · ${note}` : ""}`,
+    });
+  }
+
+  const totalCashInflows = cigCashIn.plus(foodsCashIn).plus(sonyCashIn).plus(otherCashIn);
+  const totalCashOutflows = expensesCashOut.plus(salariesCashOut).plus(depositsCashOut).plus(refundsCashOut).plus(otherCashOut);
+  const totalOnlineInflows = cigOnlineIn.plus(foodsOnlineIn).plus(sonyOnlineIn).plus(otherOnlineIn);
+  const totalBankOutflows = expensesBankOut.plus(salariesBankOut);
+
+  // Expected Closing Cash = openingCash + totalCashInflows - totalCashOutflows
+  const expectedClosingCash = new Decimal(openingCash).plus(totalCashInflows).minus(totalCashOutflows).toFixed(2);
+
+  // Sales totals
+  let grossBilled = new Decimal(0);
+  let grossReturns = new Decimal(0);
+  for (const b of billMovements) {
+    if (b.kind === "bill") grossBilled = grossBilled.plus(new Decimal(b.amount));
+    if (b.kind === "return") grossReturns = grossReturns.plus(new Decimal(b.amount));
+  }
+  const netSales = grossBilled.minus(grossReturns).toFixed(2);
+
+  return c.json({
+    date,
+    is_closed: isClosed,
+    close_records: closeRecords,
+    accounts_summary: accountsSummary,
+    cash_summary: {
+      opening: openingCash,
+      inflows: totalCashInflows.toFixed(2),
+      outflows: totalCashOutflows.minus(depositsCashOut).toFixed(2),
+      bank_deposits: depositsCashOut.toFixed(2),
+      expected: expectedClosingCash,
+      counted: closeRecords.length ? closeRecords[0].counted : null,
+      difference: closeRecords.length ? closeRecords[0].difference : null,
+      close_reason: closeRecords.length ? closeRecords[0].reason : null,
+    },
+    collections_summary: {
+      cigarettes_cash: cigCashIn.toFixed(2),
+      cigarettes_online: cigOnlineIn.toFixed(2),
+      foods_cash: foodsCashIn.toFixed(2),
+      foods_online: foodsOnlineIn.toFixed(2),
+      sony_cash: sonyCashIn.toFixed(2),
+      sony_online: sonyOnlineIn.toFixed(2),
+      others_cash: otherCashIn.toFixed(2),
+      others_online: otherOnlineIn.toFixed(2),
+      total_cash: totalCashInflows.toFixed(2),
+      total_online: totalOnlineInflows.toFixed(2),
+    },
+    outflows_summary: {
+      expenses_cash: expensesCashOut.toFixed(2),
+      expenses_bank: expensesBankOut.toFixed(2),
+      salaries_cash: salariesCashOut.toFixed(2),
+      salaries_bank: salariesBankOut.toFixed(2),
+      deposits_cash: depositsCashOut.toFixed(2),
+      refunds_cash: refundsCashOut.toFixed(2),
+      total_cash_outflows: totalCashOutflows.toFixed(2),
+      total_bank_outflows: totalBankOutflows.toFixed(2),
+    },
+    sales_summary: {
+      gross_billed: grossBilled.toFixed(2),
+      returns: grossReturns.toFixed(2),
+      net_sales: netSales,
+    },
+    inflow_items: inflowItems,
+    outflow_items: outflowItems,
+    salesmen_ledger: salesmenLedger,
+    integrity: {
+      doc_count: Number(integrityRow?.doc_count ?? 0),
+      total_debits: integrityRow?.total_debits ?? "0.00",
+      total_credits: integrityRow?.total_credits ?? "0.00",
+      balanced: (integrityRow?.diff ?? "0.00") === "0.00",
+    },
+  });
+});
+
 app.get("/api/v1/reports/:name", async (c) => {
   const a = c.get("actor"),
     name = z
@@ -3044,6 +3624,7 @@ app.get("/api/v1/reports/:name", async (c) => {
         "claims",
         "ageing",
         "manager_cash",
+        "online_verification",
       ])
       .parse(c.req.param("name")),
     from = dateSchema.parse(
@@ -3070,6 +3651,8 @@ app.get("/api/v1/reports/:name", async (c) => {
           d.number as "no",
           d.business_date::text as "date",
           d.created_at::text as "created_at",
+          u.email as actor_email,
+          upper(substring(coalesce(u.email, u.name, 'U') from 1 for 1)) as actor_initial,
           case 
             when d.kind = 'bill' then 'bill'
             when d.kind = 'receipt' and (coalesce(d.data->>'isHandoverConfirmation', 'false') = 'true' or (d.data ? 'reference' and d.data->>'reference' like 'Cash handover confirmed%')) then 'cash_handover'
@@ -3148,6 +3731,7 @@ app.get("/api/v1/reports/:name", async (c) => {
             d.data->>'reason'
           ) as "note"
         from documents d
+        left join "user" u on u.id = d.actor
         left join salesmen s on s.id = d.salesman_id and s.org = d.org
         left join money_accounts src_acc on src_acc.org = d.org and src_acc.id::text = coalesce(d.data->>'sourceId', d.data->>'sourceAccountId')
         left join money_accounts dest_acc on dest_acc.org = d.org and dest_acc.id::text = coalesce(d.data->>'destinationId', d.data->>'accountId')
@@ -3297,6 +3881,79 @@ app.get("/api/v1/reports/:name", async (c) => {
         limit 100 offset ${offset}`,
       );
       break;
+    case "online_verification": {
+      const statusFilter = c.req.query("status") ?? "pending";
+      const statusCond =
+        statusFilter === "pending"
+          ? sql`and coalesce(o_rec.rechecked, false) != true`
+          : statusFilter === "rechecked"
+            ? sql`and o_rec.rechecked = true`
+            : sql``;
+      const accountCond = accountId
+        ? sql`and (coalesce(d.data->>'accountId', d.data->>'bankAccountId') = ${accountId} or m.id = ${accountId}::uuid or m2.id = ${accountId}::uuid)`
+        : sql``;
+
+      result = await rows(
+        db,
+        sql`select 
+          d.id,
+          d.number as "receipt_id",
+          d.business_date::text as "date",
+          d.created_at::text as "created_at",
+          case 
+            when d.kind in ('foods_receipt', 'sony_receipt') and coalesce((d.data->>'bankAmount')::numeric, 0) > 0 
+              then (d.data->>'bankAmount')::numeric(18,2)::text 
+            else d.amount::numeric(18,2)::text 
+          end as "amount",
+          case 
+            when d.kind = 'receipt' and (s.name ilike '%mudhasir%' or s.name ilike '%mubashir%' or coalesce(s.details->>'routeType', '') = 'direct') then 'Direct Cigarette'
+            when d.kind = 'receipt' then 'Salesman Route'
+            when d.kind = 'identify' then 'Direct Bank Credit'
+            when d.kind = 'foods_receipt' then 'Foods Collection'
+            when d.kind = 'sony_receipt' then 'Sony Collection'
+            else 'Online Receipt'
+          end as "stream",
+          case 
+            when d.kind = 'receipt' and coalesce(d.data->>'customerName', '') != '' then coalesce(s.name, 'Direct') || ' • ' || (d.data->>'customerName')
+            when d.kind = 'receipt' then coalesce(s.name, d.data->>'salesmanName', 'Salesman Receipt')
+            when d.kind = 'identify' then coalesce(s.name, 'Direct Bank Credit')
+            when d.kind = 'foods_receipt' then coalesce(d.data->>'foodsSalesman', 'Foods') || case when d.data->>'billNo' is not null and d.data->>'billNo' != '' then ' • Bill #' || (d.data->>'billNo') else '' end
+            when d.kind = 'sony_receipt' then coalesce('Sony (' || (d.data->>'area') || ')', 'Sony Collection')
+            else coalesce(s.name, d.kind)
+          end as "from_detail",
+          coalesce(m.name, m2.name, d.data->>'accountName', d.data->>'bankAccountName', 'Receiving bank') as "account_name",
+          coalesce(
+            d.data->>'note',
+            d.data->>'notes',
+            d.data->>'reference',
+            d.data->>'remarks',
+            ''
+          ) as "note",
+          coalesce(o_rec.rechecked, false) as "rechecked",
+          o_rec.rechecked_at::text as "rechecked_at",
+          o_rec.rechecked_by as "rechecked_by"
+        from documents d
+        left join "user" u on u.id = d.actor
+        left join salesmen s on s.id = d.salesman_id and s.org = d.org
+        left join money_accounts m on m.id = nullif(d.data->>'accountId', '')::uuid and m.org = d.org
+        left join money_accounts m2 on m2.id = nullif(d.data->>'bankAccountId', '')::uuid and m2.org = d.org
+        left join online_rechecks o_rec on o_rec.document_id = d.id and o_rec.org = d.org
+        where d.org = ${a.org}
+          and (
+            (d.kind = 'receipt' and coalesce(d.data->>'method', 'cash') = 'online' and coalesce(d.data->>'isHandoverConfirmation', 'false') != 'true' and not (coalesce(d.data->>'reference', '') like 'Cash handover confirmed%'))
+            or d.kind = 'identify'
+            or (d.kind = 'foods_receipt' and (coalesce(d.data->>'method', '') = 'online' or coalesce((d.data->>'bankAmount')::numeric, 0) > 0))
+            or (d.kind = 'sony_receipt' and (coalesce(d.data->>'method', '') = 'online' or coalesce((d.data->>'bankAmount')::numeric, 0) > 0))
+          )
+          and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id)
+          and d.business_date between ${from} and ${to}
+          ${statusCond}
+          ${accountCond}
+        order by d.business_date desc, d.created_at desc
+        limit ${limit} offset ${offset}`,
+      );
+      break;
+    }
   }
   if (c.req.query("format") === "csv") {
     await db.transaction((t) =>
@@ -3845,6 +4502,7 @@ app.post("/api/v1/report-export-audit", async (c) => {
         "claims",
         "ageing",
         "manager_cash",
+        "online_verification",
       ]),
       from: dateSchema,
       to: dateSchema,
@@ -3857,4 +4515,40 @@ app.post("/api/v1/report-export-audit", async (c) => {
     auditEvent(t, a, "displayed_page_export_requested", p.name, p),
   );
   return c.json({ id: crypto.randomUUID() });
+});
+
+app.post("/api/v1/online-transactions/batch-recheck", async (c) => {
+  const a = c.get("actor");
+  const p = z
+    .object({
+      documentIds: z.array(z.string().uuid()).min(1).max(500),
+      recheck: z.boolean().default(true),
+    })
+    .parse(await c.req.json());
+
+  await db.transaction(async (t) => {
+    for (const docId of p.documentIds) {
+      if (p.recheck) {
+        await t.execute(sql`
+          insert into online_rechecks (org, document_id, rechecked, rechecked_by, rechecked_at)
+          values (${a.org}, ${docId}::uuid, true, ${a.email || a.id}, now())
+          on conflict (org, document_id) do update set
+            rechecked = true,
+            rechecked_by = excluded.rechecked_by,
+            rechecked_at = now()
+        `);
+      } else {
+        await t.execute(sql`
+          delete from online_rechecks
+          where org = ${a.org} and document_id = ${docId}::uuid
+        `);
+      }
+    }
+    await auditEvent(t, a, "online_transactions_rechecked", p.documentIds[0] ?? a.org, {
+      count: p.documentIds.length,
+      recheck: p.recheck,
+    });
+  });
+
+  return c.json({ success: true, count: p.documentIds.length });
 });

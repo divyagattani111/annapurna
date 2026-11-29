@@ -60,7 +60,7 @@ const usersToProvision = [
     name: "Salesman Mubashir",
     email: "sales@annapurna.co.in",
     password: "sales@99876",
-    role: "salesman" as const,
+    role: "manager" as const,
     capabilities: { salesmanId: mubashirId },
   },
 ];

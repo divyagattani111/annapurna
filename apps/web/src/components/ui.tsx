@@ -100,20 +100,29 @@ export function Table({
                   {cellRenderers && cellRenderers[key] ? (
                     cellRenderers[key](r)
                   ) : key === columns[0][0] && onRow ? (
-                    <button className="text-link" onClick={() => onRow(r)}>
-                      {str(r[key])}
-                    </button>
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, verticalAlign: "middle" }}>
+                      <button className="text-link" onClick={() => onRow(r)}>
+                        {str(r[key])}
+                      </button>
+                      <ActorBadge initial={str(r.actor_initial)} email={str(r.actor_email)} />
+                    </span>
                   ) : money ? (
                     rupees(r[key])
                   ) : key === "created_at" ? (
                     formatDateTime(r[key])
-                  ) : (key === "date" || key === "business_date") && r.created_at ? (
-                    <div style={{ display: "flex", flexDirection: "column" }}>
-                      <span>{/^\d{4}-\d{2}-\d{2}$/.test(str(r[key])) ? dateLabel(r[key]) : str(r[key])}</span>
-                      <span style={{ fontSize: 11, color: "#94a3b8" }}>
-                        {timeOnlyLabel(r.created_at)}
-                      </span>
-                    </div>
+                  ) : (key === "date" || key === "business_date" || key === "actual_date" || key === "effective_date") ? (
+                    r.created_at ? (
+                      <div style={{ display: "flex", flexDirection: "column" }}>
+                        <span>{dateLabel(r[key])}</span>
+                        <span style={{ fontSize: 11, color: "#94a3b8" }}>
+                          {timeOnlyLabel(r.created_at)}
+                        </span>
+                      </div>
+                    ) : (
+                      <span>{dateLabel(r[key])}</span>
+                    )
+                  ) : /^\d{4}-\d{2}-\d{2}$/.test(str(r[key])) ? (
+                    dateLabel(r[key])
                   ) : (
                     str(r[key])
                   )}
@@ -286,47 +295,106 @@ export function NoteTooltip({ text }: { text: string }) {
 }
 
 
+export function ActorBadge({
+  initial,
+  email,
+  style,
+  className,
+}: {
+  initial?: string | null;
+  email?: string | null;
+  style?: React.CSSProperties;
+  className?: string;
+}) {
+  const raw = initial || email;
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const match = trimmed.match(/[a-zA-Z0-9]/);
+  if (!match) return null;
+  const letter = match[0].toUpperCase();
+
+  return (
+    <span
+      className={className}
+      style={{
+        backgroundColor: "#f1f5f9",
+        color: "#334155",
+        border: "1px solid #cbd5e1",
+        borderRadius: "50%",
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        width: 18,
+        height: 18,
+        minWidth: 18,
+        minHeight: 18,
+        lineHeight: "16px",
+        fontWeight: 700,
+        fontSize: 10,
+        fontFamily: "system-ui, -apple-system, sans-serif",
+        flexShrink: 0,
+        verticalAlign: "middle",
+        userSelect: "none",
+        ...style,
+      }}
+    >
+      {letter}
+    </span>
+  );
+}
+
 export function DocLink({
   id,
   number,
+  actorInitial,
   onSelect,
   style,
   className,
 }: {
   id?: string | null;
   number: string;
+  actorInitial?: string | null;
   onSelect?: (id: string) => void;
   style?: React.CSSProperties;
   className?: string;
 }) {
   if (!id || !onSelect) {
-    return <span style={style} className={className}>{number}</span>;
+    return (
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 5, verticalAlign: "middle", ...style }} className={className}>
+        <span>{number}</span>
+        {actorInitial ? <ActorBadge initial={actorInitial} /> : null}
+      </span>
+    );
   }
   return (
-    <button
-      type="button"
-      className={`text-link ${className || ""}`}
-      onClick={(e) => {
-        e.stopPropagation();
-        onSelect(id);
-      }}
-      style={{
-        fontWeight: 600,
-        color: "#2563eb",
-        background: "none",
-        border: "none",
-        padding: 0,
-        cursor: "pointer",
-        textDecoration: "underline",
-        fontFamily: "inherit",
-        fontSize: "inherit",
-        textAlign: "left",
-        ...style,
-      }}
-      title={`Open ${number}`}
-    >
-      {number}
-    </button>
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 5, verticalAlign: "middle" }}>
+      <button
+        type="button"
+        className={`text-link ${className || ""}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelect(id);
+        }}
+        style={{
+          fontWeight: 600,
+          color: "#2563eb",
+          background: "none",
+          border: "none",
+          padding: 0,
+          cursor: "pointer",
+          textDecoration: "underline",
+          fontFamily: "inherit",
+          fontSize: "inherit",
+          textAlign: "left",
+          ...style,
+        }}
+        title={`Open ${number}`}
+      >
+        {number}
+      </button>
+      {actorInitial ? <ActorBadge initial={actorInitial} /> : null}
+    </span>
   );
 }
 

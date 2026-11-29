@@ -9,14 +9,23 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import Decimal from "decimal.js";
 import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
   Calendar,
+  Check,
+  CheckCircle2,
   Copy,
   Download,
+  IndianRupee,
+  Lock,
   Package,
   PanelLeftClose,
   PanelLeftOpen,
   Printer,
   Search,
+  Share2,
+  ShieldCheck,
   Star,
   X,
 } from "lucide-react";
@@ -26,7 +35,7 @@ import {
   encodeCsvRows,
 } from "@ledger/contracts";
 import { api } from "../api";
-import { Button, Field, Empty, Table, DocLink, NoteTooltip } from "../components/ui";
+import { Button, Field, Empty, Table, DocLink, NoteTooltip, ActorBadge } from "../components/ui";
 import {
   D, str, arr, rupees, formatCents, parseCents, parseMoneyNumber,
   formatBilledCaption, dateLabel, timeOnlyLabel, formatDateTime, resolveTransactionType, type Row,
@@ -882,7 +891,7 @@ export function StockVerificationReport({
                                 color: isSelected ? "#1d4ed8" : "#2563eb",
                               }}
                             />
-                            <span style={{ fontSize: 11, color: "#64748b" }}>· {str(b.business_date)}</span>
+                            <span style={{ fontSize: 11, color: "#64748b" }}>· {dateLabel(b.business_date)}</span>
                             {b.reversed ? (
                               <span
                                 style={{
@@ -1280,21 +1289,1879 @@ export function StockVerificationReport({
     </section>
   );
 }
+
+interface DayLedgerItem {
+  id: string;
+  no: string;
+  time: string;
+  division?: "Cigarettes" | "Foods" | "Sony" | "Others";
+  category?: "expense" | "salary" | "deposit" | "refund" | "other";
+  method?: "cash" | "online";
+  party: string;
+  amount: string;
+  note: string;
+}
+
+export function DailyDayLedgerReport({
+  masters,
+  onSelect,
+  defaultDate,
+}: {
+  masters: Row;
+  onSelect?: (id: string) => void;
+  defaultDate: string;
+}) {
+  const qc = useQueryClient();
+  const [selectedDate, setSelectedDate] = useState(defaultDate);
+  const [copyFeedback, setCopyFeedback] = useState(false);
+  const [isClosingOpen, setIsClosingOpen] = useState(false);
+  const [closeCounts, setCloseCounts] = useState<Record<string, string>>({});
+  const [closeReasons, setCloseReasons] = useState<Record<string, string>>({});
+  const [closeBusy, setCloseBusy] = useState(false);
+  const [closeError, setCloseError] = useState("");
+  const [closeSuccess, setCloseSuccess] = useState("");
+  const [showInflowItems, setShowInflowItems] = useState(true);
+  const [showOutflowItems, setShowOutflowItems] = useState(true);
+
+  const today = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+  }).format(new Date());
+
+  useEffect(() => {
+    if (defaultDate) setSelectedDate(defaultDate);
+  }, [defaultDate]);
+
+  useEffect(() => {
+    if (!closeSuccess) return;
+    const timer = setTimeout(() => setCloseSuccess(""), 6000);
+    return () => clearTimeout(timer);
+  }, [closeSuccess]);
+
+  useEffect(() => {
+    setCloseSuccess("");
+    setCloseError("");
+  }, [selectedDate]);
+
+  const q = useQuery<any>({
+    queryKey: ["day-ledger", selectedDate],
+    queryFn: async () => {
+      const res = await api<Row>(`reports/day_ledger?date=${selectedDate}`, rowSchema);
+      return res;
+    },
+  });
+
+  const d = q.data;
+
+  const stepDate = (currentDateStr: string, days: number) => {
+    const [y, m, day] = currentDateStr.split("-").map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, day));
+    dt.setUTCDate(dt.getUTCDate() + days);
+    return dt.toISOString().slice(0, 10);
+  };
+
+  const activeCashAccounts = arr(masters.accounts).filter(
+    (a) =>
+      a.active !== false &&
+      a.type === "cash" &&
+      !str(a.name).toLowerCase().includes("mudhasir") &&
+      !str(a.name).toLowerCase().includes("mubashir"),
+  );
+
+  const accountsToClose = (d?.accounts_summary && d.accounts_summary.length > 0)
+    ? d.accounts_summary
+    : activeCashAccounts.map((a) => ({
+        account_id: str(a.id),
+        account_name: str(a.name),
+        holder: str(a.holder),
+        expected: d?.cash_summary?.expected ?? "0.00",
+      }));
+
+  const handleOpenCloseModal = () => {
+    setCloseError("");
+    setCloseSuccess("");
+    const initialCounts: Record<string, string> = {};
+    for (const acc of accountsToClose) {
+      initialCounts[acc.account_id] = acc.expected;
+    }
+    setCloseCounts(initialCounts);
+    setIsClosingOpen(true);
+  };
+
+  const handleCloseDay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCloseBusy(true);
+    setCloseError("");
+    setCloseSuccess("");
+    try {
+      for (const acc of accountsToClose) {
+        const id = acc.account_id;
+        const countedStr = (closeCounts[id] ?? "").trim();
+        if (!countedStr) {
+          throw new Error(`Please enter counted cash for ${acc.account_name}`);
+        }
+        const expectedCents = parseCents(acc.expected);
+        const countedCents = parseCents(countedStr);
+        const diffCents = countedCents - expectedCents;
+        if (diffCents !== 0n && (closeReasons[id] ?? "").trim().length < 3) {
+          throw new Error(`Explanation is required (at least 3 characters) for difference in ${acc.account_name}.`);
+        }
+      }
+      const payload = {
+        date: selectedDate,
+        counts: accountsToClose.map((acc: any) => {
+          const id = acc.account_id;
+          const countedCents = parseCents(closeCounts[id] ?? "");
+          return {
+            accountId: id,
+            counted: formatCents(countedCents),
+            reason: (closeReasons[id] ?? "").trim(),
+          };
+        }),
+      };
+      await api("commands/close", commandResult, payload, "POST", crypto.randomUUID());
+      setCloseSuccess(`Day ${selectedDate} closed successfully.`);
+      setIsClosingOpen(false);
+      await qc.invalidateQueries({ queryKey: ["day-ledger"] });
+      await qc.invalidateQueries({ queryKey: ["report"] });
+      await qc.invalidateQueries({ queryKey: ["unclosed_check"] });
+      await qc.invalidateQueries({ queryKey: ["dashboard"] });
+    } catch (err: unknown) {
+      setCloseError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCloseBusy(false);
+    }
+  };
+
+  const handleCopyWhatsApp = () => {
+    if (!d) return;
+    const lines = [
+      `📊 *ANNAPURNA DAY BOOK — ${dateLabel(d.date)}*`,
+      `───────────────────────────`,
+      `💵 *CASH DRAWER RECONCILIATION:*`,
+      `  • Opening Cash: ₹${d.cash_summary?.opening ?? "0.00"}`,
+      `  • (+) Cash Collected: ₹${d.cash_summary?.inflows ?? "0.00"}`,
+      `  • (-) Cash Outflows: ₹${d.cash_summary?.outflows ?? "0.00"}`,
+      `  • (-) Cash to Bank: ₹${d.cash_summary?.bank_deposits ?? "0.00"}`,
+      `  • (=) Expected Cash: ₹${d.cash_summary?.expected ?? "0.00"}`,
+      `  • Status: ${d.is_closed ? `✅ CLOSED (Counted: ₹${d.cash_summary?.counted ?? d.cash_summary?.expected}${d.cash_summary?.difference && d.cash_summary?.difference !== "0.00" ? `, Diff: ₹${d.cash_summary?.difference}` : ""})` : "🟡 OPEN"}`,
+      ``,
+      `📦 *COLLECTIONS BREAKDOWN:*`,
+      `  • Cigarettes: Cash ₹${d.collections_summary?.cigarettes_cash ?? "0.00"} | UPI ₹${d.collections_summary?.cigarettes_online ?? "0.00"}`,
+      `  • Foods: Cash ₹${d.collections_summary?.foods_cash ?? "0.00"} | UPI ₹${d.collections_summary?.foods_online ?? "0.00"}`,
+      `  • Sony: Cash ₹${d.collections_summary?.sony_cash ?? "0.00"} | UPI ₹${d.collections_summary?.sony_online ?? "0.00"}`,
+      `  • Others: Cash ₹${d.collections_summary?.others_cash ?? "0.00"} | UPI ₹${d.collections_summary?.others_online ?? "0.00"}`,
+      `  ─────────────────────────`,
+      `  💰 *Total Cash In:* ₹${d.collections_summary?.total_cash ?? "0.00"}`,
+      `  📱 *Total UPI In:* ₹${d.collections_summary?.total_online ?? "0.00"}`,
+      ``,
+      `📉 *OUTFLOWS:*`,
+      `  • Expenses: ₹${d.outflows_summary?.expenses_cash ?? "0.00"}`,
+      `  • Salaries / Wages: ₹${d.outflows_summary?.salaries_cash ?? "0.00"}`,
+      `  • Cash to Bank: ₹${d.outflows_summary?.deposits_cash ?? "0.00"}`,
+      `  • Total Cash Spent: ₹${d.outflows_summary?.total_cash_outflows ?? "0.00"}`,
+      ``,
+      `📈 *SALES (BILLS):*`,
+      `  • Gross Billed: ₹${d.sales_summary?.gross_billed ?? "0.00"}`,
+      `  • Returns: ₹${d.sales_summary?.returns ?? "0.00"}`,
+      `  • Net Sales: ₹${d.sales_summary?.net_sales ?? "0.00"}`,
+      `───────────────────────────`,
+      d.integrity?.balanced ? `🟢 Double-Entry Integrity: 100% Verified (${d.integrity?.doc_count ?? 0} docs)` : `⚠️ Integrity Alert: Review daily transactions`,
+    ];
+    navigator.clipboard.writeText(lines.join("\n"));
+    setCopyFeedback(true);
+    setTimeout(() => setCopyFeedback(false), 3000);
+  };
+
+  return (
+    <section className="panel day-ledger-container" style={{ marginTop: 6, borderRadius: 16 }}>
+      {/* Top Header & Date Navigation */}
+      <div
+        className="no-print"
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 16,
+          paddingBottom: 16,
+          borderBottom: "1px solid #e7e5e4",
+          marginBottom: 20,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <Button
+              className="secondary"
+              style={{ padding: "6px 10px", fontSize: 13 }}
+              onClick={() => setSelectedDate((prev) => stepDate(prev, -1))}
+              title="Previous Day"
+            >
+              <ArrowLeft size={14} /> Prev
+            </Button>
+            <input
+              type="date"
+              value={selectedDate}
+              onChange={(e) => setSelectedDate(e.target.value)}
+              style={{
+                fontSize: 14,
+                padding: "6px 12px",
+                borderRadius: 8,
+                border: "1px solid #cbd5e1",
+                fontWeight: 600,
+                background: "#ffffff",
+              }}
+            />
+            <Button
+              className="secondary"
+              style={{ padding: "6px 10px", fontSize: 13 }}
+              onClick={() => setSelectedDate((prev) => stepDate(prev, 1))}
+              title="Next Day"
+            >
+              Next <ArrowRight size={14} />
+            </Button>
+            {selectedDate !== today && (
+              <Button
+                className="secondary"
+                style={{ padding: "6px 12px", fontSize: 13, background: "#f1f5f9" }}
+                onClick={() => setSelectedDate(today)}
+              >
+                Today
+              </Button>
+            )}
+          </div>
+          <span style={{ fontSize: 15, fontWeight: 700, color: "#1e293b", marginLeft: 4 }}>
+            {dateLabel(selectedDate)}
+          </span>
+        </div>
+
+        {/* Action Buttons */}
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <Button
+            className="secondary"
+            onClick={handleCopyWhatsApp}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+              fontSize: 13,
+              padding: "7px 14px",
+              background: copyFeedback ? "#ecfdf5" : "#ffffff",
+              borderColor: copyFeedback ? "#10b981" : "#cbd5e1",
+              color: copyFeedback ? "#065f46" : "#334155",
+            }}
+          >
+            {copyFeedback ? <Check size={16} /> : <Share2 size={16} />}
+            <span>{copyFeedback ? "Copied to Clipboard!" : "Copy WhatsApp Summary"}</span>
+          </Button>
+
+          <Button
+            className="secondary"
+            onClick={() => window.print()}
+            style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, padding: "7px 14px" }}
+          >
+            <Printer size={16} />
+            <span>Print Day Sheet</span>
+          </Button>
+
+          {d && !d.is_closed && selectedDate <= today && (
+            <Button
+              className="primary"
+              onClick={handleOpenCloseModal}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                fontSize: 13,
+                padding: "7px 16px",
+                background: "#0f766e",
+                borderColor: "#0d9488",
+              }}
+            >
+              <Lock size={15} />
+              <span>Close Cash Day</span>
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {closeSuccess && (
+        <div
+          className="notice success"
+          role="status"
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            padding: "10px 16px",
+            borderRadius: 8,
+            marginBottom: 16,
+            fontSize: 14,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <CheckCircle2 size={16} />
+            <span>{closeSuccess}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCloseSuccess("")}
+            style={{
+              background: "none",
+              border: "none",
+              cursor: "pointer",
+              color: "inherit",
+              padding: 2,
+              display: "flex",
+              alignItems: "center",
+            }}
+            aria-label="Dismiss message"
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
+      {q.isLoading ? (
+        <p style={{ padding: "32px 0", textAlign: "center", color: "#64748b" }}>Loading Day Ledger for {dateLabel(selectedDate)}…</p>
+      ) : q.isError ? (
+        <p role="alert" className="error" style={{ margin: "20px 0" }}>{str(q.error?.message)}</p>
+      ) : d ? (
+        <div className="day-ledger-printable">
+          {/* Printable Header */}
+          <div className="print-only" style={{ marginBottom: 16 }}>
+            <h1 style={{ fontSize: 20, margin: 0 }}>ANNAPURNA TRADING — DAILY DAY BOOK & CLOSING LEDGER</h1>
+            <p style={{ margin: "4px 0 0", fontSize: 13, color: "#64748b" }}>Business Date: {dateLabel(selectedDate)}</p>
+          </div>
+
+          {/* Top Cash Formula Banner */}
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
+              gap: 12,
+              marginBottom: 20,
+            }}
+          >
+            <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: "12px 14px" }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: 0.5 }}>Opening Cash</div>
+              <div style={{ fontSize: 20, fontWeight: 800, color: "#0f172a", marginTop: 4 }}>₹{d.cash_summary?.opening ?? "0.00"}</div>
+              <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 2 }}>Morning till balance</div>
+            </div>
+
+            <div style={{ background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 10, padding: "12px 14px" }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: "#166534", textTransform: "uppercase", letterSpacing: 0.5 }}>(+) Cash Inflows</div>
+              <div style={{ fontSize: 20, fontWeight: 800, color: "#15803d", marginTop: 4 }}>+₹{d.cash_summary?.inflows ?? "0.00"}</div>
+              <div style={{ fontSize: 11, color: "#16a34a", marginTop: 2 }}>Collections received</div>
+            </div>
+
+            <div style={{ background: "#fef2f2", border: "1px solid #fecaca", borderRadius: 10, padding: "12px 14px" }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: "#991b1b", textTransform: "uppercase", letterSpacing: 0.5 }}>(-) Cash Outflows</div>
+              <div style={{ fontSize: 20, fontWeight: 800, color: "#b91c1c", marginTop: 4 }}>-₹{d.cash_summary?.outflows ?? "0.00"}</div>
+              <div style={{ fontSize: 11, color: "#dc2626", marginTop: 2 }}>Expenses & salaries</div>
+            </div>
+
+            <div style={{ background: "#fff7ed", border: "1px solid #fed7aa", borderRadius: 10, padding: "12px 14px" }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: "#9a3412", textTransform: "uppercase", letterSpacing: 0.5 }}>(-) Bank Deposits</div>
+              <div style={{ fontSize: 20, fontWeight: 800, color: "#c2410c", marginTop: 4 }}>-₹{d.cash_summary?.bank_deposits ?? "0.00"}</div>
+              <div style={{ fontSize: 11, color: "#ea580c", marginTop: 2 }}>Cash sent to bank</div>
+            </div>
+
+            <div style={{ background: "#f0fdfa", border: "2px solid #0d9488", borderRadius: 10, padding: "12px 14px" }}>
+              <div style={{ fontSize: 11, fontWeight: 800, color: "#0f766e", textTransform: "uppercase", letterSpacing: 0.5 }}>(=) Expected Cash</div>
+              <div style={{ fontSize: 22, fontWeight: 900, color: "#0f766e", marginTop: 4 }}>₹{d.cash_summary?.expected ?? "0.00"}</div>
+              <div style={{ fontSize: 11, color: "#0d9488", marginTop: 2 }}>Drawer closing balance</div>
+            </div>
+
+            <div
+              style={{
+                background: d.is_closed ? "#ecfdf5" : "#fffbeb",
+                border: `1px solid ${d.is_closed ? "#a7f3d0" : "#fde68a"}`,
+                borderRadius: 10,
+                padding: "12px 14px",
+                display: "flex",
+                flexDirection: "column",
+                justifyContent: "center",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <span
+                  style={{
+                    display: "inline-block",
+                    width: 8,
+                    height: 8,
+                    borderRadius: "50%",
+                    background: d.is_closed ? "#10b981" : "#f59e0b",
+                  }}
+                />
+                <strong style={{ fontSize: 12, color: d.is_closed ? "#065f46" : "#92400e", textTransform: "uppercase" }}>
+                  {d.is_closed ? "DAY CLOSED" : "DAY OPEN"}
+                </strong>
+              </div>
+              {d.is_closed ? (
+                <div style={{ fontSize: 12, color: "#047857", marginTop: 4 }}>
+                  Counted: <b>₹{d.cash_summary?.counted ?? d.cash_summary?.expected}</b>
+                  {d.cash_summary?.difference && d.cash_summary?.difference !== "0.00" && (
+                    <span style={{ color: "#b91c1c", marginLeft: 4 }}>
+                      (Diff: ₹{d.cash_summary.difference})
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div style={{ fontSize: 12, color: "#b45309", marginTop: 4 }}>
+                  Physical note count pending
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Double-Entry Integrity Strip */}
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 12,
+              padding: "10px 16px",
+              background: d.integrity?.balanced ? "#f8fafc" : "#fef2f2",
+              border: `1px solid ${d.integrity?.balanced ? "#e2e8f0" : "#fecaca"}`,
+              borderRadius: 8,
+              marginBottom: 20,
+              fontSize: 13,
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              {d.integrity?.balanced ? (
+                <ShieldCheck size={18} style={{ color: "#10b981" }} />
+              ) : (
+                <AlertCircle size={18} style={{ color: "#ef4444" }} />
+              )}
+              <span style={{ fontWeight: 600, color: d.integrity?.balanced ? "#334155" : "#b91c1c" }}>
+                {d.integrity?.balanced
+                  ? `Double-Entry Ledger Integrity: 100% Balanced (${d.integrity?.doc_count ?? 0} transactions on this date)`
+                  : `Ledger Discrepancy Alert: Debits do not equal Credits on ${dateLabel(selectedDate)}`}
+              </span>
+            </div>
+            <div style={{ fontSize: 12, color: "#64748b" }}>
+              Total Debits: <b>₹{d.integrity?.total_debits ?? "0.00"}</b> · Total Credits: <b>₹{d.integrity?.total_credits ?? "0.00"}</b>
+            </div>
+          </div>
+
+          {/* Revenue & Sales Headline Mini-Bar */}
+          <div
+            style={{
+              display: "flex",
+              gap: 16,
+              flexWrap: "wrap",
+              padding: "12px 18px",
+              background: "#ffffff",
+              border: "1px solid #e2e8f0",
+              borderRadius: 10,
+              marginBottom: 24,
+              alignItems: "center",
+              justifyContent: "space-between",
+            }}
+          >
+            <div style={{ display: "flex", gap: 24, flexWrap: "wrap" }}>
+              <div>
+                <span style={{ fontSize: 12, color: "#64748b" }}>Gross Billed Sales: </span>
+                <strong style={{ fontSize: 14, color: "#1e293b" }}>₹{d.sales_summary?.gross_billed ?? "0.00"}</strong>
+              </div>
+              <div>
+                <span style={{ fontSize: 12, color: "#64748b" }}>Sales Returns: </span>
+                <strong style={{ fontSize: 14, color: "#b91c1c" }}>-₹{d.sales_summary?.returns ?? "0.00"}</strong>
+              </div>
+              <div>
+                <span style={{ fontSize: 12, color: "#64748b" }}>Net Daily Sales: </span>
+                <strong style={{ fontSize: 15, color: "#0f766e" }}>₹{d.sales_summary?.net_sales ?? "0.00"}</strong>
+              </div>
+            </div>
+
+            <div style={{ fontSize: 12, color: "#64748b" }}>
+              Digital / UPI Collections Today: <strong style={{ color: "#2563eb" }}>₹{d.collections_summary?.total_online ?? "0.00"}</strong> (in bank accounts)
+            </div>
+          </div>
+
+          {/* TWO-COLUMN INFLOWS VS OUTFLOWS LEDGER */}
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))",
+              gap: 20,
+              alignItems: "start",
+              marginBottom: 30,
+            }}
+          >
+            {/* LEFT COLUMN: INFLOWS & COLLECTIONS */}
+            <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 12, overflow: "hidden" }}>
+              <div
+                style={{
+                  background: "#f0fdf4",
+                  padding: "14px 18px",
+                  borderBottom: "1px solid #bbf7d0",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                }}
+              >
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 15, color: "#166534", display: "flex", alignItems: "center", gap: 8 }}>
+                    🟢 MONEY IN (COLLECTIONS & RECEIPTS)
+                  </h3>
+                  <small style={{ color: "#15803d", fontSize: 12 }}>Cash & Online collections across divisions</small>
+                </div>
+                <div style={{ textAlign: "right" }}>
+                  <div style={{ fontSize: 16, fontWeight: 800, color: "#15803d" }}>
+                    ₹{new Decimal(d.collections_summary?.total_cash ?? "0").plus(new Decimal(d.collections_summary?.total_online ?? "0")).toFixed(2)}
+                  </div>
+                  <small style={{ fontSize: 11, color: "#166534" }}>
+                    Cash: ₹{d.collections_summary?.total_cash ?? "0"} · UPI: ₹{d.collections_summary?.total_online ?? "0"}
+                  </small>
+                </div>
+              </div>
+
+              {/* Divisional Summary Cards */}
+              <div style={{ padding: "14px 18px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, background: "#fafaf9", borderBottom: "1px solid #f5f5f4" }}>
+                <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>🚬 Cigarettes (Retail & Mudashir)</div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: "#1c1917", marginTop: 2 }}>
+                    Cash: ₹{d.collections_summary?.cigarettes_cash ?? "0.00"}
+                  </div>
+                  <div style={{ fontSize: 11, color: "#78716c" }}>UPI: ₹{d.collections_summary?.cigarettes_online ?? "0.00"}</div>
+                </div>
+
+                <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>🍬 Foods Division</div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: "#1c1917", marginTop: 2 }}>
+                    Cash: ₹{d.collections_summary?.foods_cash ?? "0.00"}
+                  </div>
+                  <div style={{ fontSize: 11, color: "#78716c" }}>UPI: ₹{d.collections_summary?.foods_online ?? "0.00"}</div>
+                </div>
+
+                <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>📺 Sony Division</div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: "#1c1917", marginTop: 2 }}>
+                    Cash: ₹{d.collections_summary?.sony_cash ?? "0.00"}
+                  </div>
+                  <div style={{ fontSize: 11, color: "#78716c" }}>UPI: ₹{d.collections_summary?.sony_online ?? "0.00"}</div>
+                </div>
+
+                <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>💼 Others & Recoveries</div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: "#1c1917", marginTop: 2 }}>
+                    Cash: ₹{d.collections_summary?.others_cash ?? "0.00"}
+                  </div>
+                  <div style={{ fontSize: 11, color: "#78716c" }}>UPI: ₹{d.collections_summary?.others_online ?? "0.00"}</div>
+                </div>
+              </div>
+
+              {/* Itemized Inflow List */}
+              <div style={{ padding: "12px 18px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
+                    Itemized Inflow Vouchers ({d.inflow_items?.length ?? 0})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowInflowItems(!showInflowItems)}
+                    style={{ background: "none", border: "none", color: "#0f766e", fontSize: 12, cursor: "pointer", fontWeight: 600 }}
+                  >
+                    {showInflowItems ? "Hide list" : "Show list"}
+                  </button>
+                </div>
+
+                {showInflowItems && (
+                  <div style={{ maxHeight: 360, overflowY: "auto", border: "1px solid #e2e8f0", borderRadius: 8 }}>
+                    {d.inflow_items && d.inflow_items.length > 0 ? (
+                      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                        <thead>
+                          <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0", color: "#64748b" }}>
+                            <th style={{ padding: "6px 8px", textAlign: "left" }}>Doc #</th>
+                            <th style={{ padding: "6px 8px", textAlign: "left" }}>Party / Route</th>
+                            <th style={{ padding: "6px 8px", textAlign: "center" }}>Type</th>
+                            <th style={{ padding: "6px 8px", textAlign: "right" }}>Amount</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {d.inflow_items.map((item: DayLedgerItem) => (
+                            <tr key={item.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                              <td style={{ padding: "6px 8px" }}>
+                                {onSelect ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onSelect(item.id)}
+                                    style={{ background: "none", border: "none", padding: 0, color: "#0284c7", fontWeight: 600, cursor: "pointer", fontSize: 12 }}
+                                  >
+                                    {item.no}
+                                  </button>
+                                ) : (
+                                  <span style={{ fontWeight: 600 }}>{item.no}</span>
+                                )}
+                                <div style={{ fontSize: 10, color: "#94a3b8" }}>{item.time}</div>
+                              </td>
+                              <td style={{ padding: "6px 8px" }}>
+                                <div style={{ fontWeight: 600, color: "#1e293b" }}>{item.party}</div>
+                                {item.note && <div style={{ fontSize: 11, color: "#64748b" }}>{item.note}</div>}
+                              </td>
+                              <td style={{ padding: "6px 8px", textAlign: "center" }}>
+                                <span
+                                  style={{
+                                    display: "inline-block",
+                                    padding: "2px 6px",
+                                    borderRadius: 4,
+                                    fontSize: 10,
+                                    fontWeight: 700,
+                                    background: item.method === "cash" ? "#ecfdf5" : "#eff6ff",
+                                    color: item.method === "cash" ? "#065f46" : "#1d4ed8",
+                                  }}
+                                >
+                                  {item.method === "cash" ? "CASH" : "ONLINE"}
+                                </span>
+                              </td>
+                              <td style={{ padding: "6px 8px", textAlign: "right", fontWeight: 700, color: "#166534" }}>
+                                ₹{item.amount}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    ) : (
+                      <p style={{ padding: 16, textAlign: "center", color: "#94a3b8", fontSize: 12 }}>No collections recorded on this date.</p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* RIGHT COLUMN: OUTFLOWS & DISBURSEMENTS */}
+            <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 12, overflow: "hidden" }}>
+              <div
+                style={{
+                  background: "#fef2f2",
+                  padding: "14px 18px",
+                  borderBottom: "1px solid #fecaca",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                }}
+              >
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 15, color: "#991b1b", display: "flex", alignItems: "center", gap: 8 }}>
+                    🔴 MONEY OUT (DISBURSEMENTS & BANKING)
+                  </h3>
+                  <small style={{ color: "#b91c1c", fontSize: 12 }}>Expenses, staff payouts & cash deposited to bank</small>
+                </div>
+                <div style={{ textAlign: "right" }}>
+                  <div style={{ fontSize: 16, fontWeight: 800, color: "#b91c1c" }}>
+                    ₹{d.outflows_summary?.total_cash_outflows ?? "0.00"}
+                  </div>
+                  <small style={{ fontSize: 11, color: "#991b1b" }}>Total physical cash spent/deposited</small>
+                </div>
+              </div>
+
+              {/* Outflow Category Cards */}
+              <div style={{ padding: "14px 18px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, background: "#fafaf9", borderBottom: "1px solid #f5f5f4" }}>
+                <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>⛽ Operating Expenses</div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: "#b91c1c", marginTop: 2 }}>
+                    ₹{d.outflows_summary?.expenses_cash ?? "0.00"}
+                  </div>
+                  <div style={{ fontSize: 11, color: "#78716c" }}>Fuel, tea, vehicle, freight</div>
+                </div>
+
+                <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>👥 Staff Wages & Advances</div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: "#b91c1c", marginTop: 2 }}>
+                    ₹{d.outflows_summary?.salaries_cash ?? "0.00"}
+                  </div>
+                  <div style={{ fontSize: 11, color: "#78716c" }}>Employee payouts</div>
+                </div>
+
+                <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>🏦 Cash Deposited to Bank</div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: "#c2410c", marginTop: 2 }}>
+                    ₹{d.outflows_summary?.deposits_cash ?? "0.00"}
+                  </div>
+                  <div style={{ fontSize: 11, color: "#78716c" }}>Sent to SBI / HDFC accounts</div>
+                </div>
+
+                <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>↩️ Returns & Refunds</div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: "#b91c1c", marginTop: 2 }}>
+                    ₹{d.outflows_summary?.refunds_cash ?? "0.00"}
+                  </div>
+                  <div style={{ fontSize: 11, color: "#78716c" }}>Customer cash refunds</div>
+                </div>
+              </div>
+
+              {/* Itemized Outflow List */}
+              <div style={{ padding: "12px 18px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
+                    Itemized Outflow Vouchers ({d.outflow_items?.length ?? 0})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowOutflowItems(!showOutflowItems)}
+                    style={{ background: "none", border: "none", color: "#0f766e", fontSize: 12, cursor: "pointer", fontWeight: 600 }}
+                  >
+                    {showOutflowItems ? "Hide list" : "Show list"}
+                  </button>
+                </div>
+
+                {showOutflowItems && (
+                  <div style={{ maxHeight: 360, overflowY: "auto", border: "1px solid #e2e8f0", borderRadius: 8 }}>
+                    {d.outflow_items && d.outflow_items.length > 0 ? (
+                      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                        <thead>
+                          <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0", color: "#64748b" }}>
+                            <th style={{ padding: "6px 8px", textAlign: "left" }}>Doc #</th>
+                            <th style={{ padding: "6px 8px", textAlign: "left" }}>Payee / Purpose</th>
+                            <th style={{ padding: "6px 8px", textAlign: "center" }}>Category</th>
+                            <th style={{ padding: "6px 8px", textAlign: "right" }}>Amount</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {d.outflow_items.map((item: DayLedgerItem) => (
+                            <tr key={item.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                              <td style={{ padding: "6px 8px" }}>
+                                {onSelect ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onSelect(item.id)}
+                                    style={{ background: "none", border: "none", padding: 0, color: "#0284c7", fontWeight: 600, cursor: "pointer", fontSize: 12 }}
+                                  >
+                                    {item.no}
+                                  </button>
+                                ) : (
+                                  <span style={{ fontWeight: 600 }}>{item.no}</span>
+                                )}
+                                <div style={{ fontSize: 10, color: "#94a3b8" }}>{item.time}</div>
+                              </td>
+                              <td style={{ padding: "6px 8px" }}>
+                                <div style={{ fontWeight: 600, color: "#1e293b" }}>{item.party}</div>
+                                {item.note && <div style={{ fontSize: 11, color: "#64748b" }}>{item.note}</div>}
+                              </td>
+                              <td style={{ padding: "6px 8px", textAlign: "center" }}>
+                                <span
+                                  style={{
+                                    display: "inline-block",
+                                    padding: "2px 6px",
+                                    borderRadius: 4,
+                                    fontSize: 10,
+                                    fontWeight: 700,
+                                    background: (item.note && (item.note.includes("Bank") || item.note.includes("SBI") || item.note.includes("HDFC"))) || (item.party && (item.party.includes("Bank") || item.party.includes("SBI") || item.party.includes("HDFC"))) ? "#eff6ff" : "#fee2e2",
+                                    color: (item.note && (item.note.includes("Bank") || item.note.includes("SBI") || item.note.includes("HDFC"))) || (item.party && (item.party.includes("Bank") || item.party.includes("SBI") || item.party.includes("HDFC"))) ? "#1d4ed8" : "#991b1b",
+                                    textTransform: "uppercase",
+                                  }}
+                                >
+                                  {(item.note && (item.note.includes("Bank") || item.note.includes("SBI") || item.note.includes("HDFC"))) || (item.party && (item.party.includes("Bank") || item.party.includes("SBI") || item.party.includes("HDFC"))) ? "BANK" : item.category}
+                                </span>
+                              </td>
+                              <td style={{ padding: "6px 8px", textAlign: "right", fontWeight: 700, color: "#b91c1c" }}>
+                                ₹{item.amount}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    ) : (
+                      <p style={{ padding: 16, textAlign: "center", color: "#94a3b8", fontSize: 12 }}>No disbursements recorded on this date.</p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* SALESMAN DAILY ACCOUNTABILITY MATRIX */}
+          <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 12, overflow: "hidden", marginBottom: 20 }}>
+            <div style={{ padding: "14px 18px", borderBottom: "1px solid #e2e8f0", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 15, color: "#0f172a" }}>
+                  📋 SALESMAN DAILY ACCOUNTABILITY & DEBT TALLY
+                </h3>
+                <small style={{ color: "#64748b", fontSize: 12 }}>
+                  Daily billing, returns, cash & online handovers per salesman / beat
+                </small>
+              </div>
+            </div>
+
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+                <thead>
+                  <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0", color: "#475569" }}>
+                    <th style={{ padding: "10px 14px", textAlign: "left" }}>Salesman</th>
+                    <th style={{ padding: "10px 14px", textAlign: "right" }}>Opening Due</th>
+                    <th style={{ padding: "10px 14px", textAlign: "right" }}>Billed (+)</th>
+                    <th style={{ padding: "10px 14px", textAlign: "right" }}>Returns (-)</th>
+                    <th style={{ padding: "10px 14px", textAlign: "right" }}>Cash Paid (-)</th>
+                    <th style={{ padding: "10px 14px", textAlign: "right" }}>Online Paid (-)</th>
+                    <th style={{ padding: "10px 14px", textAlign: "right" }}>Net Change</th>
+                    <th style={{ padding: "10px 14px", textAlign: "right" }}>Closing Due</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {d.salesmen_ledger && d.salesmen_ledger.length > 0 ? (
+                    d.salesmen_ledger.map((s: any) => {
+                      const netDelta = new Decimal(s.billed_today)
+                        .minus(new Decimal(s.returned_today))
+                        .minus(new Decimal(s.cash_collected))
+                        .minus(new Decimal(s.online_collected));
+                      const netDeltaStr = netDelta.toFixed(2);
+                      const isUp = netDelta.gt(0);
+                      const isDown = netDelta.lt(0);
+
+                      return (
+                        <tr key={s.salesman_id} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                          <td style={{ padding: "10px 14px", fontWeight: 700, color: "#0f172a" }}>
+                            {s.salesman_name} <span style={{ fontSize: 11, color: "#94a3b8", fontWeight: 400 }}>({s.salesman_code})</span>
+                          </td>
+                          <td style={{ padding: "10px 14px", textAlign: "right", color: "#64748b" }}>
+                            ₹{s.opening_due}
+                          </td>
+                          <td style={{ padding: "10px 14px", textAlign: "right", fontWeight: 600, color: "#1e293b" }}>
+                            {s.billed_today !== "0.00" ? `+₹${s.billed_today}` : "—"}
+                          </td>
+                          <td style={{ padding: "10px 14px", textAlign: "right", color: "#b91c1c" }}>
+                            {s.returned_today !== "0.00" ? `-₹${s.returned_today}` : "—"}
+                          </td>
+                          <td style={{ padding: "10px 14px", textAlign: "right", fontWeight: 600, color: "#166534" }}>
+                            {s.cash_collected !== "0.00" ? `-₹${s.cash_collected}` : "—"}
+                          </td>
+                          <td style={{ padding: "10px 14px", textAlign: "right", fontWeight: 600, color: "#2563eb" }}>
+                            {s.online_collected !== "0.00" ? `-₹${s.online_collected}` : "—"}
+                          </td>
+                          <td
+                            style={{
+                              padding: "10px 14px",
+                              textAlign: "right",
+                              fontWeight: 700,
+                              color: isUp ? "#b91c1c" : isDown ? "#166534" : "#64748b",
+                            }}
+                          >
+                            {isUp ? `+₹${netDeltaStr}` : isDown ? `-₹${netDelta.abs().toFixed(2)}` : "₹0.00"}
+                          </td>
+                          <td style={{ padding: "10px 14px", textAlign: "right", fontWeight: 800, color: "#0f172a" }}>
+                            ₹{s.closing_due}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  ) : (
+                    <tr>
+                      <td colSpan={8} style={{ padding: 24, textAlign: "center", color: "#94a3b8" }}>
+                        No salesman activity or outstanding balances on this date.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* CLOSE CASH DAY MODAL OVERLAY */}
+      {isClosingOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 42, 0.65)",
+            backdropFilter: "blur(2px)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 9999,
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              background: "#ffffff",
+              borderRadius: 14,
+              boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.2)",
+              maxWidth: 500,
+              width: "100%",
+              overflow: "hidden",
+            }}
+          >
+            <div style={{ background: "#0f766e", padding: "16px 20px", color: "#ffffff", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 16 }}>Lock & Close Day: {dateLabel(selectedDate)}</h3>
+                <small style={{ color: "#ccfbf1", fontSize: 12 }}>Verify physical cash notes in drawer before sealing</small>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsClosingOpen(false)}
+                disabled={closeBusy}
+                style={{ background: "none", border: "none", color: "#ffffff", cursor: "pointer", fontSize: 18 }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleCloseDay} style={{ padding: "20px" }}>
+              {closeError && (
+                <div role="alert" className="error" style={{ marginBottom: 16, fontSize: 13 }}>
+                  {closeError}
+                </div>
+              )}
+
+              {accountsToClose.map((a: any) => {
+                const id = a.account_id;
+                const expected = a.expected;
+                const expectedCents = parseCents(expected);
+                const countedStr = closeCounts[id] ?? "";
+                const countedCents = parseCents(countedStr);
+                const diffCents = countedStr ? countedCents - expectedCents : 0n;
+                const diffFormatted = formatCents(diffCents);
+
+                return (
+                  <div
+                    key={id}
+                    style={{
+                      background: "#f8fafc",
+                      padding: 14,
+                      borderRadius: 10,
+                      border: "1px solid #e2e8f0",
+                      marginBottom: 16,
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8, fontSize: 13 }}>
+                      <span><b>{a.account_name}</b> ({a.holder || "Drawer"})</span>
+                      <span>Expected: <b style={{ color: "#0f766e" }}>₹{expected}</b></span>
+                    </div>
+
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 8 }}>
+                      <Field label="Physical Counted Cash (₹) *">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={closeCounts[id] ?? ""}
+                          onChange={(e) => setCloseCounts({ ...closeCounts, [id]: e.target.value })}
+                          placeholder="0.00"
+                          required
+                          style={{ fontSize: 14, padding: "8px 10px", fontWeight: 700 }}
+                        />
+                      </Field>
+
+                      <div style={{ display: "flex", flexDirection: "column", justifyContent: "center" }}>
+                        <span style={{ fontSize: 11, color: "#64748b", fontWeight: 600 }}>DIFFERENCE</span>
+                        <span
+                          style={{
+                            fontSize: 15,
+                            fontWeight: 800,
+                            color: diffCents === 0n ? "#16a34a" : "#dc2626",
+                            marginTop: 4,
+                          }}
+                        >
+                          {diffCents === 0n ? "₹0.00 (Exact Match)" : `₹${diffFormatted} (${diffCents > 0n ? "Surplus" : "Shortage"})`}
+                        </span>
+                      </div>
+                    </div>
+
+                    {diffCents !== 0n && (
+                      <Field label="Explanation for difference (Required, min 3 chars) *">
+                        <input
+                          type="text"
+                          value={closeReasons[id] ?? ""}
+                          onChange={(e) => setCloseReasons({ ...closeReasons, [id]: e.target.value })}
+                          placeholder="Reason for shortage/surplus..."
+                          required
+                          style={{ fontSize: 13, padding: "8px 10px" }}
+                        />
+                      </Field>
+                    )}
+                  </div>
+                );
+              })}
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 16 }}>
+                <Button
+                  type="button"
+                  className="secondary"
+                  onClick={() => setIsClosingOpen(false)}
+                  disabled={closeBusy}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  className="primary"
+                  disabled={closeBusy}
+                  style={{ background: "#0f766e", borderColor: "#0d9488" }}
+                >
+                  {closeBusy ? "Closing & Locking..." : "Confirm & Lock Day Close"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function OnlineVerificationReport({
+  masters,
+  onSelect,
+  defaultDate,
+}: {
+  masters: Row;
+  onSelect?: (id: string) => void;
+  defaultDate: string;
+}) {
+  const qc = useQueryClient();
+  const today = defaultDate || new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+  }).format(new Date());
+
+  const [from, setFrom] = useState(today.slice(0, 7) + "-01");
+  const [to, setTo] = useState(today);
+  const [statusFilter, setStatusFilter] = useState<"pending" | "rechecked" | "all">("pending");
+  const [selectedAccount, setSelectedAccount] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveSuccess, setSaveSuccess] = useState("");
+  const [saveError, setSaveError] = useState("");
+
+  const bankAccounts = useMemo(() => {
+    return arr(masters.accounts).filter(
+      (a) => a.type === "bank" && a.active !== false,
+    );
+  }, [masters.accounts]);
+
+  // Query online transactions (fetch status=all for the date range so count badges are always accurate)
+  const q = useQuery<Row[]>({
+    queryKey: ["report-online-verification", from, to, selectedAccount],
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        from,
+        to,
+        status: "all",
+      });
+      if (selectedAccount) params.set("accountId", selectedAccount);
+      const res = await api<Row>(`reports/online_verification?${params.toString()}`, rowSchema);
+      return arr(res.rows);
+    },
+  });
+
+  const allRows: Row[] = q.data ?? [];
+
+  const pendingRows = useMemo(
+    () => allRows.filter((r) => !r.rechecked),
+    [allRows],
+  );
+
+  const recheckedRows = useMemo(
+    () => allRows.filter((r) => Boolean(r.rechecked)),
+    [allRows],
+  );
+
+  // Filtered rows for current view
+  const displayedRows = useMemo(() => {
+    let list =
+      statusFilter === "pending"
+        ? pendingRows
+        : statusFilter === "rechecked"
+          ? recheckedRows
+          : allRows;
+
+    if (searchQuery.trim()) {
+      const qLower = searchQuery.toLowerCase().trim();
+      list = list.filter((r) => {
+        const idMatch = str(r.receipt_id).toLowerCase().includes(qLower);
+        const fromMatch = str(r.from_detail).toLowerCase().includes(qLower);
+        const streamMatch = str(r.stream).toLowerCase().includes(qLower);
+        const accMatch = str(r.account_name).toLowerCase().includes(qLower);
+        const noteMatch = str(r.note).toLowerCase().includes(qLower);
+        const amtMatch = str(r.amount).includes(qLower);
+        return idMatch || fromMatch || streamMatch || accMatch || noteMatch || amtMatch;
+      });
+    }
+
+    return list;
+  }, [allRows, pendingRows, recheckedRows, statusFilter, searchQuery]);
+
+  // Total amounts using exact Decimal
+  const pendingTotal = useMemo(() => {
+    return pendingRows
+      .reduce((acc, r) => acc.plus(new Decimal(str(r.amount || "0"))), new Decimal(0))
+      .toFixed(2);
+  }, [pendingRows]);
+
+  const recheckedTotal = useMemo(() => {
+    return recheckedRows
+      .reduce((acc, r) => acc.plus(new Decimal(str(r.amount || "0"))), new Decimal(0))
+      .toFixed(2);
+  }, [recheckedRows]);
+
+  const selectedTotal = useMemo(() => {
+    return allRows
+      .filter((r) => selectedIds.has(str(r.id)))
+      .reduce((acc, r) => acc.plus(new Decimal(str(r.amount || "0"))), new Decimal(0))
+      .toFixed(2);
+  }, [allRows, selectedIds]);
+
+  const handleTabChange = (tab: "pending" | "rechecked" | "all") => {
+    setStatusFilter(tab);
+    setSelectedIds(new Set());
+    setSaveError("");
+    setSaveSuccess("");
+  };
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectAll = () => {
+    if (selectedIds.size === displayedRows.length && displayedRows.length > 0) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(displayedRows.map((r) => str(r.id))));
+    }
+  };
+
+  const handleBatchSave = async () => {
+    if (selectedIds.size === 0) return;
+    setIsSaving(true);
+    setSaveError("");
+    setSaveSuccess("");
+    try {
+      const documentIds = Array.from(selectedIds);
+      await api(
+        "online-transactions/batch-recheck",
+        z.any(),
+        { documentIds, recheck: true },
+        "POST",
+      );
+      await qc.invalidateQueries({ queryKey: ["report-online-verification"] });
+      setSaveSuccess(`✓ Successfully marked ${documentIds.length} online transaction(s) as rechecked.`);
+      setSelectedIds(new Set());
+    } catch (err: any) {
+      setSaveError(err.message || "Failed to save rechecked status.");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleUndoSingle = async (docId: string) => {
+    setIsSaving(true);
+    setSaveError("");
+    setSaveSuccess("");
+    try {
+      await api(
+        "online-transactions/batch-recheck",
+        z.any(),
+        { documentIds: [docId], recheck: false },
+        "POST",
+      );
+      await qc.invalidateQueries({ queryKey: ["report-online-verification"] });
+      setSaveSuccess("✓ Moved transaction back to pending recheck.");
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(docId);
+        return next;
+      });
+    } catch (err: any) {
+      setSaveError(err.message || "Failed to undo transaction status.");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const setDateShortcut = (type: "today" | "yesterday" | "this_month") => {
+    if (type === "today") {
+      setFrom(today);
+      setTo(today);
+    } else if (type === "yesterday") {
+      const [y, m, d] = today.split("-").map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d));
+      dt.setUTCDate(dt.getUTCDate() - 1);
+      const yStr = dt.toISOString().slice(0, 10);
+      setFrom(yStr);
+      setTo(yStr);
+    } else if (type === "this_month") {
+      setFrom(today.slice(0, 7) + "-01");
+      setTo(today);
+    }
+    setSelectedIds(new Set());
+  };
+
+  const isAllSelected = displayedRows.length > 0 && selectedIds.size === displayedRows.length;
+
+  const renderStreamBadge = (stream: string) => {
+    const s = String(stream || "").toLowerCase();
+    let bg = "#e0f2fe";
+    let color = "#0369a1";
+    let border = "#bae6fd";
+    if (s.includes("direct")) {
+      bg = "#e0e7ff";
+      color = "#3730a3";
+      border = "#c7d2fe";
+    } else if (s.includes("foods")) {
+      bg = "#fef3c7";
+      color = "#92400e";
+      border = "#fde68a";
+    } else if (s.includes("sony")) {
+      bg = "#ccfbf1";
+      color = "#115e59";
+      border = "#99f6e4";
+    } else if (s.includes("credit")) {
+      bg = "#f3e8ff";
+      color = "#6b21a8";
+      border = "#e9d5ff";
+    }
+    return (
+      <span
+        style={{
+          display: "inline-block",
+          padding: "2px 8px",
+          borderRadius: "9999px",
+          fontSize: "0.75rem",
+          fontWeight: 600,
+          backgroundColor: bg,
+          color,
+          border: `1px solid ${border}`,
+          whiteSpace: "nowrap",
+        }}
+      >
+        {stream}
+      </span>
+    );
+  };
+
+  return (
+    <section className="panel" style={{ marginTop: 6, borderRadius: 16 }}>
+      {/* Top Title & Filters Bar */}
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 16,
+          marginBottom: 16,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <ShieldCheck style={{ width: 22, height: 22, color: "#0f766e" }} />
+          <strong
+            style={{
+              textTransform: "uppercase",
+              fontSize: "0.88rem",
+              letterSpacing: "0.6px",
+              color: "#44403c",
+              fontWeight: 800,
+            }}
+          >
+            ONLINE TRANSACTIONS VERIFICATION & BANK RECHECK
+          </strong>
+        </div>
+
+        {/* Date Filters & Account Selector */}
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          {/* Quick Shortcuts */}
+          <div style={{ display: "flex", gap: 4, background: "#f5f5f4", padding: 3, borderRadius: 8 }}>
+            <button
+              type="button"
+              onClick={() => setDateShortcut("today")}
+              style={{
+                border: "none",
+                background: from === today && to === today ? "#fff" : "transparent",
+                color: from === today && to === today ? "#0f766e" : "#57534e",
+                fontWeight: from === today && to === today ? 700 : 500,
+                fontSize: 12,
+                padding: "3px 8px",
+                borderRadius: 6,
+                cursor: "pointer",
+                boxShadow: from === today && to === today ? "0 1px 2px rgba(0,0,0,0.06)" : "none",
+              }}
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              onClick={() => setDateShortcut("yesterday")}
+              style={{
+                border: "none",
+                background: "transparent",
+                color: "#57534e",
+                fontWeight: 500,
+                fontSize: 12,
+                padding: "3px 8px",
+                borderRadius: 6,
+                cursor: "pointer",
+              }}
+            >
+              Yesterday
+            </button>
+            <button
+              type="button"
+              onClick={() => setDateShortcut("this_month")}
+              style={{
+                border: "none",
+                background: from === today.slice(0, 7) + "-01" && to === today ? "#fff" : "transparent",
+                color: from === today.slice(0, 7) + "-01" && to === today ? "#0f766e" : "#57534e",
+                fontWeight: from === today.slice(0, 7) + "-01" && to === today ? 700 : 500,
+                fontSize: 12,
+                padding: "3px 8px",
+                borderRadius: 6,
+                cursor: "pointer",
+                boxShadow: from === today.slice(0, 7) + "-01" && to === today ? "0 1px 2px rgba(0,0,0,0.06)" : "none",
+              }}
+            >
+              This Month
+            </button>
+          </div>
+
+          <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.85rem", color: "#78716c" }}>
+            <span>From:</span>
+            <input
+              type="date"
+              value={from}
+              onChange={(e) => {
+                setFrom(e.target.value);
+                setSelectedIds(new Set());
+              }}
+              style={{ padding: "4px 8px", fontSize: "0.85rem", borderRadius: 6, border: "1px solid #d6d3d1" }}
+            />
+          </label>
+          <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.85rem", color: "#78716c" }}>
+            <span>To:</span>
+            <input
+              type="date"
+              value={to}
+              onChange={(e) => {
+                setTo(e.target.value);
+                setSelectedIds(new Set());
+              }}
+              style={{ padding: "4px 8px", fontSize: "0.85rem", borderRadius: 6, border: "1px solid #d6d3d1" }}
+            />
+          </label>
+
+          {/* Account Filter */}
+          <select
+            value={selectedAccount}
+            onChange={(e) => {
+              setSelectedAccount(e.target.value);
+              setSelectedIds(new Set());
+            }}
+            style={{
+              padding: "4px 10px",
+              fontSize: "0.85rem",
+              borderRadius: 6,
+              border: "1px solid #d6d3d1",
+              background: "#fff",
+              color: "#374151",
+            }}
+          >
+            <option value="">All Receiving Accounts</option>
+            {bankAccounts.map((acc) => (
+              <option key={str(acc.id)} value={str(acc.id)}>
+                {str(acc.name)} ({str(acc.holder || "Bank")})
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Sub-Tabs: Pending / Rechecked / All & Search Bar */}
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 12,
+          marginBottom: 16,
+          borderBottom: "1px solid #f0f0f0",
+          paddingBottom: 12,
+        }}
+      >
+        <div style={{ display: "flex", gap: 8 }}>
+          <button
+            type="button"
+            onClick={() => handleTabChange("pending")}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "6px 14px",
+              borderRadius: 8,
+              border: statusFilter === "pending" ? "1px solid #0f766e" : "1px solid #e5e7eb",
+              backgroundColor: statusFilter === "pending" ? "#0f766e" : "#f9fafb",
+              color: statusFilter === "pending" ? "#fff" : "#4b5563",
+              fontWeight: statusFilter === "pending" ? 700 : 500,
+              fontSize: 13,
+              cursor: "pointer",
+            }}
+          >
+            <span>Pending Recheck</span>
+            <span
+              style={{
+                backgroundColor: statusFilter === "pending" ? "rgba(255,255,255,0.25)" : "#e5e7eb",
+                color: statusFilter === "pending" ? "#fff" : "#374151",
+                padding: "1px 7px",
+                borderRadius: "9999px",
+                fontSize: 11,
+                fontWeight: 700,
+              }}
+            >
+              {pendingRows.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleTabChange("rechecked")}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "6px 14px",
+              borderRadius: 8,
+              border: statusFilter === "rechecked" ? "1px solid #0f766e" : "1px solid #e5e7eb",
+              backgroundColor: statusFilter === "rechecked" ? "#0f766e" : "#f9fafb",
+              color: statusFilter === "rechecked" ? "#fff" : "#4b5563",
+              fontWeight: statusFilter === "rechecked" ? 700 : 500,
+              fontSize: 13,
+              cursor: "pointer",
+            }}
+          >
+            <span>Rechecked (History)</span>
+            <span
+              style={{
+                backgroundColor: statusFilter === "rechecked" ? "rgba(255,255,255,0.25)" : "#e5e7eb",
+                color: statusFilter === "rechecked" ? "#fff" : "#374151",
+                padding: "1px 7px",
+                borderRadius: "9999px",
+                fontSize: 11,
+                fontWeight: 700,
+              }}
+            >
+              {recheckedRows.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleTabChange("all")}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "6px 14px",
+              borderRadius: 8,
+              border: statusFilter === "all" ? "1px solid #0f766e" : "1px solid #e5e7eb",
+              backgroundColor: statusFilter === "all" ? "#0f766e" : "#f9fafb",
+              color: statusFilter === "all" ? "#fff" : "#4b5563",
+              fontWeight: statusFilter === "all" ? 700 : 500,
+              fontSize: 13,
+              cursor: "pointer",
+            }}
+          >
+            <span>All Transactions</span>
+            <span
+              style={{
+                backgroundColor: statusFilter === "all" ? "rgba(255,255,255,0.25)" : "#e5e7eb",
+                color: statusFilter === "all" ? "#fff" : "#374151",
+                padding: "1px 7px",
+                borderRadius: "9999px",
+                fontSize: 11,
+                fontWeight: 700,
+              }}
+            >
+              {allRows.length}
+            </span>
+          </button>
+        </div>
+
+        {/* Search Bar */}
+        <div style={{ position: "relative", minWidth: 260 }}>
+          <Search
+            style={{
+              position: "absolute",
+              left: 10,
+              top: "50%",
+              transform: "translateY(-50%)",
+              width: 15,
+              height: 15,
+              color: "#9ca3af",
+            }}
+          />
+          <input
+            type="text"
+            placeholder="Search receipt, customer, notes, or amount…"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            style={{
+              padding: "6px 12px 6px 32px",
+              fontSize: "0.85rem",
+              borderRadius: 8,
+              border: "1px solid #d1d5db",
+              width: "100%",
+            }}
+          />
+        </div>
+      </div>
+
+      {/* Summary KPI & Action Header */}
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 12,
+          padding: "12px 16px",
+          backgroundColor: "#f8fafc",
+          border: "1px solid #e2e8f0",
+          borderRadius: 12,
+          marginBottom: 16,
+        }}
+      >
+        <div style={{ display: "flex", gap: 20, alignItems: "center", flexWrap: "wrap" }}>
+          <div>
+            <span style={{ fontSize: 12, color: "#64748b", textTransform: "uppercase", fontWeight: 600 }}>
+              Pending Recheck
+            </span>
+            <div style={{ fontSize: 16, fontWeight: 700, color: "#b45309" }}>
+              {rupees(pendingTotal)} <span style={{ fontSize: 12, fontWeight: 500, color: "#78716c" }}>({pendingRows.length} items)</span>
+            </div>
+          </div>
+
+          <div style={{ borderLeft: "1px solid #cbd5e1", paddingLeft: 16 }}>
+            <span style={{ fontSize: 12, color: "#64748b", textTransform: "uppercase", fontWeight: 600 }}>
+              Already Rechecked
+            </span>
+            <div style={{ fontSize: 16, fontWeight: 700, color: "#15803d" }}>
+              {rupees(recheckedTotal)} <span style={{ fontSize: 12, fontWeight: 500, color: "#78716c" }}>({recheckedRows.length} items)</span>
+            </div>
+          </div>
+
+          {statusFilter === "pending" && selectedIds.size > 0 && (
+            <div style={{ borderLeft: "1px solid #cbd5e1", paddingLeft: 16 }}>
+              <span style={{ fontSize: 12, color: "#0369a1", textTransform: "uppercase", fontWeight: 700 }}>
+                Selected to Save
+              </span>
+              <div style={{ fontSize: 16, fontWeight: 800, color: "#0284c7" }}>
+                {rupees(selectedTotal)} <span style={{ fontSize: 12, fontWeight: 600 }}>({selectedIds.size} items)</span>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Batch Save Action Button */}
+        {statusFilter === "pending" && (
+          <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+            <Button
+              className="primary"
+              disabled={selectedIds.size === 0 || isSaving}
+              onClick={handleBatchSave}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                backgroundColor: selectedIds.size > 0 ? "#15803d" : undefined,
+                borderColor: selectedIds.size > 0 ? "#166534" : undefined,
+                fontWeight: 600,
+                padding: "8px 18px",
+                fontSize: 13,
+              }}
+            >
+              <CheckCircle2 style={{ width: 16, height: 16 }} />
+              {isSaving ? "Saving..." : `Save Checked (${selectedIds.size})`}
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {/* Notifications */}
+      {saveSuccess && (
+        <div
+          role="status"
+          style={{
+            padding: "10px 14px",
+            backgroundColor: "#f0fdf4",
+            color: "#166534",
+            border: "1px solid #bbf7d0",
+            borderRadius: 8,
+            marginBottom: 14,
+            fontSize: 13,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+          }}
+        >
+          <span>{saveSuccess}</span>
+          <button
+            type="button"
+            onClick={() => setSaveSuccess("")}
+            style={{ border: "none", background: "transparent", color: "#166534", cursor: "pointer", fontWeight: 700 }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {saveError && (
+        <div
+          role="alert"
+          style={{
+            padding: "10px 14px",
+            backgroundColor: "#fef2f2",
+            color: "#991b1b",
+            border: "1px solid #fecaca",
+            borderRadius: 8,
+            marginBottom: 14,
+            fontSize: 13,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+          }}
+        >
+          <span>{saveError}</span>
+          <button
+            type="button"
+            onClick={() => setSaveError("")}
+            style={{ border: "none", background: "transparent", color: "#991b1b", cursor: "pointer", fontWeight: 700 }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* Transactions Table */}
+      {q.isPending ? (
+        <p style={{ padding: "28px 0", color: "#78716c", textAlign: "center" }}>Loading online transactions…</p>
+      ) : q.isError ? (
+        <p role="alert" className="error">
+          {q.error.message}
+        </p>
+      ) : displayedRows.length === 0 ? (
+        <div style={{ textAlign: "center", padding: "40px 16px", color: "#64748b" }}>
+          <CheckCircle2 style={{ width: 36, height: 36, color: "#94a3b8", margin: "0 auto 12px" }} />
+          <p style={{ fontWeight: 600, fontSize: 15, margin: 0 }}>
+            {statusFilter === "pending"
+              ? "All clear! No pending online transactions to recheck."
+              : statusFilter === "rechecked"
+                ? "No rechecked transactions found for this date range."
+                : "No online transactions match the selected filters."}
+          </p>
+          <p style={{ fontSize: 13, color: "#94a3b8", marginTop: 4 }}>
+            {statusFilter === "pending"
+              ? "Any new online receipts recorded in bills, cigarette sales, foods, or Sony will appear here."
+              : "Try widening your date range or clearing the search query."}
+          </p>
+        </div>
+      ) : (
+        <div style={{ overflowX: "auto", border: "1px solid #e5e7eb", borderRadius: 8 }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+            <thead>
+              <tr style={{ backgroundColor: "#f8fafc", borderBottom: "2px solid #e2e8f0", textAlign: "left" }}>
+                {statusFilter === "pending" && (
+                  <th style={{ padding: "10px 12px", width: 44, textAlign: "center" }}>
+                    <input
+                      type="checkbox"
+                      checked={isAllSelected}
+                      onChange={toggleSelectAll}
+                      title={isAllSelected ? "Deselect all" : "Select all visible"}
+                      style={{ cursor: "pointer", width: 16, height: 16 }}
+                    />
+                  </th>
+                )}
+                <th style={{ padding: "10px 12px", color: "#475569", fontWeight: 700 }}>Date & Time</th>
+                <th style={{ padding: "10px 12px", color: "#475569", fontWeight: 700 }}>Receipt ID</th>
+                <th style={{ padding: "10px 12px", color: "#475569", fontWeight: 700, textAlign: "right" }}>Amount</th>
+                <th style={{ padding: "10px 12px", color: "#475569", fontWeight: 700 }}>Stream</th>
+                <th style={{ padding: "10px 12px", color: "#475569", fontWeight: 700 }}>From Where in Detail</th>
+                <th style={{ padding: "10px 12px", color: "#475569", fontWeight: 700 }}>Receiving Account</th>
+                <th style={{ padding: "10px 12px", color: "#475569", fontWeight: 700 }}>Notes / Remarks</th>
+                <th style={{ padding: "10px 12px", color: "#475569", fontWeight: 700, textAlign: "center", width: 110 }}>
+                  Status / Action
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {displayedRows.map((r) => {
+                const isSelected = selectedIds.has(str(r.id));
+                const isRechecked = Boolean(r.rechecked);
+
+                return (
+                  <tr
+                    key={str(r.id)}
+                    style={{
+                      borderBottom: "1px solid #e5e7eb",
+                      backgroundColor: isSelected ? "#f0fdf4" : undefined,
+                      transition: "background-color 0.1s ease",
+                    }}
+                  >
+                    {statusFilter === "pending" && (
+                      <td style={{ padding: "10px 12px", textAlign: "center" }}>
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleSelect(str(r.id))}
+                          style={{ cursor: "pointer", width: 16, height: 16 }}
+                        />
+                      </td>
+                    )}
+                    <td style={{ padding: "10px 12px", whiteSpace: "nowrap", color: "#334155" }}>
+                      <div>{dateLabel(str(r.date))}</div>
+                      {Boolean(r.created_at) && (
+                        <div style={{ fontSize: 11, color: "#94a3b8" }}>{timeOnlyLabel(str(r.created_at))}</div>
+                      )}
+                    </td>
+                    <td style={{ padding: "10px 12px", whiteSpace: "nowrap" }}>
+                      {onSelect ? (
+                        <button
+                          type="button"
+                          onClick={() => onSelect(str(r.id))}
+                          style={{
+                            border: "none",
+                            background: "transparent",
+                            color: "#0284c7",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                            padding: 0,
+                            textDecoration: "underline",
+                            fontFamily: "monospace",
+                            fontSize: "0.85rem",
+                          }}
+                        >
+                          {str(r.receipt_id || r.id)}
+                        </button>
+                      ) : (
+                        <span style={{ fontFamily: "monospace", fontWeight: 600 }}>{str(r.receipt_id || r.id)}</span>
+                      )}
+                    </td>
+                    <td style={{ padding: "10px 12px", textAlign: "right", whiteSpace: "nowrap" }}>
+                      <strong style={{ color: "#065f46", fontSize: "0.95rem" }}>{rupees(str(r.amount))}</strong>
+                    </td>
+                    <td style={{ padding: "10px 12px", whiteSpace: "nowrap" }}>
+                      {renderStreamBadge(str(r.stream))}
+                    </td>
+                    <td style={{ padding: "10px 12px", color: "#1e293b", fontWeight: 600 }}>
+                      {str(r.from_detail || "—")}
+                    </td>
+                    <td style={{ padding: "10px 12px", whiteSpace: "nowrap", color: "#475569", fontSize: 12 }}>
+                      <span
+                        style={{
+                          backgroundColor: "#f1f5f9",
+                          padding: "2px 8px",
+                          borderRadius: 4,
+                          border: "1px solid #e2e8f0",
+                        }}
+                      >
+                        {str(r.account_name || "Bank")}
+                      </span>
+                    </td>
+                    <td style={{ padding: "10px 12px", color: "#64748b", maxWidth: 220 }}>
+                      {str(r.note) ? (
+                        <span title={str(r.note)} style={{ wordBreak: "break-word" }}>
+                          {str(r.note)}
+                        </span>
+                      ) : (
+                        <span style={{ color: "#cbd5e1" }}>—</span>
+                      )}
+                    </td>
+                    <td style={{ padding: "10px 12px", textAlign: "center", whiteSpace: "nowrap" }}>
+                      {isRechecked ? (
+                        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}>
+                          <span
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 4,
+                              color: "#16a34a",
+                              fontWeight: 700,
+                              fontSize: 11,
+                              backgroundColor: "#f0fdf4",
+                              padding: "2px 8px",
+                              borderRadius: 6,
+                              border: "1px solid #bbf7d0",
+                            }}
+                          >
+                            <Check style={{ width: 12, height: 12 }} /> Rechecked
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleUndoSingle(str(r.id))}
+                            style={{
+                              border: "none",
+                              background: "transparent",
+                              color: "#dc2626",
+                              fontSize: 11,
+                              cursor: "pointer",
+                              textDecoration: "underline",
+                              padding: "1px 4px",
+                            }}
+                            title="Move back to pending recheck"
+                          >
+                            Undo
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => toggleSelect(str(r.id))}
+                          style={{
+                            border: isSelected ? "1px solid #16a34a" : "1px solid #d1d5db",
+                            backgroundColor: isSelected ? "#16a34a" : "#fff",
+                            color: isSelected ? "#fff" : "#374151",
+                            padding: "3px 10px",
+                            borderRadius: 6,
+                            fontSize: 12,
+                            fontWeight: 600,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {isSelected ? "✓ Checked" : "Check"}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function ReportExplorer({
   masters,
   onSelect,
   activeTab: propActiveTab,
   setActiveTab: propSetActiveTab,
+  reportDate,
 }: {
   masters: Row;
   onSelect?: (id: string) => void;
   activeTab?: string;
   setActiveTab?: (tab: string) => void;
+  reportDate?: string;
 }) {
   const today = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata",
   }).format(new Date()),
-    [localActiveTab, setLocalActiveTab] = useState<string>("transactions"),
+    [localActiveTab, setLocalActiveTab] = useState<string>("day_ledger"),
     activeTab = propActiveTab ?? localActiveTab,
     setActiveTab = propSetActiveTab ?? setLocalActiveTab,
     [from, setFrom] = useState(today.slice(0, 7) + "-01"),
@@ -1319,6 +3186,8 @@ export function ReportExplorer({
   const [txColNote, setTxColNote] = useState("");
 
   const reportTabs = [
+    { id: "day_ledger", label: "Daily Day Book (Ledger)", tableTitle: "DAILY DAY BOOK & CASH DRAWER RECONCILIATION" },
+    { id: "online_verification", label: "Online Verification (Recheck)", tableTitle: "ONLINE TRANSACTIONS VERIFICATION & BANK RECHECK" },
     { id: "transactions", label: "All transactions", tableTitle: "ALL TRANSACTIONS REGISTER (BILLS, RECEIPTS, EXPENSES, SALARIES & TRANSFERS)" },
     { id: "stock_verification", label: "Stock Verification (Loading Sheet)", tableTitle: "STOCK VERIFICATION & VEHICLE LOADING DISPATCH SHEET" },
     { id: "closes", label: "Daily closes and differences", tableTitle: "DAILY CASH CLOSINGS & DIFFERENCES" },
@@ -1333,7 +3202,7 @@ export function ReportExplorer({
       const res = await api<Row>(apiPath, rowSchema);
       return arr(res.rows);
     },
-    enabled: activeTab !== "stock_verification",
+    enabled: activeTab !== "stock_verification" && activeTab !== "day_ledger" && activeTab !== "online_verification",
   });
 
   const rawRows: Row[] = q.data ?? [];
@@ -1372,8 +3241,9 @@ export function ReportExplorer({
       if (txColDate.trim()) {
         const qDate = txColDate.toLowerCase().trim();
         const dateVal = String(r.date ?? "").toLowerCase();
+        const formattedVal = dateLabel(r.date).toLowerCase();
         const stampVal = timeOnlyLabel(r.created_at).toLowerCase();
-        if (!dateVal.includes(qDate) && !stampVal.includes(qDate)) return false;
+        if (!dateVal.includes(qDate) && !formattedVal.includes(qDate) && !stampVal.includes(qDate)) return false;
       }
       if (txColType) {
         const typeVal = String(r.type ?? "").toLowerCase();
@@ -1482,7 +3352,7 @@ export function ReportExplorer({
             Trial balances, salesman dues registers, and auditable ledger summaries
           </p>
         </div>
-        {activeTab !== "stock_verification" && (
+        {activeTab !== "stock_verification" && activeTab !== "day_ledger" && (
           <Button
             type="button"
             onClick={handleExport}
@@ -1549,7 +3419,11 @@ export function ReportExplorer({
         })}
       </div>
 
-      {activeTab === "stock_verification" ? (
+      {activeTab === "day_ledger" ? (
+        <DailyDayLedgerReport masters={masters} onSelect={onSelect} defaultDate={reportDate || to || today} />
+      ) : activeTab === "online_verification" ? (
+        <OnlineVerificationReport masters={masters} onSelect={onSelect} defaultDate={to || today} />
+      ) : activeTab === "stock_verification" ? (
         <StockVerificationReport masters={masters} onSelect={onSelect} defaultDate={today} />
       ) : (
         <section className="panel" style={{ marginTop: 6, borderRadius: 16 }}>
@@ -1896,32 +3770,35 @@ export function ReportExplorer({
                     displayedRows.map((r, i) => (
                       <tr key={str(r.id) || i} style={{ borderBottom: '1px solid #f1f5f9' }}>
                         <td style={{ padding: '10px 12px' }}>
-                          {r.id && onSelect ? (
-                            <button
-                              type="button"
-                              className="text-link"
-                              onClick={() => onSelect(str(r.id))}
-                              style={{
-                                fontWeight: 700,
-                                color: '#2563eb',
-                                background: 'none',
-                                border: 'none',
-                                padding: 0,
-                                cursor: 'pointer',
-                                textDecoration: 'underline',
-                                fontFamily: 'inherit',
-                                fontSize: 'inherit',
-                              }}
-                            >
-                              {str(r.no)}
-                            </button>
-                          ) : (
-                            <span style={{ fontWeight: 600 }}>{str(r.no)}</span>
-                          )}
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            {r.id && onSelect ? (
+                              <button
+                                type="button"
+                                className="text-link"
+                                onClick={() => onSelect(str(r.id))}
+                                style={{
+                                  fontWeight: 700,
+                                  color: '#2563eb',
+                                  background: 'none',
+                                  border: 'none',
+                                  padding: 0,
+                                  cursor: 'pointer',
+                                  textDecoration: 'underline',
+                                  fontFamily: 'inherit',
+                                  fontSize: 'inherit',
+                                }}
+                              >
+                                {str(r.no)}
+                              </button>
+                            ) : (
+                              <span style={{ fontWeight: 600 }}>{str(r.no)}</span>
+                            )}
+                            <ActorBadge initial={str(r.actor_initial)} email={str(r.actor_email)} />
+                          </div>
                         </td>
                         <td style={{ padding: '10px 12px', color: '#475569', whiteSpace: 'nowrap' }}>
                           <div style={{ display: 'flex', flexDirection: 'column' }}>
-                            <span style={{ fontWeight: 600, color: '#0f172a' }}>{str(r.date)}</span>
+                            <span style={{ fontWeight: 600, color: '#0f172a' }}>{dateLabel(r.date)}</span>
                             {r.created_at ? (
                               <span style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
                                 {timeOnlyLabel(r.created_at)}
@@ -2535,7 +4412,7 @@ export function PublicDocumentView({ docId, token }: { docId: string; token: str
               {str(d.kind)} #{str(d.number)}
             </span>
             <p style={{ margin: "6px 0 0", fontSize: 13, color: "#475569", fontWeight: 600 }}>
-              Date: {str(d.business_date).split("T")[0]}
+              Date: {dateLabel(d.business_date)}
             </p>
           </div>
         </div>
@@ -2721,7 +4598,7 @@ export function PublicDocumentView({ docId, token }: { docId: string; token: str
                   {claims.map((c) => (
                     <div key={str(c.id)} style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "#78350f", background: "#fef3c7", padding: "6px 10px", borderRadius: 4 }}>
                       <span>
-                        • {str(c.actual_date)} — Ref: <b>{str(c.reference || "Online Transfer")}</b>
+                        • {dateLabel(c.actual_date)} — Ref: <b>{str(c.reference || "Online Transfer")}</b>
                       </span>
                       <b>{rupees(c.amount)}</b>
                     </div>

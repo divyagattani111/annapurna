@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Search, Star, X } from "lucide-react";
 import { documentListResponse, rowsSchema } from "@ledger/contracts";
 import { api } from "../api";
-import { Button, Table, Field, Empty, DocLink, NoteTooltip } from "./ui";
+import { Button, Table, Field, Empty, DocLink, NoteTooltip, ActorBadge } from "./ui";
 import { type Row, str, arr, rupees, formatDateTime, dateLabel, timeOnlyLabel, resolveTransactionType, type TransactionTypeMeta } from "../utils/helpers";
 
 export function Documents({
@@ -467,13 +467,16 @@ export function Documents({
                 paginatedRows.map((r, i) => (
                   <tr key={str(r.id) || i} style={{ borderBottom: "1px solid #f1f5f9" }}>
                     <td style={{ padding: "10px 12px" }}>
-                      <button
-                        className="text-link"
-                        onClick={() => onSelect(str(r.id))}
-                        style={{ fontWeight: 600, color: "#2563eb", cursor: "pointer" }}
-                      >
-                        {str(r.number)}
-                      </button>
+                      <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                        <button
+                          className="text-link"
+                          onClick={() => onSelect(str(r.id))}
+                          style={{ fontWeight: 600, color: "#2563eb", cursor: "pointer" }}
+                        >
+                          {str(r.number)}
+                        </button>
+                        <ActorBadge initial={str(r.actor_initial)} email={str(r.actor_email)} />
+                      </div>
                     </td>
                     <td style={{ padding: "10px 12px", color: "#475569", whiteSpace: "nowrap" }}>
                       <div style={{ display: "flex", flexDirection: "column" }}>

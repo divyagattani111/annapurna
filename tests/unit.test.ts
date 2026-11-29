@@ -500,4 +500,109 @@ describe("H5 canonical fingerprinting & C4 UUID safety", () => {
     expect(managerCash?.id).toBe("acc-1");
     expect(managerBank?.id).toBe("acc-2");
   });
+
+  test("Local bill items draft preserves products, expires past midnight, and isolates Direct vs Retail", async () => {
+    const {
+      DIRECT_BILL_LOCAL_DRAFT_KEY,
+      RETAIL_BILL_LOCAL_DRAFT_KEY,
+      saveLocalBillDraft,
+      loadLocalBillDraft,
+      clearLocalBillDraft,
+      getLocalTodayDate,
+    } = await import("../apps/web/src/utils/localBillDraft");
+
+    const store: Record<string, string> = {};
+    const mockLocalStorage = {
+      getItem: (key: string) => store[key] || null,
+      setItem: (key: string, val: string) => {
+        store[key] = String(val);
+      },
+      removeItem: (key: string) => {
+        delete store[key];
+      },
+      clear: () => {
+        for (const k of Object.keys(store)) delete store[k];
+      },
+    };
+
+    // @ts-ignore
+    globalThis.window = { localStorage: mockLocalStorage } as any;
+
+    const today = getLocalTodayDate();
+
+    // 1. Save Direct draft
+    saveLocalBillDraft(DIRECT_BILL_LOCAL_DRAFT_KEY, {
+      rowIds: ["row-1", "row-2"],
+      rowProducts: { "row-1": "prod-cig-1", "row-2": "prod-cig-2" },
+      quantities: { "row-1": "10", "row-2": "5" },
+      discount: "100",
+    });
+
+    // Verify customer info was never requested or stored
+    const rawDirect = JSON.parse(store[DIRECT_BILL_LOCAL_DRAFT_KEY]!);
+    expect(rawDirect.customerId).toBeUndefined();
+    expect(rawDirect.customerName).toBeUndefined();
+    expect(rawDirect.savedDate).toBe(today);
+    expect(rawDirect.rowProducts["row-1"]).toBe("prod-cig-1");
+
+    // 2. Save Retail draft with different products
+    saveLocalBillDraft(RETAIL_BILL_LOCAL_DRAFT_KEY, {
+      rowIds: ["ret-1"],
+      rowProducts: { "ret-1": "prod-retail-99" },
+      quantities: { "ret-1": "3" },
+    });
+
+    // 3. Verify Direct vs Retail isolation
+    const loadedDirect = loadLocalBillDraft(DIRECT_BILL_LOCAL_DRAFT_KEY);
+    const loadedRetail = loadLocalBillDraft(RETAIL_BILL_LOCAL_DRAFT_KEY);
+
+    expect(loadedDirect?.rowProducts["row-1"]).toBe("prod-cig-1");
+    expect(loadedRetail?.rowProducts["ret-1"]).toBe("prod-retail-99");
+    expect(loadedRetail?.rowProducts["row-1"]).toBeUndefined();
+
+    // 4. Verify expiration:
+    // a) Older than 15 minutes (e.g. 16 minutes old) -> discards draft
+    store[DIRECT_BILL_LOCAL_DRAFT_KEY] = JSON.stringify({
+      savedDate: today,
+      timestamp: Date.now() - 16 * 60 * 1000,
+      rowIds: ["old-row"],
+      rowProducts: { "old-row": "prod-old" },
+      quantities: { "old-row": "1" },
+    });
+    const expired15Min = loadLocalBillDraft(DIRECT_BILL_LOCAL_DRAFT_KEY);
+    expect(expired15Min).toBeNull();
+    expect(store[DIRECT_BILL_LOCAL_DRAFT_KEY]).toBeUndefined();
+
+    // b) Within 15 minutes (e.g. 10 minutes old) -> keeps draft
+    store[DIRECT_BILL_LOCAL_DRAFT_KEY] = JSON.stringify({
+      savedDate: today,
+      timestamp: Date.now() - 10 * 60 * 1000,
+      rowIds: ["recent-row"],
+      rowProducts: { "recent-row": "prod-recent" },
+      quantities: { "recent-row": "5" },
+    });
+    const recentDraft = loadLocalBillDraft(DIRECT_BILL_LOCAL_DRAFT_KEY);
+    expect(recentDraft).not.toBeNull();
+    expect(recentDraft?.rowProducts["recent-row"]).toBe("prod-recent");
+
+    // c) If a draft has a previous calendar date (past midnight), loadLocalBillDraft discards it
+    store[DIRECT_BILL_LOCAL_DRAFT_KEY] = JSON.stringify({
+      savedDate: "2020-01-01",
+      timestamp: Date.now(),
+      rowIds: ["old-row"],
+      rowProducts: { "old-row": "prod-old" },
+      quantities: { "old-row": "1" },
+    });
+
+    const expiredDirect = loadLocalBillDraft(DIRECT_BILL_LOCAL_DRAFT_KEY);
+    expect(expiredDirect).toBeNull();
+    expect(store[DIRECT_BILL_LOCAL_DRAFT_KEY]).toBeUndefined();
+
+    // Retail draft from today should still remain intact
+    expect(loadLocalBillDraft(RETAIL_BILL_LOCAL_DRAFT_KEY)).not.toBeNull();
+
+    // 5. Explicit clear
+    clearLocalBillDraft(RETAIL_BILL_LOCAL_DRAFT_KEY);
+    expect(loadLocalBillDraft(RETAIL_BILL_LOCAL_DRAFT_KEY)).toBeNull();
+  });
 });

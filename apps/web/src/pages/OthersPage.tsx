@@ -36,6 +36,7 @@ import {
   rupees,
   parseMoneyNumber,
   formatDateTime,
+  dateLabel,
   type Row,
 } from "../utils/helpers";
 
@@ -84,7 +85,7 @@ export function OthersPage({
             },
             {
               id: "receive" as const,
-              label: "Others Collection",
+              label: "Other Collections",
               icon: HandCoins,
               color: "#8b5cf6",
             },
@@ -1494,7 +1495,7 @@ function SonyCollectionTab({
                       }}
                     >
                       <td style={{ padding: "8px 12px", color: "#44403c" }}>
-                        {str(r.business_date ?? r.date ?? "—")}
+                        {r.business_date || r.date ? dateLabel(r.business_date ?? r.date) : "—"}
                       </td>
                       <td style={{ padding: "8px 12px", fontWeight: 600, color: "#0c4a6e" }}>
                         {str(r.number ?? "—")}
@@ -1814,6 +1815,7 @@ function ExpensesAndSalaryTab({
 
       setStaffMember("");
       setPayee("");
+      setSalaryPeriod("");
       setAmount("");
       setNotes("");
       setSignatureBlob(null);
@@ -2371,7 +2373,27 @@ function ReceiveFromStaffTab({
   const [createdDocId, setCreatedDocId] = useState<string | null>(null);
 
   const accounts = arr(masters.accounts);
-  const defaultCash = str(accounts.find((a) => a.type === "cash")?.id ?? "");
+  const managerCashAcc = accounts.find(
+    (a) =>
+      a.type === "cash" &&
+      a.active !== false &&
+      (str(a.name).toLowerCase().includes("manager") ||
+        (!str(a.name).toLowerCase().includes("mudhasir") &&
+          !str(a.name).toLowerCase().includes("mubashir"))),
+  ) ?? accounts.find((a) => a.type === "cash" && a.active !== false) ?? accounts.find((a) => a.type === "cash");
+
+  const managerBankAcc = accounts.find(
+    (a) =>
+      a.type === "bank" &&
+      a.active !== false &&
+      (str(a.name).toLowerCase().includes("receiving") ||
+        str(a.name).toLowerCase().includes("manager") ||
+        (!str(a.name).toLowerCase().includes("mudhasir") &&
+          !str(a.name).toLowerCase().includes("mubashir"))),
+  ) ?? accounts.find((a) => a.type === "bank" && a.active !== false) ?? accounts.find((a) => a.type === "bank");
+
+  const cashAccountId = str(managerCashAcc?.id ?? "");
+  const bankAccountId = str(managerBankAcc?.id ?? "");
 
   const RECEIVE_FROM_OPTIONS = [
     "Humali online",
@@ -2386,14 +2408,16 @@ function ReceiveFromStaffTab({
   const [empName, setEmpName] = useState("");
   const [otherName, setOtherName] = useState("");
   const [empAmount, setEmpAmount] = useState("");
-  const [empAccount, setEmpAccount] = useState<string>(defaultCash);
+  const [empAccount, setEmpAccount] = useState<string>(bankAccountId || cashAccountId);
   const [empDate, setEmpDate] = useState(date);
   const [empNotes, setEmpNotes] = useState("");
   const [signatureBlob, setSignatureBlob] = useState<Blob | null>(null);
 
   useEffect(() => {
-    if (!empAccount && defaultCash) setEmpAccount(defaultCash);
-  }, [defaultCash, empAccount]);
+    if (!empAccount && (bankAccountId || cashAccountId)) {
+      setEmpAccount(bankAccountId || cashAccountId);
+    }
+  }, [bankAccountId, cashAccountId, empAccount]);
 
   const handleReceiveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2462,6 +2486,7 @@ function ReceiveFromStaffTab({
       setEmpName("");
       setOtherName("");
       setEmpAmount("");
+      setEmpAccount(bankAccountId || cashAccountId);
       setEmpNotes("");
       setSignatureBlob(null);
       await qc.invalidateQueries();
@@ -2487,12 +2512,21 @@ function ReceiveFromStaffTab({
         >
           <HandCoins size={18} style={{ color: "#8b5cf6" }} />
           <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: "#292524" }}>
-            Others Collection
+            Other Collections
           </h3>
         </div>
 
         <form onSubmit={handleReceiveSubmit}>
-          <div className="form-grid">
+          {/* Row 1: Received From *, Received Into Account *, Amount Received (₹) * */}
+          <div
+            className="form-grid-mobile"
+            style={{
+              display: "grid",
+              gridTemplateColumns: "minmax(200px, 1.1fr) minmax(150px, 0.7fr) minmax(220px, 1.5fr)",
+              gap: "0 16px",
+              alignItems: "start",
+            }}
+          >
             <Field label="Received From *">
               <select
                 value={empName}
@@ -2523,6 +2557,75 @@ function ReceiveFromStaffTab({
               )}
             </Field>
 
+            <Field label="Received Into Account *">
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  height: 38,
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setEmpAccount(cashAccountId);
+                  }}
+                  style={{
+                    flex: 1,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 5,
+                    padding: "4px 8px",
+                    borderRadius: 9999,
+                    border: empAccount === cashAccountId ? "1.5px solid #8b5cf6" : "1px solid #d6d3d1",
+                    background: empAccount === cashAccountId ? "#f5f3ff" : "#ffffff",
+                    color: empAccount === cashAccountId ? "#6d28d9" : "#57534e",
+                    fontWeight: empAccount === cashAccountId ? 700 : 500,
+                    fontSize: 12,
+                    cursor: "pointer",
+                    transition: "all 0.15s ease",
+                    boxShadow: empAccount === cashAccountId ? "0 1px 2px rgba(139, 92, 246, 0.18)" : "none",
+                  }}
+                >
+                  <Wallet size={13} style={{ color: empAccount === cashAccountId ? "#8b5cf6" : "#a8a29e" }} />
+                  <span>Cash</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setEmpAccount(bankAccountId);
+                  }}
+                  style={{
+                    flex: 1,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 5,
+                    padding: "4px 8px",
+                    borderRadius: 9999,
+                    border: empAccount === bankAccountId ? "1.5px solid #8b5cf6" : "1px solid #d6d3d1",
+                    background: empAccount === bankAccountId ? "#f5f3ff" : "#ffffff",
+                    color: empAccount === bankAccountId ? "#6d28d9" : "#57534e",
+                    fontWeight: empAccount === bankAccountId ? 700 : 500,
+                    fontSize: 12,
+                    cursor: "pointer",
+                    transition: "all 0.15s ease",
+                    boxShadow: empAccount === bankAccountId ? "0 1px 2px rgba(139, 92, 246, 0.18)" : "none",
+                  }}
+                >
+                  <Building2 size={13} style={{ color: empAccount === bankAccountId ? "#8b5cf6" : "#a8a29e" }} />
+                  <span>Online</span>
+                </button>
+              </div>
+            </Field>
+
             <Field label="Amount Received (₹) *">
               <input
                 inputMode="decimal"
@@ -2532,7 +2635,18 @@ function ReceiveFromStaffTab({
                 required
               />
             </Field>
+          </div>
 
+          {/* Row 2: Date * (small space), Notes */}
+          <div
+            className="form-grid-mobile"
+            style={{
+              display: "grid",
+              gridTemplateColumns: "180px minmax(250px, 1fr)",
+              gap: "0 16px",
+              alignItems: "start",
+            }}
+          >
             <Field label="Date *">
               <input
                 type="date"
@@ -2542,30 +2656,13 @@ function ReceiveFromStaffTab({
               />
             </Field>
 
-            <Field label="Received Into Account *">
-              <select
-                value={empAccount}
-                onChange={(e) => setEmpAccount(e.target.value)}
-                required
-              >
-                <option value="">Choose account…</option>
-                {accounts.map((a) => (
-                  <option key={str(a.id)} value={str(a.id)}>
-                    {str(a.name)} ({str(a.type)})
-                  </option>
-                ))}
-              </select>
+            <Field label="Reason / Notes">
+              <input
+                placeholder="e.g. Salary advance repayment, returned excess unspent cash…"
+                value={empNotes}
+                onChange={(e) => setEmpNotes(e.target.value)}
+              />
             </Field>
-
-            <div style={{ gridColumn: "1 / -1" }}>
-              <Field label="Reason / Notes">
-                <input
-                  placeholder="e.g. Salary advance repayment, returned excess unspent cash…"
-                  value={empNotes}
-                  onChange={(e) => setEmpNotes(e.target.value)}
-                />
-              </Field>
-            </div>
           </div>
 
           <div style={{ marginTop: 14 }}>
@@ -2626,7 +2723,7 @@ function ReceiveFromStaffTab({
       <Documents
         onSelect={onSelect}
         kind="employee_receipt,repay"
-        title="Staff Receipts & Repayments Register"
+        title="Other Collections Register"
       />
     </div>
   );

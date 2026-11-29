@@ -457,3 +457,21 @@ export const productPackPcs = pgTable(
   },
   (t) => [uniqueIndex("pack_pcs_product").on(t.org, t.productId)],
 );
+
+export const onlineRechecks = pgTable(
+  "online_rechecks",
+  {
+    id: id(),
+    org: uuid("org")
+      .notNull()
+      .references(() => organizations.id),
+    documentId: uuid("document_id")
+      .notNull()
+      .references(() => documents.id),
+    rechecked: boolean("rechecked").notNull().default(true),
+    recheckedBy: text("rechecked_by").notNull(),
+    recheckedAt: stamp(),
+    createdAt: stamp(),
+  },
+  (t) => [uniqueIndex("online_rechecks_org_doc_idx").on(t.org, t.documentId)],
+);

@@ -23,9 +23,9 @@ export class DomainError extends Error {
 export type Actor = {
   id: string;
   org: string;
-  role: "owner" | "manager" | "salesman";
+  email?: string;
+  role: "owner" | "manager";
   capabilities: Record<string, boolean>;
-  /** Set when role === "salesman"; the salesman row id this user is linked to */
   salesmanId?: string;
 };
 export type Row = Record<string, unknown>;
@@ -319,13 +319,18 @@ async function bankIdentity(
     sql`insert into bank_identities(org,account_id,identity,document_id) values(${a.org},${accountId},${identity.trim()},${documentId})`,
   );
 }
-async function checkDate(t: Tx, a: Actor, date: string) {
+async function checkDate(t: Tx, a: Actor, date: string, name?: CommandName) {
   ensure(date <= businessDate(), "Future completed postings are blocked");
-  if (a.role === "manager" || a.role === "salesman")
-    ensure(
-      date === businessDate(),
-      "Postings are only allowed on the current business date",
-    );
+  if (a.role === "manager") {
+    if (name === "close") {
+      // Allow closing an unclosed past date
+    } else {
+      ensure(
+        date === businessDate(),
+        "Postings are only allowed on the current business date",
+      );
+    }
+  }
   const closed = await rows(
     t,
     sql`select id from periods where org=${a.org} and date=${date} and closed=true`,
@@ -755,7 +760,7 @@ export async function command<K extends CommandName>(
       name !== "reject" &&
       name !== "resolveCloseException"
     )
-      await checkDate(t, a, date);
+      await checkDate(t, a, date, name);
     const result = await execute(t, a, name, p, date);
     if (opts.requestId) {
       await t.execute(
@@ -1822,6 +1827,23 @@ async function execute<K extends CommandName>(
       ensure(
         new Set(c.counts.map((x) => x.accountId)).size === c.counts.length,
         "Duplicate account in close counts",
+      );
+
+      // Verify double-entry ledger integrity for this date before locking close
+      const unbalanced = await rows<{ doc_id: string; number: string; diff: string }>(
+        t,
+        sql`select d.id as doc_id, d.number, sum(j.debit - j.credit)::numeric(18,2)::text as diff
+            from documents d
+            join journal j on j.document_id = d.id and j.org = d.org
+            where d.org = ${a.org} and d.business_date = ${date}
+            group by d.id, d.number
+            having sum(j.debit - j.credit) != 0`,
+      );
+      ensure(
+        unbalanced.length === 0,
+        `Cannot close day: found ${unbalanced.length} unbalanced transaction(s) on ${date}`,
+        "UNBALANCED_JOURNAL",
+        409,
       );
 
       const id = crypto.randomUUID();

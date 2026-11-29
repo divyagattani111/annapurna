@@ -7,7 +7,7 @@
  */
 
 import { cleanMoney } from "@ledger/contracts";
-import { D, type Row, str, arr } from "./helpers";
+import { D, type Row, str, arr, dateLabel } from "./helpers";
 
 // ─── 32-Column Text Helpers ──────────────────────────────────────────────────
 const LINE_WIDTH = 32;
@@ -160,7 +160,7 @@ export function buildBillEscPos(d: Row, data: Row | undefined, billLines: Row[])
   // Metadata
   builder.align("left");
   builder.line(row2("Bill #:", str(d.number)));
-  builder.line(row2("Date:", str(d.business_date || "").slice(0, 10)));
+  builder.line(row2("Date:", dateLabel(d.business_date)));
   builder.line(row2("Customer:", str(data?.customerName || "Counter")));
   if (data?.customerBeat) builder.line(row2("Beat:", str(data.customerBeat)));
   if (data?.salesmanName) builder.line(row2("Salesman:", str(data.salesmanName)));
@@ -235,7 +235,7 @@ export function buildReceiptEscPos(d: Row, data: Row | undefined): Uint8Array {
   // Meta
   builder.align("left");
   builder.line(row2("Receipt #:", str(d.number)));
-  builder.line(row2("Date:", str(d.business_date || "").slice(0, 10)));
+  builder.line(row2("Date:", dateLabel(d.business_date)));
   builder.line(row2("Customer:", str(data?.customerName || "-")));
   if (data?.customerBeat) builder.line(row2("Beat:", str(data.customerBeat)));
   if (data?.salesmanName) builder.line(row2("Salesman:", str(data.salesmanName)));

@@ -76,13 +76,29 @@ export function formatBilledCaption(
   return parts.join(" · ");
 }
 
-export const dateLabel = (s: unknown): string =>
-  new Intl.DateTimeFormat("en-IN", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    timeZone: "Asia/Kolkata",
-  }).format(new Date(str(s).slice(0, 10) + "T12:00:00+05:30"));
+export const dateLabel = (s: unknown): string => {
+  if (!s) return "";
+  const raw = str(s).trim();
+  if (/^\d{2}-\d{2}-\d{4}$/.test(raw)) return raw;
+  const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+  try {
+    const d = new Date(raw);
+    if (isNaN(d.getTime())) return raw;
+    const parts = new Intl.DateTimeFormat("en-IN", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      timeZone: "Asia/Kolkata",
+    }).formatToParts(d);
+    const day = parts.find((p) => p.type === "day")?.value;
+    const month = parts.find((p) => p.type === "month")?.value;
+    const year = parts.find((p) => p.type === "year")?.value;
+    return `${day}-${month}-${year}`;
+  } catch {
+    return raw;
+  }
+};
 
 export const timeOnlyLabel = (s: unknown): string => {
   if (!s) return "";
@@ -102,7 +118,7 @@ export const timeOnlyLabel = (s: unknown): string => {
     const hour = parts.find((p) => p.type === "hour")?.value;
     const minute = parts.find((p) => p.type === "minute")?.value;
     const dayPeriod = (parts.find((p) => p.type === "dayPeriod")?.value || "").toUpperCase();
-    return `${day}/${month}  ${hour}:${minute} ${dayPeriod}`;
+    return `${day}-${month}  ${hour}:${minute} ${dayPeriod}`;
   } catch {
     return "";
   }
@@ -113,15 +129,22 @@ export const formatDateTime = (s: unknown): string => {
   try {
     const d = new Date(String(s));
     if (isNaN(d.getTime())) return dateLabel(s);
-    return new Intl.DateTimeFormat("en-IN", {
+    const parts = new Intl.DateTimeFormat("en-IN", {
       day: "2-digit",
-      month: "short",
+      month: "2-digit",
       year: "numeric",
       hour: "numeric",
       minute: "2-digit",
       hour12: true,
       timeZone: "Asia/Kolkata",
-    }).format(d);
+    }).formatToParts(d);
+    const day = parts.find((p) => p.type === "day")?.value;
+    const month = parts.find((p) => p.type === "month")?.value;
+    const year = parts.find((p) => p.type === "year")?.value;
+    const hour = parts.find((p) => p.type === "hour")?.value;
+    const minute = parts.find((p) => p.type === "minute")?.value;
+    const dayPeriod = (parts.find((p) => p.type === "dayPeriod")?.value || "").toUpperCase();
+    return `${day}-${month}-${year} at ${hour}:${minute} ${dayPeriod}`;
   } catch {
     return dateLabel(s);
   }

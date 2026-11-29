@@ -39,10 +39,12 @@ import {
 export function MasterRecordsManager({
   masters,
   date,
+  owner,
   setAction,
 }: {
   masters: Row;
   date: string;
+  owner?: boolean;
   setAction: (n: CommandName) => void;
 }) {
   const [activeTab, setActiveTab] = useState<"products" | "confectionery" | "salesmen" | "employees" | "foods_salesmen">("products");
@@ -233,12 +235,16 @@ export function MasterRecordsManager({
           >
             <Download size={15} /> Backup Masters JSON
           </Button>
-          <Button className="secondary" onClick={() => setAction("opening")}>
-            Approve opening entry
-          </Button>
-          <Button className="secondary" onClick={() => setAction("adjustment")}>
-            Correcting adjustment
-          </Button>
+          {owner && (
+            <>
+              <Button className="secondary" onClick={() => setAction("opening")}>
+                Approve opening entry
+              </Button>
+              <Button className="secondary" onClick={() => setAction("adjustment")}>
+                Correcting adjustment
+              </Button>
+            </>
+          )}
         </div>
       </div>
 
@@ -653,7 +659,7 @@ export function MasterRecordsManager({
                             </div>
                             <div style={{ fontSize: "0.85rem", color: "#78716c", marginTop: 4, display: "flex", gap: 14, flexWrap: "wrap" }}>
                               <span>Rate: <b>₹{str(p.rate)}</b> / {str(p.unit)}</span>
-                              <span>Effective: <b>{str(p.effective_date || "Original")}</b></span>
+                              <span>Effective: <b>{p.effective_date ? dateLabel(p.effective_date) : "Original"}</b></span>
                               <span>Base: <b>{str(p.conversion)}</b> {str(p.base_unit)}</span>
                               <span>Fractional: <b>{p.fractional ? "Yes" : "No"}</b></span>
                               <span>Confirmed: <b>{p.confirmed ? "Yes" : "No"}</b></span>

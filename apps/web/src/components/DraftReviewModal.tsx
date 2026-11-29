@@ -6,7 +6,7 @@ import { Pencil, RefreshCw, Trash2, AlertTriangle, ExternalLink, CheckCircle2, P
 import { rowsSchema, rowSchema, commandResult, commands, cleanMoney, cleanDecimal, previewResponse, parseMultiAmounts } from "@ledger/contracts";
 import { api } from "../api";
 import { Button } from "./ui";
-import { D, type Row, str, arr, rupees, formatCents, parseCents, parseMoneyNumber } from "../utils/helpers";
+import { D, type Row, str, arr, rupees, formatCents, parseCents, parseMoneyNumber, dateLabel } from "../utils/helpers";
 import {
   CustomerSearchableSelect,
   ProductSearchableSelect,
@@ -496,7 +496,7 @@ export function DraftReviewModal({
                 Bill Date
               </span>
               <div style={{ fontSize: 15, fontWeight: 700, color: "#0f172a", marginTop: 2 }}>
-                {billDate || "—"}
+                {billDate ? dateLabel(billDate) : "—"}
               </div>
             </div>
 
@@ -787,7 +787,7 @@ export function DraftReviewModal({
                             }}
                           >
                             <span>
-                              • {str(oc.actual_date)} — Ref: <b>{str(oc.reference || "Online Transfer")}</b>
+                              • {dateLabel(oc.actual_date)} — Ref: <b>{str(oc.reference || "Online Transfer")}</b>
                             </span>
                             <b>{rupees(oc.amount)}</b>
                           </div>

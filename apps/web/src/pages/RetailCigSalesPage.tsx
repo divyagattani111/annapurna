@@ -48,6 +48,13 @@ import {
   ConfectionerySearchableSelect, BarcodeScannerInput,
   type ConfectioneryRowItem, type DraftConfectioneryItem,
 } from "../components/selectors";
+import {
+  RETAIL_BILL_LOCAL_DRAFT_KEY,
+  loadLocalBillDraft,
+  saveLocalBillDraft,
+  clearLocalBillDraft,
+  hasActualDraftItems,
+} from "../utils/localBillDraft";
 
 
 export function RetailCigSalesPage({
@@ -97,14 +104,13 @@ export function RetailCigSalesPage({
   const retailStats = (retailSummaryQuery.data ?? {}) as Row;
 
   const [selectedSalesmanId, setSelectedSalesmanId] = useState<string>(
-    initialSalesmanId || str(salesmenList[0]?.id ?? "")
+    initialSalesmanId || ""
   );
 
   useEffect(() => {
     if (initialSalesmanId) {
       setSelectedSalesmanId(initialSalesmanId);
       setBillSalesmanId(initialSalesmanId);
-      setReceiveSalesmanId(initialSalesmanId);
     }
   }, [initialSalesmanId]);
 
@@ -124,13 +130,16 @@ export function RetailCigSalesPage({
     setReceiveSuccess("");
     setReceiveError("");
     if (nextView === "new_bill") {
-      // Direct click on New Bill tab clears form completely
+      // Direct click on New Bill clears payments & notes, but retains active draft items if saved locally
+      const existingDraft = loadLocalBillDraft(RETAIL_BILL_LOCAL_DRAFT_KEY);
+      if (!existingDraft) {
+        setBillRowIds([crypto.randomUUID()]);
+        setBillRowProducts({});
+        setQuantities({});
+        setConfectioneryRows([]);
+        setBillDiscount("");
+      }
       setBillSalesmanId("");
-      setBillRowIds([crypto.randomUUID()]);
-      setBillRowProducts({});
-      setQuantities({});
-      setConfectioneryRows([]);
-      setBillDiscount("");
       setBillNote("");
       setBillPaperRef("");
       setBillWithPayments(true);
@@ -140,24 +149,61 @@ export function RetailCigSalesPage({
       setBillDraft(null);
       setBillDraftNotice("");
     }
+    if (nextView === "receive_money") {
+      // Direct click on Receive Money tab clears form completely
+      setReceiveSalesmanId("");
+      setReceiveCashAmount("");
+      setReceiveBankAmount("");
+      setReceiveNote("");
+    }
     setActiveView(nextView);
   };
 
+  // Local items draft auto-restore (clears after 15 mins of inactivity or past midnight; salesman / customer is left empty)
+  const initialLocalDraft = useMemo(() => loadLocalBillDraft(RETAIL_BILL_LOCAL_DRAFT_KEY), []);
+  const [restoredDraftNotice, setRestoredDraftNotice] = useState<string>(() =>
+    initialLocalDraft ? "Unsaved items from previous session were restored." : ""
+  );
+
+  useEffect(() => {
+    if (!restoredDraftNotice) return;
+    const timer = setTimeout(() => setRestoredDraftNotice(""), 8000);
+    return () => clearTimeout(timer);
+  }, [restoredDraftNotice]);
+
   // --- NEW BILL STATE ---
   const [billSalesmanId, setBillSalesmanId] = useState<string>(initialSalesmanId || "");
-  useEffect(() => {
-    if (selectedSalesmanId) {
-      setBillSalesmanId(selectedSalesmanId);
-    }
-  }, [selectedSalesmanId]);
 
   const [billDate, setBillDate] = useState(date);
-  const [billRowIds, setBillRowIds] = useState<string[]>(() => [crypto.randomUUID()]);
-  const [billRowProducts, setBillRowProducts] = useState<Record<string, string>>({});
-  const [quantities, setQuantities] = useState<Record<string, string>>({});
-  const [hasConfectionery, setHasConfectionery] = useState(false);
-  const [confectioneryRows, setConfectioneryRows] = useState<ConfectioneryRowItem[]>([]);
-  const [billDiscount, setBillDiscount] = useState("");
+  const [billRowIds, setBillRowIds] = useState<string[]>(() => (initialLocalDraft?.rowIds?.length ? initialLocalDraft.rowIds : [crypto.randomUUID()]));
+  const [billRowProducts, setBillRowProducts] = useState<Record<string, string>>(() => initialLocalDraft?.rowProducts || {});
+  const [quantities, setQuantities] = useState<Record<string, string>>(() => initialLocalDraft?.quantities || {});
+  const [hasConfectionery, setHasConfectionery] = useState(Boolean(initialLocalDraft?.hasConfectionery));
+  const [confectioneryRows, setConfectioneryRows] = useState<ConfectioneryRowItem[]>(() => initialLocalDraft?.confectioneryRows || []);
+  const [billDiscount, setBillDiscount] = useState(initialLocalDraft?.discount || "");
+
+  // Auto-save items & quantities locally on every change (runs asynchronously after paint, 0 lag)
+  useEffect(() => {
+    saveLocalBillDraft(RETAIL_BILL_LOCAL_DRAFT_KEY, {
+      rowIds: billRowIds,
+      rowProducts: billRowProducts,
+      quantities,
+      hasConfectionery,
+      confectioneryRows,
+      discount: billDiscount,
+    });
+  }, [billRowIds, billRowProducts, quantities, hasConfectionery, confectioneryRows, billDiscount]);
+
+  const handleClearLocalDraft = () => {
+    clearLocalBillDraft(RETAIL_BILL_LOCAL_DRAFT_KEY);
+    setBillRowIds([crypto.randomUUID()]);
+    setBillRowProducts({});
+    setQuantities({});
+    setHasConfectionery(false);
+    setConfectioneryRows([]);
+    setBillDiscount("");
+    setRestoredDraftNotice("");
+  };
 
   const cigaretteProducts = useMemo(
     () => arr(masters.products).filter((x) => x.active && (x.category === "CG-01 CIGARETTE" || x.category === "cigarette" || !x.category)),
@@ -351,14 +397,7 @@ export function RetailCigSalesPage({
   }, [restoreDraftRecord]);
 
   // --- RECEIVE MONEY STATE ---
-  const [receiveSalesmanId, setReceiveSalesmanId] = useState<string>(
-    selectedSalesmanId || str(salesmenList[0]?.id ?? "")
-  );
-  useEffect(() => {
-    if (selectedSalesmanId) {
-      setReceiveSalesmanId(selectedSalesmanId);
-    }
-  }, [selectedSalesmanId]);
+  const [receiveSalesmanId, setReceiveSalesmanId] = useState<string>("");
 
   const [receivePaymentDate, setReceivePaymentDate] = useState(date);
   const [receiveCashAmount, setReceiveCashAmount] = useState("");
@@ -1237,6 +1276,29 @@ export function RetailCigSalesPage({
               </Button>
             )}
           </div>
+
+          {restoredDraftNotice && (
+            <div style={{ background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 10, padding: "10px 14px", color: "#166534", marginBottom: 14, fontSize: 13, fontWeight: 500, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span>{restoredDraftNotice}</span>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <button
+                  type="button"
+                  onClick={handleClearLocalDraft}
+                  style={{ background: "none", border: "none", color: "#dc2626", textDecoration: "underline", cursor: "pointer", fontSize: 12, fontWeight: 600 }}
+                >
+                  Discard items
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRestoredDraftNotice("")}
+                  style={{ background: "none", border: "none", color: "#166534", cursor: "pointer", padding: "0 4px", fontSize: 16, lineHeight: 1 }}
+                  aria-label="Dismiss banner"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+          )}
 
           {billDraftNotice && (
             <div style={{ background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: 10, padding: "10px 14px", color: "#1e40af", marginBottom: 14, fontSize: 13, fontWeight: 500, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -2280,6 +2342,11 @@ export function RetailCigSalesPage({
             )}
 
             <div className="form-actions-mobile" style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 8 }}>
+              {hasActualDraftItems({ rowProducts: billRowProducts, quantities, confectioneryRows }) && (
+                <Button className="secondary" type="button" onClick={handleClearLocalDraft} style={{ color: "#dc2626" }}>
+                  Clear items
+                </Button>
+              )}
               <Button className="secondary" type="button" onClick={() => setActiveView("ledger")}>
                 Cancel
               </Button>
@@ -2574,7 +2641,7 @@ export function RetailCigSalesPage({
                 const sName = dData.salesmanName || values.salesmanName
                   ? str(dData.salesmanName || values.salesmanName)
                   : "Unknown Salesman";
-                const bDate = dData.date || values.date ? str(dData.date || values.date) : "No date";
+                const bDate = dData.date || values.date ? dateLabel(dData.date || values.date) : "No date";
                 const rowCnt = Array.isArray(dData.rowIds)
                   ? dData.rowIds.length
                   : Object.keys(dData.rowProducts || {}).length || Object.keys(dData.quantities || {}).length;
@@ -2673,6 +2740,8 @@ export function RetailCigSalesPage({
             if (d) loadDraftIntoRetailBill(d);
           }}
           onPostSuccess={({ id, number }) => {
+            clearLocalBillDraft(RETAIL_BILL_LOCAL_DRAFT_KEY);
+            setRestoredDraftNotice("");
             setReviewDraftRecord(null);
             setBillSuccess({
               text: "Bill created successfully! Number: ",

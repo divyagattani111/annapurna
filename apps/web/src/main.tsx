@@ -203,7 +203,7 @@ function App() {
     refetchOnWindowFocus: false,
   });
   const [page, setPage] = useState("Home");
-  const [reportTab, setReportTab] = useState("transactions");
+  const [reportTab, setReportTab] = useState("day_ledger");
   const [action, setAction] = useState<CommandName | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [, setSelectedHistory] = useState<string[]>([]);
@@ -265,10 +265,21 @@ function App() {
       return [];
     });
   }, [page, openCommand]);
-  const isSalesmanUser = (me.data as Row)?.role === "salesman";
+  const userEmail = str((me.data as Row)?.email || ((me.data as Row)?.user as Row)?.email || "").toLowerCase();
+  const isSalesPortal =
+    userEmail === "sales@annapurna.co.in" ||
+    str((me.data as Row)?.role) === "salesman" ||
+    Boolean((me.data as Row)?.salesmanId);
+
+  useEffect(() => {
+    if (isSalesPortal && page !== "Mudashir") {
+      setPage("Mudashir");
+    }
+  }, [isSalesPortal, page]);
+
   const navigate = (destination: string) => {
     if (workflowBusy) return;
-    if (isSalesmanUser) {
+    if (isSalesPortal) {
       if (destination !== "Mudashir") return;
       setAction(null);
       setDraftRecord(null);
@@ -318,12 +329,12 @@ function App() {
     const shortcut = (e: KeyboardEvent) => {
       if (e.key === "F2") {
         e.preventDefault();
-        if (!isSalesmanUser) openCommand("bill");
+        if (!isSalesPortal) openCommand("bill");
       }
     };
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [openCommand, isSalesmanUser]);
+  }, [openCommand, isSalesPortal]);
   const masters = useQuery({
     queryKey: ["masters"],
     queryFn: () => api("masters"),
@@ -332,8 +343,15 @@ function App() {
     dash = useQuery({
       queryKey: ["dashboard"],
       queryFn: () => api("dashboard"),
-      enabled: !!me.data,
+      enabled: !!me.data && !isSalesPortal,
+    }),
+    unclosedCheck = useQuery<any>({
+      queryKey: ["unclosed_check"],
+      queryFn: () => api("reports/unclosed_check"),
+      enabled: !!me.data && !isSalesPortal,
     });
+  const [dismissedUnclosed, setDismissedUnclosed] = useState(false);
+  const [reportDate, setReportDate] = useState<string>("");
   usePackPcsSynced(!!me.data);
   if (me.isPending) return <div className="loading">Opening your book…</div>;
   if (me.isError) return <Login />;
@@ -345,7 +363,7 @@ function App() {
     date = str(m.date),
     isOwner = m.role === "owner",
     owner = m.role === "owner" || m.role === "manager",
-    isSalesman = m.role === "salesman",
+    isSalesman = isSalesPortal,
     mubashirSalesman = arr(md.salesmen).find(
       (s) => str(s.name).trim().toUpperCase() === "MUBASHIR SALESMAN",
     ),
@@ -357,7 +375,7 @@ function App() {
       selected?.startsWith("customer-statement:") ||
       selected?.startsWith("verify:")
     ),
-    activePage = isSalesman
+    activePage = isSalesPortal
       ? "Mudashir"
       : action
         ? (commandSection[action] ?? page)
@@ -380,7 +398,7 @@ function App() {
               href="#"
               onClick={(e) => {
                 e.preventDefault();
-                navigate("Home");
+                navigate(isSalesPortal ? "Mudashir" : "Home");
               }}
               title={str(business.name) || "Sales & Money Book"}
             >
@@ -410,33 +428,45 @@ function App() {
           </div>
           <div className="workspace-profile">
             <div>
-              <strong>{isOwner ? "Owner workspace" : "Manager workspace"}</strong>
+              <strong>
+                {isSalesPortal
+                  ? "Salesman Portal"
+                  : isOwner
+                    ? "Owner workspace"
+                    : "Manager workspace"}
+              </strong>
               <small>
-                {str(business.mode) === "live"
-                  ? "Business records"
-                  : "Fictional demo records"}
+                {isSalesPortal
+                  ? "Direct route desk"
+                  : str(business.mode) === "live"
+                    ? "Business records"
+                    : "Fictional demo records"}
               </small>
             </div>
-            <span className="role-badge">{isOwner ? "OWNER" : "MANAGER"}</span>
+            <span className="role-badge">
+              {isSalesPortal ? "SALES" : isOwner ? "OWNER" : "MANAGER"}
+            </span>
           </div>
           <nav aria-label="Main navigation">
-            {nav.map(([label, Icon]) => (
-              <Button
-                key={label}
-                disabled={workflowBusy}
-                aria-current={activePage === label ? "page" : undefined}
-                className={
-                  activePage === label
-                    ? "nav-item active"
-                    : "nav-item"
-                }
-                title={sidebarCollapsed ? (label === "Home" ? "Dashboard" : label) : undefined}
-                onClick={() => navigate(label)}
-              >
-                <Icon size={19} />
-                <span className="nav-label">{label === "Home" ? "Dashboard" : label}</span>
-              </Button>
-            ))}
+            {nav
+              .filter(([label]) => !isSalesPortal || label === "Mudashir")
+              .map(([label, Icon]) => (
+                <Button
+                  key={label}
+                  disabled={workflowBusy}
+                  aria-current={activePage === label ? "page" : undefined}
+                  className={
+                    activePage === label
+                      ? "nav-item active"
+                      : "nav-item"
+                  }
+                  title={sidebarCollapsed ? (label === "Home" ? "Dashboard" : label) : undefined}
+                  onClick={() => navigate(label)}
+                >
+                  <Icon size={19} />
+                  <span className="nav-label">{label === "Home" ? "Dashboard" : label}</span>
+                </Button>
+              ))}
           </nav>
           <div className="sidebar-bottom">
             <Button
@@ -455,24 +485,6 @@ function App() {
           </div>
         </aside>
         <div className="main-wrap">
-          <header>
-            <div className="header-left">
-              <span>{dateLabel(date)} · Asia/Kolkata</span>
-              <span className={d?.dayClosed ? "day-state closed" : "day-state"}>
-                {!d
-                  ? "CHECKING DATE…"
-                  : d.dayClosed
-                    ? "DAY CLOSED"
-                    : "DAY OPEN"}
-              </span>
-            </div>
-            <span className="mode">
-              {str(business.mode).toUpperCase()} ·{" "}
-              {business.mode === "live"
-                ? "Business records"
-                : "Fictional records"}
-            </span>
-          </header>
           <main className={workflowOpen ? "workflow-main" : undefined}>
             <div className="page-content" hidden={workflowOpen}>
               <div className="page-heading">
@@ -542,7 +554,7 @@ function App() {
                       </Button>
                     </>
                   )}
-                  {page === "Home" && (
+                  {page === "Home" && !isSalesPortal && (
                     <>
                       <Button
                         className="secondary"
@@ -566,22 +578,89 @@ function App() {
                   )}
                 </div>
               </div>
-              {(masters.isError || dash.isError) && (
+              {((!isSalesPortal && dash.isError) || masters.isError) && (
                 <div role="alert" className="error">
                   Unable to refresh records.{" "}
                   {str((masters.error ?? dash.error)?.message)}{" "}
                   <Button
                     onClick={() => {
                       masters.refetch();
-                      dash.refetch();
+                      if (!isSalesPortal) dash.refetch();
                     }}
                   >
                     Retry
                   </Button>
                 </div>
               )}
+              {!isSalesPortal && unclosedCheck.data?.has_unclosed && !dismissedUnclosed && (
+                <div
+                  style={{
+                    background: "#fffbeb",
+                    border: "1px solid #fde68a",
+                    borderRadius: 12,
+                    padding: "14px 20px",
+                    marginBottom: 20,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 16,
+                    flexWrap: "wrap",
+                    boxShadow: "0 1px 3px rgba(0,0,0,0.05)",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                    <div style={{ fontSize: 24 }}>⚠️</div>
+                    <div>
+                      <strong style={{ color: "#92400e", fontSize: 14 }}>
+                        Previous day ({unclosedCheck.data.unclosed_date}) had transactions but was not closed.
+                      </strong>
+                      <p style={{ margin: "2px 0 0", fontSize: 13, color: "#b45309" }}>
+                        Expected cash in drawer: <strong>₹{unclosedCheck.data.expected_cash}</strong> ({unclosedCheck.data.doc_count} transactions recorded)
+                      </p>
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <Button
+                      className="primary"
+                      style={{ fontSize: 13, padding: "7px 16px", background: "#d97706", borderColor: "#b45309" }}
+                      onClick={() => {
+                        setReportDate(unclosedCheck.data.unclosed_date);
+                        setReportTab("day_ledger");
+                        setPage("Reports");
+                      }}
+                    >
+                      View & Close {unclosedCheck.data.unclosed_date}
+                    </Button>
+                    <Button
+                      className="secondary"
+                      style={{ fontSize: 13, padding: "7px 12px" }}
+                      onClick={() => setDismissedUnclosed(true)}
+                    >
+                      Dismiss
+                    </Button>
+                  </div>
+                </div>
+              )}
               <div style={{ display: selected ? "none" : undefined }}>
-                {page === "Home" ? (
+                {isSalesPortal || page === "Mudashir" ? (
+                  <DirectCigSalesPage
+                    date={date}
+                    masters={md}
+                    owner={owner}
+                    onSelect={openDocument}
+                    onCustomerStatement={(custId: string) => openDocument("customer-statement:" + custId)}
+                    restoreDraftRecord={directBillDraftRecord}
+                    onClearRestoreDraft={() => setDirectBillDraftRecord(null)}
+                    lockedSalesmanId={isSalesPortal ? (str(m.salesmanId) || mubashirSalesmanId) : mubashirSalesmanId}
+                    activeView={directActiveView}
+                    onViewChange={setDirectActiveView}
+                    initialBillCustomerId={directBillCustomerId}
+                    initialReceiveCustomerId={directReceiveCustomerId}
+                    onClearInitialBillCustomer={() => setDirectBillCustomerId(null)}
+                    onClearInitialReceiveCustomer={() => setDirectReceiveCustomerId(null)}
+                    initialSalesmanId={mubashirSalesmanId || selectedSalesmanId}
+                  />
+                ) : page === "Home" ? (
                   d ? (
                     <Dashboard
                       data={d}
@@ -647,24 +726,6 @@ function App() {
                       setPage("Retail");
                       openDocument(null);
                     }}
-                  />
-                ) : (isSalesman || page === "Mudashir") ? (
-                  <DirectCigSalesPage
-                    date={date}
-                    masters={md}
-                    owner={owner}
-                    onSelect={openDocument}
-                    onCustomerStatement={(custId: string) => openDocument("customer-statement:" + custId)}
-                    restoreDraftRecord={directBillDraftRecord}
-                    onClearRestoreDraft={() => setDirectBillDraftRecord(null)}
-                    lockedSalesmanId={isSalesman ? (str(m.salesmanId) || mubashirSalesmanId) : mubashirSalesmanId}
-                    activeView={directActiveView}
-                    onViewChange={setDirectActiveView}
-                    initialBillCustomerId={directBillCustomerId}
-                    initialReceiveCustomerId={directReceiveCustomerId}
-                    onClearInitialBillCustomer={() => setDirectBillCustomerId(null)}
-                    onClearInitialReceiveCustomer={() => setDirectReceiveCustomerId(null)}
-                    initialSalesmanId={mubashirSalesmanId || selectedSalesmanId}
                   />
                 ) : page === "Others" ? (
                   <OthersPage
@@ -743,6 +804,7 @@ function App() {
                     onSelect={openDocument}
                     activeTab={reportTab}
                     setActiveTab={setReportTab}
+                    reportDate={reportDate}
                   />
                 ) : (
                   <SettingsPage
@@ -2132,6 +2194,7 @@ function SettingsPage({
     <MasterRecordsManager
       masters={masters}
       date={date}
+      owner={owner}
       setAction={setAction}
     />
   );
@@ -2458,8 +2521,8 @@ const specs: Partial<Record<CommandName, Spec[]>> = {
     { key: "targetId", label: "Salesman / money account", source: "accounts" },
     {
       key: "direction",
-      label: "Effect on signed balance",
-      options: ["increase", "decrease"],
+      label: "Short or Excess",
+      options: ["decrease", "increase"],
     },
     amount,
     {
@@ -3246,7 +3309,9 @@ function CommandPage({
                           : values.target === "money"
                             ? "Select Money / Bank Account"
                             : f.label
-                      : f.label;
+                      : name === "adjustment" && f.key === "direction"
+                        ? "Short or Excess"
+                        : f.label;
                   return (
                     <Field
                       key={f.key}
@@ -3270,7 +3335,13 @@ function CommandPage({
                               const optLabel =
                                 name === "opening" && f.key === "target" && o === "customer"
                                   ? "Mudhashir's Customers"
-                                  : o.replaceAll("_", " ");
+                                  : name === "adjustment" && f.key === "direction"
+                                    ? o === "decrease"
+                                      ? "Short"
+                                      : o === "increase"
+                                        ? "Excess"
+                                        : o.replaceAll("_", " ")
+                                    : o.replaceAll("_", " ");
                               return (
                                 <option key={o} value={o}>
                                   {optLabel}
@@ -3806,7 +3877,7 @@ function CommandPage({
                             );
                           }}
                         />
-                        {str(r.date)} · {str(r.number)} · in {rupees(r.inflow)}{" "}
+                        {dateLabel(r.date)} · {str(r.number)} · in {rupees(r.inflow)}{" "}
                         / out {rupees(r.outflow)}
                       </label>
                     ))
@@ -4644,7 +4715,9 @@ function CustomerStatementPage({
                   (row.data as Row)?.reference ||
                   ""
                 ).toLowerCase();
-                if (!num.includes(term) && !type.includes(term) && !acc.includes(term) && !note.includes(term)) {
+                const dVal = str(row.date).toLowerCase();
+                const dFmt = dateLabel(row.date).toLowerCase();
+                if (!num.includes(term) && !type.includes(term) && !acc.includes(term) && !note.includes(term) && !dVal.includes(term) && !dFmt.includes(term)) {
                   return false;
                 }
               }
@@ -4985,6 +5058,8 @@ function StatementPage({
                     account +
                     " " +
                     str(e.date) +
+                    " " +
+                    dateLabel(e.date) +
                     " " +
                     str(rowData.note || "") +
                     " " +
