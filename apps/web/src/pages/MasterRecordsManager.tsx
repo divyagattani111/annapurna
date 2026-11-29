@@ -49,6 +49,12 @@ export function MasterRecordsManager({
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingItem, setEditingItem] = useState<{ type: string; id: string } | null>(null);
   const [status, setStatus] = useState("");
+
+  useEffect(() => {
+    if (!status) return;
+    const timer = setTimeout(() => setStatus(""), 10000);
+    return () => clearTimeout(timer);
+  }, [status]);
   const qc = useQueryClient();
 
   const [newConfCode, setNewConfCode] = useState("");
@@ -306,7 +312,7 @@ export function MasterRecordsManager({
       </div>
 
       {status && (
-        <p className="notice" role="status" style={{ marginBottom: 16 }}>
+        <p className="notice success" role="status" style={{ marginBottom: 16 }}>
           {status}
         </p>
       )}
@@ -1547,6 +1553,12 @@ export function SalesmanPolicyEditor({
   const [changeSummary, setChangeSummary] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!changeSummary) return;
+    const timer = setTimeout(() => setChangeSummary(null), 10000);
+    return () => clearTimeout(timer);
+  }, [changeSummary]);
+
+  useEffect(() => {
     if (customersQuery.data) {
       setCustomerList(customersQuery.data);
       if (customersQuery.data.length > 0 && !selectedCustId) {
@@ -2127,6 +2139,12 @@ export function MasterForm({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const qc = useQueryClient();
+
+  useEffect(() => {
+    if (error !== "Saved.") return;
+    const timer = setTimeout(() => setError(""), 10000);
+    return () => clearTimeout(timer);
+  }, [error]);
 
   return (
     <form

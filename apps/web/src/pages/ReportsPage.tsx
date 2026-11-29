@@ -1303,6 +1303,12 @@ export function ReportExplorer({
     [offset, setOffset] = useState(0),
     [exportStatus, setExportStatus] = useState("");
 
+  useEffect(() => {
+    if (!exportStatus) return;
+    const timer = setTimeout(() => setExportStatus(""), 10000);
+    return () => clearTimeout(timer);
+  }, [exportStatus]);
+
   // Dedicated column-wise filters for All Transactions
   const [txColNo, setTxColNo] = useState("");
   const [txColDate, setTxColDate] = useState("");
@@ -2014,7 +2020,7 @@ export function ReportExplorer({
           )}
 
           {exportStatus && (
-            <p className="notice" role="status" style={{ marginTop: 12 }}>
+            <p className="notice success" role="status" style={{ marginTop: 12 }}>
               {exportStatus}
             </p>
           )}

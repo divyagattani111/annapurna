@@ -767,6 +767,38 @@ test("A39 opening repeated key idempotent and duplicate totals blocked", async (
   await expect(f.run("opening", { ...p, rowId: "2" })).rejects.toThrow();
   expect(await due(f)).toBe("5000.00");
 });
+test("Reversing an opening balance allows recording a new opening balance for the same target", async () => {
+  const f = await fixture(),
+    p1 = {
+      date,
+      target: "trade",
+      targetId: f.s1,
+      amount: "5000",
+      batchId: "B1",
+      rowId: "1",
+    };
+  const opened = await f.run("opening", p1);
+  expect(await due(f)).toBe("5000.00");
+
+  await f.run("reverse", {
+    documentId: opened.id,
+    reason: "entered wrong amount",
+    date,
+  });
+  expect(await due(f)).toBe("0.00");
+
+  const p2 = {
+    date,
+    target: "trade",
+    targetId: f.s1,
+    amount: "7000",
+    batchId: "B2",
+    rowId: "2",
+  };
+  const corrected = await f.run("opening", p2);
+  expect(corrected.id).toBeDefined();
+  expect(await due(f)).toBe("7000.00");
+});
 test("A40 statement brought forward and exact 4000.00 JSON string", async () => {
   const f = await fixture();
   await f.bill("40");
@@ -2067,3 +2099,48 @@ test("Direct vs Retail route collection accounts routing guarantee", async () =>
   expect(reactivatedAcc.active).toBe(true);
   expect(await f.bal("money:" + mudhasirCashId)).toBe("130.00"); // 80 + 50
 });
+
+test("Reversing a route receipt excludes it from inbound pending handovers and dashboard metrics", async () => {
+  const f = await fixture();
+  const cookie = await authCookie(f, "owner");
+
+  const mudhasirSalesmanId = crypto.randomUUID();
+  const mudhasirCashId = crypto.randomUUID();
+
+  await db.execute(
+    sql`insert into salesmen(id,org,code,name,details) values(${mudhasirSalesmanId},${f.org},'MUD2','Mubashir Salesman',${JSON.stringify({ isDirectRoute: true })})`,
+  );
+  await db.execute(
+    sql`insert into money_accounts(id,org,name,type,holder) values(${mudhasirCashId},${f.org},'Mudhasir cash account','cash','Mudhasir')`,
+  );
+
+  const r = await request(cookie, "commands/receipt", {
+    date,
+    salesmanId: mudhasirSalesmanId,
+    amount: "500.00",
+    accountId: mudhasirCashId,
+    method: "cash",
+    actualDate: date,
+  });
+  expect(r.status).toBe(201);
+  const doc = await r.json();
+
+  let dash = await (await request(cookie, "dashboard?asOf=" + date)).json();
+  const pendingBefore = dash.pendingHandovers.filter((h: { salesman_id: string }) => h.salesman_id === mudhasirSalesmanId);
+  expect(pendingBefore).toHaveLength(1);
+  expect(pendingBefore[0].amount).toBe("500.00");
+  expect(dash.segments.mubashir_collections).toBe("500.00");
+
+  const rev = await request(cookie, "commands/reverse", {
+    date,
+    documentId: doc.id,
+    reason: "entry error",
+  });
+  expect(rev.status).toBe(201);
+
+  dash = await (await request(cookie, "dashboard?asOf=" + date)).json();
+  const pendingAfter = dash.pendingHandovers.filter((h: { salesman_id: string }) => h.salesman_id === mudhasirSalesmanId);
+  expect(pendingAfter).toHaveLength(0);
+  expect(dash.segments.mubashir_collections).toBe("0.00");
+});
+

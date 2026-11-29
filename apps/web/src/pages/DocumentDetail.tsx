@@ -13,7 +13,21 @@ import {
   Printer,
   Download,
   Search,
+  Bluetooth,
+  Usb,
+  Zap,
+  ChevronDown,
+  FileText,
+  Layers,
+  CheckCircle2,
+  AlertCircle,
 } from "lucide-react";
+import {
+  buildBillEscPos,
+  buildReceiptEscPos,
+  printViaBluetooth,
+  printViaSerial,
+} from "../utils/thermalPrinter";
 import {
   rowsSchema, rowSchema, commandResult, commands, cleanMoney, cleanDecimal,
   parseMultiAmounts, cleanIndianPhone, type CommandName,
@@ -839,17 +853,17 @@ function BillThermalView({
     : (onlineFromReceipts.gt(0) ? onlineFromReceipts.toFixed(2) : undefined);
 
   return (
-    <div className="print-template-thermal" style={{ fontSize: "7.5pt" }}>
-      <div style={{ textAlign: "center", marginBottom: 4 }}>
-        <div style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase" }}>{businessName}</div>
-        {address && <div style={{ fontSize: "7pt" }}>{address}</div>}
-        {phone && <div style={{ fontSize: "7pt" }}>Ph: {phone}</div>}
-        <div style={{ fontSize: "7.5pt", fontWeight: 700, margin: "2px 0" }}>* CASH / CREDIT MEMO *</div>
+    <div className="print-template-thermal" style={{ fontSize: "6.8pt" }}>
+      <div style={{ textAlign: "center", marginBottom: 3 }}>
+        <div style={{ fontSize: "8.5pt", fontWeight: 800, textTransform: "uppercase" }}>{businessName}</div>
+        {address && <div style={{ fontSize: "6.2pt" }}>{address}</div>}
+        {phone && <div style={{ fontSize: "6.2pt" }}>Ph: {phone}</div>}
+        <div style={{ fontSize: "6.8pt", fontWeight: 700, margin: "1px 0" }}>* CASH / CREDIT MEMO *</div>
       </div>
 
       <div className="dotted-line" />
 
-      <div style={{ fontSize: "7.5pt", lineHeight: 1.25 }}>
+      <div style={{ fontSize: "6.8pt", lineHeight: 1.2 }}>
         <div>Bill #: <b>{str(d.number)}</b></div>
         <div>Date: <b>{dateLabel(d.business_date)}</b></div>
         <div>Customer: <b>{str(data?.customerName || "Counter")}</b></div>
@@ -859,12 +873,12 @@ function BillThermalView({
 
       <div className="dotted-line" />
 
-      <table style={{ width: "100%", fontSize: "7pt", borderCollapse: "collapse" }}>
+      <table style={{ width: "100%", fontSize: "6.5pt", borderCollapse: "collapse", tableLayout: "fixed" }}>
         <thead>
           <tr style={{ borderBottom: "1px dashed #000" }}>
-            <th style={{ textAlign: "left", padding: "2px 0" }}>Item</th>
-            <th style={{ textAlign: "right", padding: "2px 0" }}>Qty</th>
-            <th style={{ textAlign: "right", padding: "2px 0" }}>Amt</th>
+            <th style={{ textAlign: "left", padding: "1px 0", width: "50%" }}>Item</th>
+            <th style={{ textAlign: "right", padding: "1px 0", width: "18%" }}>Qty</th>
+            <th style={{ textAlign: "right", padding: "1px 0", width: "32%" }}>Amt</th>
           </tr>
         </thead>
         <tbody>
@@ -874,11 +888,11 @@ function BillThermalView({
             const qty = str(l.quantity).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
             return (
               <tr key={i}>
-                <td style={{ padding: "2px 0", maxWidth: 110, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                <td style={{ padding: "1px 0", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                   {name}
                 </td>
-                <td style={{ textAlign: "right", padding: "2px 0" }}>{qty}</td>
-                <td style={{ textAlign: "right", padding: "2px 0", fontWeight: 700 }}>{rupees(l.amount)}</td>
+                <td style={{ textAlign: "right", padding: "1px 0" }}>{qty}</td>
+                <td style={{ textAlign: "right", padding: "1px 0", fontWeight: 700 }}>{rupees(l.amount)}</td>
               </tr>
             );
           })}
@@ -887,7 +901,7 @@ function BillThermalView({
 
       <div className="dotted-line" />
 
-      <div style={{ fontSize: "7.5pt", lineHeight: 1.35 }}>
+      <div style={{ fontSize: "6.8pt", lineHeight: 1.25 }}>
         {Boolean(data?.billDiscount && Number(data.billDiscount) > 0) && (
           <>
             <div style={{ display: "flex", justifyContent: "space-between" }}>
@@ -900,7 +914,7 @@ function BillThermalView({
             </div>
           </>
         )}
-        <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 800, fontSize: "8.5pt" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 800, fontSize: "7.8pt" }}>
           <span>Net Bill Amount:</span>
           <span>{rupees(d.amount)}</span>
         </div>
@@ -932,9 +946,9 @@ function BillThermalView({
 
       <div className="dotted-line" />
 
-      <div style={{ textAlign: "center", fontSize: "7pt", marginTop: 4, lineHeight: 1.35 }}>
+      <div style={{ textAlign: "center", fontSize: "6.5pt", marginTop: 3, lineHeight: 1.25 }}>
         <div>Thank You! Visit Again</div>
-        <div style={{ marginTop: 12 }}>Customer Sign: _________________</div>
+        <div style={{ marginTop: 8 }}>Customer Sign: ______________</div>
       </div>
     </div>
   );
@@ -1088,13 +1102,13 @@ function ReceiptThermalView({
     : prevBal.minus(receivedAmt);
 
   return (
-    <div className="print-template-thermal" style={{ fontSize: "7.5pt" }}>
-      <div style={{ textAlign: "center", marginBottom: 4 }}>
-        <div style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase" }}>{businessName}</div>
-        <div style={{ fontSize: "7.5pt", fontWeight: 700, margin: "2px 0" }}>* PAYMENT RECEIPT *</div>
+    <div className="print-template-thermal" style={{ fontSize: "6.8pt" }}>
+      <div style={{ textAlign: "center", marginBottom: 3 }}>
+        <div style={{ fontSize: "8.5pt", fontWeight: 800, textTransform: "uppercase" }}>{businessName}</div>
+        <div style={{ fontSize: "6.8pt", fontWeight: 700, margin: "1px 0" }}>* PAYMENT RECEIPT *</div>
       </div>
       <div className="dotted-line" />
-      <div style={{ fontSize: "7.5pt", lineHeight: 1.25 }}>
+      <div style={{ fontSize: "6.8pt", lineHeight: 1.2 }}>
         <div>Receipt #: <b>{str(d.number)}</b></div>
         <div>Date: <b>{dateLabel(d.business_date)}</b></div>
         <div>Customer: <b>{str(data?.customerName || "-")}</b></div>
@@ -1103,12 +1117,12 @@ function ReceiptThermalView({
         <div>Mode: <b>{str(data?.method || "cash").toUpperCase()}</b></div>
       </div>
       <div className="dotted-line" />
-      <div style={{ fontSize: "7.5pt", lineHeight: 1.35 }}>
+      <div style={{ fontSize: "6.8pt", lineHeight: 1.25 }}>
         <div style={{ display: "flex", justifyContent: "space-between" }}>
           <span>Previous Balance:</span>
           <span>{rupees(prevBal.toString())}</span>
         </div>
-        <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 800, fontSize: "8.5pt" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 800, fontSize: "7.8pt" }}>
           <span>Amount Received:</span>
           <span>{rupees(receivedAmt.toString())}</span>
         </div>
@@ -1118,9 +1132,9 @@ function ReceiptThermalView({
         </div>
       </div>
       <div className="dotted-line" />
-      <div style={{ textAlign: "center", fontSize: "7pt", marginTop: 4, lineHeight: 1.35 }}>
+      <div style={{ textAlign: "center", fontSize: "6.5pt", marginTop: 3, lineHeight: 1.25 }}>
         <div>Thank You!</div>
-        <div style={{ marginTop: 12 }}>Authorized Sign: _________________</div>
+        <div style={{ marginTop: 8 }}>Authorized Sign: ______________</div>
       </div>
     </div>
   );
@@ -1317,6 +1331,23 @@ function DocumentRecordDetail({
   const [voucherPrintFormat, setVoucherPrintFormat] = useState<"h_a5" | "dual_a4">("h_a5");
   const [receiptPrintFormat, setReceiptPrintFormat] = useState<"a5_vertical" | "thermal" | "a4_dual">("a5_vertical");
 
+  // Direct thermal printing state & handler (Phi BP-201 / ESC-POS 58mm)
+  const [thermalStatus, setThermalStatus] = useState<string | null>(null);
+  const [isThermalBusy, setIsThermalBusy] = useState(false);
+  const [showPrintMenu, setShowPrintMenu] = useState(false);
+  const printMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showPrintMenu) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (printMenuRef.current && !printMenuRef.current.contains(e.target as Node)) {
+        setShowPrintMenu(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, [showPrintMenu]);
+
   const d = q.data,
     data = d?.data as Row | undefined;
 
@@ -1341,6 +1372,39 @@ function DocumentRecordDetail({
   const isBill = d?.kind === "bill";
   const isReceipt = d?.kind === "receipt";
 
+  const handleDirectThermalPrint = async (mode: "bluetooth" | "serial") => {
+    if (!d) return;
+    setIsThermalBusy(true);
+    setThermalStatus(mode === "bluetooth" ? "Opening Bluetooth… Select your BP-201" : "Opening USB serial port…");
+    try {
+      let bytes: Uint8Array;
+      if (isBill) {
+        bytes = buildBillEscPos(d as Row, data, billLines);
+      } else if (isReceipt) {
+        bytes = buildReceiptEscPos(d as Row, data);
+      } else {
+        setThermalStatus("Direct thermal print is available for Bills & Receipts.");
+        setIsThermalBusy(false);
+        return;
+      }
+
+      const res = mode === "bluetooth"
+        ? await printViaBluetooth(bytes, (msg) => setThermalStatus(msg))
+        : await printViaSerial(bytes, (msg) => setThermalStatus(msg));
+
+      if (res.success) {
+        setThermalStatus(`✅ Printed to ${res.deviceName || res.portName || "BP-201"}!`);
+        setTimeout(() => setThermalStatus(null), 4000);
+      } else {
+        setThermalStatus(`⚠️ ${res.error || "Print failed"}`);
+      }
+    } catch (err: any) {
+      setThermalStatus(`⚠️ ${err.message || String(err)}`);
+    } finally {
+      setIsThermalBusy(false);
+    }
+  };
+
   // Dynamic @page styling injection for exact paper dimensions & orientation
   useEffect(() => {
     let styleEl = document.getElementById("dynamic-print-page-style") as HTMLStyleElement | null;
@@ -1352,11 +1416,11 @@ function DocumentRecordDetail({
     let pageCss = "size: A4 portrait; margin: 6mm 8mm;";
     if (isBill) {
       if (billPrintFormat === "a5_vertical") pageCss = "size: A5 portrait; margin: 5mm 6mm;";
-      else if (billPrintFormat === "thermal") pageCss = "size: 80mm auto; margin: 2mm 3mm;";
+      else if (billPrintFormat === "thermal") pageCss = "size: 58mm auto; margin: 0 1mm;";
       else if (billPrintFormat === "a4_dual") pageCss = "size: A4 landscape; margin: 6mm 6mm;";
     } else if (isReceipt) {
       if (receiptPrintFormat === "a5_vertical") pageCss = "size: A5 portrait; margin: 5mm 6mm;";
-      else if (receiptPrintFormat === "thermal") pageCss = "size: 80mm auto; margin: 2mm 3mm;";
+      else if (receiptPrintFormat === "thermal") pageCss = "size: 58mm auto; margin: 0 1mm;";
       else if (receiptPrintFormat === "a4_dual") pageCss = "size: A4 landscape; margin: 6mm 6mm;";
     } else if (isVoucher) {
       if (voucherPrintFormat === "h_a5") pageCss = "size: A5 landscape; margin: 5mm 8mm;";
@@ -1462,173 +1526,434 @@ function DocumentRecordDetail({
       <div className="section-title no-print">
         <Button onClick={onBack}>← Back</Button>
         <div className="actions">
-          {isBill && (
-            <div style={{ display: "inline-flex", alignItems: "center", gap: 3, background: "#f8fafc", padding: "3px 6px", borderRadius: 8, border: "1px solid #cbd5e1" }}>
-              <span style={{ fontSize: 11, fontWeight: 700, color: "#475569", marginRight: 2 }}>Format:</span>
-              <button
-                type="button"
-                onClick={() => setBillPrintFormat("a5_vertical")}
+          {/* Unified Clean Print Dropdown */}
+          <div style={{ position: "relative" }} ref={printMenuRef}>
+            <Button
+              className="secondary"
+              onClick={() => setShowPrintMenu((prev) => !prev)}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                fontWeight: 600,
+                background: showPrintMenu ? "#f1f5f9" : undefined,
+                borderColor: showPrintMenu ? "#94a3b8" : undefined,
+              }}
+            >
+              <Printer size={15} />
+              <span>Print {isVoucher ? "Voucher" : isBill ? "Bill" : isReceipt ? "Receipt" : "Record"}</span>
+              <ChevronDown
+                size={14}
                 style={{
-                  background: billPrintFormat === "a5_vertical" ? "#0f172a" : "#ffffff",
-                  color: billPrintFormat === "a5_vertical" ? "#ffffff" : "#334155",
-                  border: "1px solid " + (billPrintFormat === "a5_vertical" ? "#0f172a" : "#cbd5e1"),
-                  borderRadius: 5,
-                  padding: "4px 8px",
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: "pointer",
+                  opacity: 0.7,
+                  transition: "transform 0.15s ease",
+                  transform: showPrintMenu ? "rotate(180deg)" : "rotate(0deg)",
                 }}
-              >
-                📄 Vertical A5
-              </button>
-              <button
-                type="button"
-                onClick={() => setBillPrintFormat("thermal")}
-                style={{
-                  background: billPrintFormat === "thermal" ? "#0f172a" : "#ffffff",
-                  color: billPrintFormat === "thermal" ? "#ffffff" : "#334155",
-                  border: "1px solid " + (billPrintFormat === "thermal" ? "#0f172a" : "#cbd5e1"),
-                  borderRadius: 5,
-                  padding: "4px 8px",
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                🧾 3" Thermal Slip
-              </button>
-              <button
-                type="button"
-                onClick={() => setBillPrintFormat("a4_dual")}
-                style={{
-                  background: billPrintFormat === "a4_dual" ? "#0f172a" : "#ffffff",
-                  color: billPrintFormat === "a4_dual" ? "#ffffff" : "#334155",
-                  border: "1px solid " + (billPrintFormat === "a4_dual" ? "#0f172a" : "#cbd5e1"),
-                  borderRadius: 5,
-                  padding: "4px 8px",
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                📑 2-on-A4 (Dual)
-              </button>
-            </div>
-          )}
+              />
+            </Button>
 
-          {isReceipt && (
-            <div style={{ display: "inline-flex", alignItems: "center", gap: 3, background: "#f8fafc", padding: "3px 6px", borderRadius: 8, border: "1px solid #cbd5e1" }}>
-              <span style={{ fontSize: 11, fontWeight: 700, color: "#475569", marginRight: 2 }}>Format:</span>
-              <button
-                type="button"
-                onClick={() => setReceiptPrintFormat("a5_vertical")}
+            {showPrintMenu && (
+              <div
                 style={{
-                  background: receiptPrintFormat === "a5_vertical" ? "#0f172a" : "#ffffff",
-                  color: receiptPrintFormat === "a5_vertical" ? "#ffffff" : "#334155",
-                  border: "1px solid " + (receiptPrintFormat === "a5_vertical" ? "#0f172a" : "#cbd5e1"),
-                  borderRadius: 5,
-                  padding: "4px 8px",
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: "pointer",
+                  position: "absolute",
+                  top: "calc(100% + 6px)",
+                  right: 0,
+                  zIndex: 100,
+                  background: "#ffffff",
+                  border: "1px solid #e2e8f0",
+                  borderRadius: 10,
+                  boxShadow: "0 10px 25px -3px rgba(15, 23, 42, 0.1), 0 4px 6px -4px rgba(15, 23, 42, 0.05)",
+                  minWidth: 280,
+                  padding: "6px",
                 }}
               >
-                📄 Vertical A5
-              </button>
-              <button
-                type="button"
-                onClick={() => setReceiptPrintFormat("thermal")}
-                style={{
-                  background: receiptPrintFormat === "thermal" ? "#0f172a" : "#ffffff",
-                  color: receiptPrintFormat === "thermal" ? "#ffffff" : "#334155",
-                  border: "1px solid " + (receiptPrintFormat === "thermal" ? "#0f172a" : "#cbd5e1"),
-                  borderRadius: 5,
-                  padding: "4px 8px",
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                🧾 3" Thermal Slip
-              </button>
-              <button
-                type="button"
-                onClick={() => setReceiptPrintFormat("a4_dual")}
-                style={{
-                  background: receiptPrintFormat === "a4_dual" ? "#0f172a" : "#ffffff",
-                  color: receiptPrintFormat === "a4_dual" ? "#ffffff" : "#334155",
-                  border: "1px solid " + (receiptPrintFormat === "a4_dual" ? "#0f172a" : "#cbd5e1"),
-                  borderRadius: 5,
-                  padding: "4px 8px",
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                📑 2-on-A4 (Dual)
-              </button>
-            </div>
-          )}
+                {isBill && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBillPrintFormat("a5_vertical");
+                        setShowPrintMenu(false);
+                        triggerPrintWithPageStyle("size: A5 portrait; margin: 5mm 6mm;");
+                      }}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 10,
+                        width: "100%",
+                        padding: "7px 10px",
+                        background: "none",
+                        border: "none",
+                        borderRadius: 6,
+                        textAlign: "left",
+                        cursor: "pointer",
+                        transition: "background 0.12s ease",
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.background = "#f8fafc")}
+                      onMouseLeave={(e) => (e.currentTarget.style.background = "none")}
+                    >
+                      <div style={{ width: 28, height: 28, borderRadius: 6, background: "#f1f5f9", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                        <FileText size={15} color="#334155" />
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 12.5, fontWeight: 600, color: "#1e293b" }}>Vertical A5 Bill</div>
+                        <div style={{ fontSize: 10.5, color: "#64748b" }}>Standard half-page invoice</div>
+                      </div>
+                    </button>
 
-          {isVoucher && (
-            <div style={{ display: "inline-flex", alignItems: "center", gap: 3, background: "#f8fafc", padding: "3px 6px", borderRadius: 8, border: "1px solid #cbd5e1" }}>
-              <span style={{ fontSize: 11, fontWeight: 700, color: "#475569", marginRight: 2 }}>Format:</span>
-              <button
-                type="button"
-                onClick={() => setVoucherPrintFormat("h_a5")}
-                style={{
-                  background: voucherPrintFormat === "h_a5" ? "#0f172a" : "#ffffff",
-                  color: voucherPrintFormat === "h_a5" ? "#ffffff" : "#334155",
-                  border: "1px solid " + (voucherPrintFormat === "h_a5" ? "#0f172a" : "#cbd5e1"),
-                  borderRadius: 5,
-                  padding: "4px 8px",
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                📄 Horizontal A5
-              </button>
-              <button
-                type="button"
-                onClick={() => setVoucherPrintFormat("dual_a4")}
-                style={{
-                  background: voucherPrintFormat === "dual_a4" ? "#0f172a" : "#ffffff",
-                  color: voucherPrintFormat === "dual_a4" ? "#ffffff" : "#334155",
-                  border: "1px solid " + (voucherPrintFormat === "dual_a4" ? "#0f172a" : "#cbd5e1"),
-                  borderRadius: 5,
-                  padding: "4px 8px",
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                📑 2-on-A4 (Top/Bottom)
-              </button>
-            </div>
-          )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBillPrintFormat("a4_dual");
+                        setShowPrintMenu(false);
+                        triggerPrintWithPageStyle("size: A4 landscape; margin: 6mm 6mm;");
+                      }}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 10,
+                        width: "100%",
+                        padding: "7px 10px",
+                        background: "none",
+                        border: "none",
+                        borderRadius: 6,
+                        textAlign: "left",
+                        cursor: "pointer",
+                        transition: "background 0.12s ease",
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.background = "#f8fafc")}
+                      onMouseLeave={(e) => (e.currentTarget.style.background = "none")}
+                    >
+                      <div style={{ width: 28, height: 28, borderRadius: 6, background: "#f1f5f9", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                        <Layers size={15} color="#334155" />
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 12.5, fontWeight: 600, color: "#1e293b" }}>2-on-A4 Dual Copies</div>
+                        <div style={{ fontSize: 10.5, color: "#64748b" }}>Customer & office copies on 1 sheet</div>
+                      </div>
+                    </button>
 
-          <Button
-            className="secondary"
-            onClick={() => {
-              let pageCss = "size: A4 portrait; margin: 6mm 8mm;";
-              if (isBill) {
-                if (billPrintFormat === "a5_vertical") pageCss = "size: A5 portrait; margin: 5mm 6mm;";
-                else if (billPrintFormat === "thermal") pageCss = "size: 80mm auto; margin: 2mm 3mm;";
-                else if (billPrintFormat === "a4_dual") pageCss = "size: A4 landscape; margin: 6mm 6mm;";
-              } else if (isReceipt) {
-                if (receiptPrintFormat === "a5_vertical") pageCss = "size: A5 portrait; margin: 5mm 6mm;";
-                else if (receiptPrintFormat === "thermal") pageCss = "size: 80mm auto; margin: 2mm 3mm;";
-                else if (receiptPrintFormat === "a4_dual") pageCss = "size: A4 landscape; margin: 6mm 6mm;";
-              } else if (isVoucher) {
-                if (voucherPrintFormat === "h_a5") pageCss = "size: A5 landscape; margin: 5mm 8mm;";
-                else if (voucherPrintFormat === "dual_a4") pageCss = "size: A4 portrait; margin: 6mm 8mm;";
-              }
-              triggerPrintWithPageStyle(pageCss);
-            }}
-          >
-            <Printer size={16} /> Print {isVoucher ? "Voucher" : isBill ? "Bill" : isReceipt ? "Receipt" : "Record"}
-          </Button>
+                    <div style={{ height: 1, background: "#f1f5f9", margin: "5px 4px" }} />
+                    <div style={{ fontSize: 10, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.05em", padding: "3px 8px" }}>
+                      Thermal POS (Phi BP-201)
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={isThermalBusy}
+                      onClick={() => {
+                        setBillPrintFormat("thermal");
+                        setShowPrintMenu(false);
+                        handleDirectThermalPrint("bluetooth");
+                      }}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 10,
+                        width: "100%",
+                        padding: "7px 10px",
+                        background: "none",
+                        border: "none",
+                        borderRadius: 6,
+                        textAlign: "left",
+                        cursor: isThermalBusy ? "wait" : "pointer",
+                        transition: "background 0.12s ease",
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.background = "#f0fdf4")}
+                      onMouseLeave={(e) => (e.currentTarget.style.background = "none")}
+                    >
+                      <div style={{ width: 28, height: 28, borderRadius: 6, background: "#dcfce7", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                        <Zap size={15} color="#16a34a" />
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                          <span style={{ fontSize: 12.5, fontWeight: 600, color: "#166534" }}>2" Thermal Slip</span>
+                          <span style={{ fontSize: 10, fontWeight: 700, color: "#166534", background: "#dcfce7", border: "1px solid #bbf7d0", padding: "1px 6px", borderRadius: 4 }}>1-Click</span>
+                        </div>
+                        <div style={{ fontSize: 10.5, color: "#15803d" }}>Direct via Bluetooth</div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isThermalBusy}
+                      onClick={() => {
+                        setBillPrintFormat("thermal");
+                        setShowPrintMenu(false);
+                        handleDirectThermalPrint("serial");
+                      }}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 10,
+                        width: "100%",
+                        padding: "6px 10px",
+                        background: "none",
+                        border: "none",
+                        borderRadius: 6,
+                        textAlign: "left",
+                        cursor: isThermalBusy ? "wait" : "pointer",
+                        transition: "background 0.12s ease",
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.background = "#f0fdfa")}
+                      onMouseLeave={(e) => (e.currentTarget.style.background = "none")}
+                    >
+                      <div style={{ width: 28, height: 28, borderRadius: 6, background: "#f0fdfa", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                        <Usb size={14} color="#0f766e" />
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 12, fontWeight: 500, color: "#334155" }}>Print via USB Cable</div>
+                        <div style={{ fontSize: 10.5, color: "#64748b" }}>Direct connection (9600 baud)</div>
+                      </div>
+                    </button>
+                  </>
+                )}
+
+                {isReceipt && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReceiptPrintFormat("a5_vertical");
+                        setShowPrintMenu(false);
+                        triggerPrintWithPageStyle("size: A5 portrait; margin: 5mm 6mm;");
+                      }}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 10,
+                        width: "100%",
+                        padding: "7px 10px",
+                        background: "none",
+                        border: "none",
+                        borderRadius: 6,
+                        textAlign: "left",
+                        cursor: "pointer",
+                        transition: "background 0.12s ease",
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.background = "#f8fafc")}
+                      onMouseLeave={(e) => (e.currentTarget.style.background = "none")}
+                    >
+                      <div style={{ width: 28, height: 28, borderRadius: 6, background: "#f1f5f9", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                        <FileText size={15} color="#334155" />
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 12.5, fontWeight: 600, color: "#1e293b" }}>Vertical A5 Receipt</div>
+                        <div style={{ fontSize: 10.5, color: "#64748b" }}>Standard half-page receipt</div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReceiptPrintFormat("a4_dual");
+                        setShowPrintMenu(false);
+                        triggerPrintWithPageStyle("size: A4 landscape; margin: 6mm 6mm;");
+                      }}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 10,
+                        width: "100%",
+                        padding: "7px 10px",
+                        background: "none",
+                        border: "none",
+                        borderRadius: 6,
+                        textAlign: "left",
+                        cursor: "pointer",
+                        transition: "background 0.12s ease",
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.background = "#f8fafc")}
+                      onMouseLeave={(e) => (e.currentTarget.style.background = "none")}
+                    >
+                      <div style={{ width: 28, height: 28, borderRadius: 6, background: "#f1f5f9", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                        <Layers size={15} color="#334155" />
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 12.5, fontWeight: 600, color: "#1e293b" }}>2-on-A4 Dual Copies</div>
+                        <div style={{ fontSize: 10.5, color: "#64748b" }}>Customer & office copies on 1 sheet</div>
+                      </div>
+                    </button>
+
+                    <div style={{ height: 1, background: "#f1f5f9", margin: "5px 4px" }} />
+                    <div style={{ fontSize: 10, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.05em", padding: "3px 8px" }}>
+                      Thermal POS (Phi BP-201)
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={isThermalBusy}
+                      onClick={() => {
+                        setReceiptPrintFormat("thermal");
+                        setShowPrintMenu(false);
+                        handleDirectThermalPrint("bluetooth");
+                      }}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 10,
+                        width: "100%",
+                        padding: "7px 10px",
+                        background: "none",
+                        border: "none",
+                        borderRadius: 6,
+                        textAlign: "left",
+                        cursor: isThermalBusy ? "wait" : "pointer",
+                        transition: "background 0.12s ease",
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.background = "#f0fdf4")}
+                      onMouseLeave={(e) => (e.currentTarget.style.background = "none")}
+                    >
+                      <div style={{ width: 28, height: 28, borderRadius: 6, background: "#dcfce7", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                        <Zap size={15} color="#16a34a" />
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                          <span style={{ fontSize: 12.5, fontWeight: 600, color: "#166534" }}>2" Thermal Slip</span>
+                          <span style={{ fontSize: 10, fontWeight: 700, color: "#166534", background: "#dcfce7", border: "1px solid #bbf7d0", padding: "1px 6px", borderRadius: 4 }}>1-Click</span>
+                        </div>
+                        <div style={{ fontSize: 10.5, color: "#15803d" }}>Direct via Bluetooth</div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isThermalBusy}
+                      onClick={() => {
+                        setReceiptPrintFormat("thermal");
+                        setShowPrintMenu(false);
+                        handleDirectThermalPrint("serial");
+                      }}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 10,
+                        width: "100%",
+                        padding: "6px 10px",
+                        background: "none",
+                        border: "none",
+                        borderRadius: 6,
+                        textAlign: "left",
+                        cursor: isThermalBusy ? "wait" : "pointer",
+                        transition: "background 0.12s ease",
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.background = "#f0fdfa")}
+                      onMouseLeave={(e) => (e.currentTarget.style.background = "none")}
+                    >
+                      <div style={{ width: 28, height: 28, borderRadius: 6, background: "#f0fdfa", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                        <Usb size={14} color="#0f766e" />
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 12, fontWeight: 500, color: "#334155" }}>Print via USB Cable</div>
+                        <div style={{ fontSize: 10.5, color: "#64748b" }}>Direct connection (9600 baud)</div>
+                      </div>
+                    </button>
+                  </>
+                )}
+
+                {isVoucher && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVoucherPrintFormat("h_a5");
+                        setShowPrintMenu(false);
+                        triggerPrintWithPageStyle("size: A5 landscape; margin: 5mm 8mm;");
+                      }}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 10,
+                        width: "100%",
+                        padding: "7px 10px",
+                        background: "none",
+                        border: "none",
+                        borderRadius: 6,
+                        textAlign: "left",
+                        cursor: "pointer",
+                        transition: "background 0.12s ease",
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.background = "#f8fafc")}
+                      onMouseLeave={(e) => (e.currentTarget.style.background = "none")}
+                    >
+                      <div style={{ width: 28, height: 28, borderRadius: 6, background: "#f1f5f9", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                        <FileText size={15} color="#334155" />
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 12.5, fontWeight: 600, color: "#1e293b" }}>Horizontal A5 Voucher</div>
+                        <div style={{ fontSize: 10.5, color: "#64748b" }}>Standard half-page landscape voucher</div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVoucherPrintFormat("dual_a4");
+                        setShowPrintMenu(false);
+                        triggerPrintWithPageStyle("size: A4 portrait; margin: 6mm 8mm;");
+                      }}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 10,
+                        width: "100%",
+                        padding: "7px 10px",
+                        background: "none",
+                        border: "none",
+                        borderRadius: 6,
+                        textAlign: "left",
+                        cursor: "pointer",
+                        transition: "background 0.12s ease",
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.background = "#f8fafc")}
+                      onMouseLeave={(e) => (e.currentTarget.style.background = "none")}
+                    >
+                      <div style={{ width: 28, height: 28, borderRadius: 6, background: "#f1f5f9", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                        <Layers size={15} color="#334155" />
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 12.5, fontWeight: 600, color: "#1e293b" }}>2-on-A4 (Top/Bottom)</div>
+                        <div style={{ fontSize: 10.5, color: "#64748b" }}>2 vouchers on single A4 sheet</div>
+                      </div>
+                    </button>
+                  </>
+                )}
+
+                {!isBill && !isReceipt && !isVoucher && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowPrintMenu(false);
+                      triggerPrintWithPageStyle("size: A4 portrait; margin: 6mm 8mm;");
+                    }}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 10,
+                      width: "100%",
+                      padding: "7px 10px",
+                      background: "none",
+                      border: "none",
+                      borderRadius: 6,
+                      textAlign: "left",
+                      cursor: "pointer",
+                      transition: "background 0.12s ease",
+                    }}
+                    onMouseEnter={(e) => (e.currentTarget.style.background = "#f8fafc")}
+                    onMouseLeave={(e) => (e.currentTarget.style.background = "none")}
+                  >
+                    <div style={{ width: 28, height: 28, borderRadius: 6, background: "#f1f5f9", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                      <FileText size={15} color="#334155" />
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 12.5, fontWeight: 600, color: "#1e293b" }}>Standard A4 Record</div>
+                      <div style={{ fontSize: 10.5, color: "#64748b" }}>Full sheet overview</div>
+                    </div>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
           {d && (
             <Button
               className="secondary"
@@ -1676,6 +2001,55 @@ function DocumentRecordDetail({
           )}
         </div>
       </div>
+      {thermalStatus && (
+        <div
+          className="no-print"
+          role="status"
+          style={{
+            margin: "8px 0 14px 0",
+            padding: "8px 14px",
+            borderRadius: 8,
+            fontSize: 12,
+            fontWeight: 600,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 10,
+            boxShadow: "0 1px 3px rgba(0,0,0,0.04)",
+            background: thermalStatus.startsWith("✅") ? "#f0fdf4" : thermalStatus.startsWith("⚠️") ? "#fef2f2" : "#eff6ff",
+            color: thermalStatus.startsWith("✅") ? "#166534" : thermalStatus.startsWith("⚠️") ? "#991b1b" : "#1e40af",
+            border: `1px solid ${thermalStatus.startsWith("✅") ? "#86efac" : thermalStatus.startsWith("⚠️") ? "#fecaca" : "#bfdbfe"}`,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            {thermalStatus.startsWith("✅") ? (
+              <CheckCircle2 size={16} color="#16a34a" />
+            ) : thermalStatus.startsWith("⚠️") ? (
+              <AlertCircle size={16} color="#dc2626" />
+            ) : (
+              <Zap size={15} color="#2563eb" />
+            )}
+            <span>{thermalStatus.replace(/^[✅⚠️]\s*/, "")}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setThermalStatus(null)}
+            style={{
+              background: "none",
+              border: "none",
+              cursor: "pointer",
+              fontSize: 14,
+              color: "inherit",
+              padding: "0 4px",
+              opacity: 0.7,
+              lineHeight: 1,
+            }}
+            aria-label="Dismiss message"
+          >
+            ✕
+          </button>
+        </div>
+      )}
       {q.isError ? (
         <p className="error">{q.error.message}</p>
       ) : d ? (
@@ -1731,7 +2105,7 @@ function DocumentRecordDetail({
                           ? "Employee Receipt Voucher"
                           : d.kind === "loan"
                             ? "Staff Advance Voucher"
-                            : "Employee Expense Voucher"}
+                            : "Expense Voucher"}
                     </div>
                     <div style={{ fontSize: 13, fontWeight: 700, color: "#1e293b" }}>
                       Voucher #: {str(d.number)}
@@ -1836,7 +2210,7 @@ function DocumentRecordDetail({
                   <p style={{ margin: "0 0 16px", fontSize: 12, color: "#475569", fontStyle: "italic", textAlign: "center" }}>
                     {d.kind === "employee_receipt"
                       ? '"I hereby acknowledge handing over the money amount stated above to the business manager."'
-                      : '"I hereby acknowledge receipt of the payment amount stated above towards salary/advance/reimbursement."'}
+                      : '"I hereby acknowledge receipt of the payment amount stated above towards salary/advance/reimbursement/expense."'}
                   </p>
 
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 32, marginTop: 12 }}>

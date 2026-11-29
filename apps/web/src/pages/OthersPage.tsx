@@ -83,6 +83,12 @@ export function OthersPage({
               color: "#7c3aed",
             },
             {
+              id: "receive" as const,
+              label: "Others Collection",
+              icon: HandCoins,
+              color: "#8b5cf6",
+            },
+            {
               id: "expense" as const,
               label: "Expenses & Staff Salary",
               icon: Receipt,
@@ -93,12 +99,6 @@ export function OthersPage({
               label: "Cash to Bank Transfer",
               icon: ArrowLeftRight,
               color: "#0284c7",
-            },
-            {
-              id: "receive" as const,
-              label: "Receive Money from Staff",
-              icon: HandCoins,
-              color: "#8b5cf6",
             },
           ].map((tab) => {
             const Icon = tab.icon;
@@ -152,7 +152,16 @@ export function OthersPage({
         />
       )}
 
-      {/* Tab 2: Expenses & Staff Salary (Money Out) */}
+      {/* Tab 3: Receive Money from Staff (Money In) */}
+      {activeTab === "receive" && (
+        <ReceiveFromStaffTab
+          date={date}
+          masters={masters}
+          onSelect={onSelect}
+        />
+      )}
+
+      {/* Tab 4: Expenses & Staff Salary (Money Out) */}
       {activeTab === "expense" && (
         <ExpensesAndSalaryTab
           date={date}
@@ -162,18 +171,9 @@ export function OthersPage({
         />
       )}
 
-      {/* Tab 3: Cash to Bank Transfer */}
+      {/* Tab 5: Cash to Bank Transfer */}
       {activeTab === "transfer" && (
         <CashToBankTransferTab
-          date={date}
-          masters={masters}
-          onSelect={onSelect}
-        />
-      )}
-
-      {/* Tab 4: Receive Money from Staff (Money In) */}
-      {activeTab === "receive" && (
-        <ReceiveFromStaffTab
           date={date}
           masters={masters}
           onSelect={onSelect}
@@ -200,6 +200,12 @@ function FoodsCollectionTab({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+
+  useEffect(() => {
+    if (!success) return;
+    const timer = setTimeout(() => setSuccess(""), 10000);
+    return () => clearTimeout(timer);
+  }, [success]);
   const [showOptionalDetails, setShowOptionalDetails] = useState(false);
 
   const accounts = arr(masters.accounts);
@@ -422,6 +428,7 @@ function FoodsCollectionTab({
       }
 
       setSuccess(`Foods collection recorded: ${messages.join(" and ")}.`);
+      setSelectedSalesman("");
       setBillNo("");
       setFoodItems("");
       setCashAmount("");
@@ -1047,7 +1054,7 @@ function FoodsCollectionTab({
             </div>
 
             {error && <p role="alert" className="error">{error}</p>}
-            {success && <p role="status" className="notice">{success}</p>}
+            {success && <p role="status" className="notice success">{success}</p>}
 
             <div style={{ marginTop: 14, display: "flex", justifyContent: "flex-end" }}>
               <Button
@@ -1099,6 +1106,12 @@ function SonyCollectionTab({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+
+  useEffect(() => {
+    if (!success) return;
+    const timer = setTimeout(() => setSuccess(""), 10000);
+    return () => clearTimeout(timer);
+  }, [success]);
   const [createdDocId, setCreatedDocId] = useState<string | null>(null);
 
   const sonyReceiptsQuery = useQuery({
@@ -1400,7 +1413,7 @@ function SonyCollectionTab({
           {success && (
             <div
               role="status"
-              className="notice"
+              className="notice success"
               style={{
                 marginTop: 12,
                 display: "flex",
@@ -1568,6 +1581,12 @@ function ExpensesAndSalaryTab({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+
+  useEffect(() => {
+    if (!success) return;
+    const timer = setTimeout(() => setSuccess(""), 10000);
+    return () => clearTimeout(timer);
+  }, [success]);
   const [createdDocId, setCreatedDocId] = useState<string | null>(null);
 
   const accounts = arr(masters.accounts);
@@ -1678,6 +1697,8 @@ function ExpensesAndSalaryTab({
 
     setBusy(true);
     try {
+      let docResult: { id?: string; number?: string; amount?: string } | null = null;
+
       if (isStaffSalary) {
         if (!staffMember.trim()) {
           setError("Please select the staff member.");
@@ -1690,7 +1711,7 @@ function ExpensesAndSalaryTab({
         const empDisplayName = selectedRecipient?.name || staffMember.trim();
         const employeeId = selectedRecipient?.employeeId;
 
-        const docResult = await api(
+        docResult = (await api(
           "commands/salary",
           commandResult,
           {
@@ -1705,15 +1726,14 @@ function ExpensesAndSalaryTab({
           },
           "POST",
           crypto.randomUUID()
-        );
+        )) as { id?: string; number?: string; amount?: string } | null;
+
         if (docResult?.id) {
           setCreatedDocId(docResult.id);
           setSuccess(`Staff salary recorded successfully as #${docResult.number ?? ""}.`);
         } else {
           setSuccess("Staff salary recorded successfully.");
         }
-        setAmount("");
-        setNotes("");
         setSalaryPeriod("");
       } else if (isStaffAdvance) {
         if (!staffMember.trim()) {
@@ -1727,7 +1747,7 @@ function ExpensesAndSalaryTab({
         const empDisplayName = selectedRecipient?.name || staffMember.trim();
         const employeeId = selectedRecipient?.employeeId;
 
-        const docResult: { id?: string; number?: string; amount?: string } | null = await api(
+        docResult = (await api(
           "commands/loan",
           commandResult,
           {
@@ -1741,36 +1761,18 @@ function ExpensesAndSalaryTab({
           },
           "POST",
           crypto.randomUUID()
-        );
+        )) as { id?: string; number?: string; amount?: string } | null;
+
         if (docResult?.id) {
           setCreatedDocId(docResult.id);
           setSuccess(`Staff advance recorded successfully as #${docResult.number ?? ""}.`);
         } else {
           setSuccess("Staff advance recorded successfully.");
         }
-
-        if (docResult?.id && signatureBlob) {
-          try {
-            const sigFile = new File([signatureBlob], "employee-signature.png", {
-              type: "image/png",
-            });
-            const form = new FormData();
-            form.set("file", sigFile);
-            await fetch("/api/v1/attachments/" + docResult.id, {
-              method: "POST",
-              body: form,
-            });
-          } catch (uploadErr) {
-            console.error("Signature upload failed", uploadErr);
-          }
-        }
-        setAmount("");
-        setNotes("");
-        setSignatureBlob(null);
       } else {
         // Business Operating Expense
         const payeeVal = payee.trim() || category;
-        const docResult = await api(
+        docResult = (await api(
           "commands/expense",
           commandResult,
           {
@@ -1783,17 +1785,38 @@ function ExpensesAndSalaryTab({
           },
           "POST",
           crypto.randomUUID()
-        );
+        )) as { id?: string; number?: string; amount?: string } | null;
+
         if (docResult?.id) {
           setCreatedDocId(docResult.id);
           setSuccess(`Operating expense for ${category} recorded successfully as #${docResult.number ?? ""}.`);
         } else {
           setSuccess(`Operating expense for ${category} recorded successfully.`);
         }
-        setAmount("");
         setPayee("");
-        setNotes("");
       }
+
+      if (docResult?.id && signatureBlob) {
+        try {
+          const sigFile = new File([signatureBlob], "employee-signature.png", {
+            type: "image/png",
+          });
+          const form = new FormData();
+          form.set("file", sigFile);
+          await fetch("/api/v1/attachments/" + docResult.id, {
+            method: "POST",
+            body: form,
+          });
+        } catch (uploadErr) {
+          console.error("Signature upload failed", uploadErr);
+        }
+      }
+
+      setStaffMember("");
+      setPayee("");
+      setAmount("");
+      setNotes("");
+      setSignatureBlob(null);
       await qc.invalidateQueries();
     } catch (err) {
       setError((err as Error).message);
@@ -1978,33 +2001,35 @@ function ExpensesAndSalaryTab({
             </div>
           </div>
 
-          {/* If Staff Advance, show Signature Pad */}
-          {isStaffAdvance && (
-            <div style={{ marginTop: 10 }}>
-              <label
-                style={{
-                  display: "block",
-                  fontSize: 12,
-                  fontWeight: 600,
-                  color: "#57534e",
-                  marginBottom: 6,
-                }}
-              >
-                Staff Signature Acknowledgment
-              </label>
-              <SignaturePad
-                key={createdDocId ?? "sigpad"}
-                onChange={(blob) => setSignatureBlob(blob)}
-                onClear={() => setSignatureBlob(null)}
-              />
-            </div>
-          )}
+          {/* Digital Signature Pad for Salary, Advance, and Expenses */}
+          <div style={{ marginTop: 10 }}>
+            <label
+              style={{
+                display: "block",
+                fontSize: 12,
+                fontWeight: 600,
+                color: "#57534e",
+                marginBottom: 6,
+              }}
+            >
+              {isStaffSalary
+                ? "Staff Salary Signature Acknowledgment"
+                : isStaffAdvance
+                  ? "Staff Advance Signature Acknowledgment"
+                  : "Payee / Employee Signature Acknowledgment (Optional)"}
+            </label>
+            <SignaturePad
+              key={createdDocId ?? `${category}-${payoutDate}`}
+              onChange={(blob) => setSignatureBlob(blob)}
+              onClear={() => setSignatureBlob(null)}
+            />
+          </div>
 
           {error && <p role="alert" className="error" style={{ marginTop: 12 }}>{error}</p>}
           {success && (
             <div
               role="status"
-              className="notice"
+              className="notice success"
               style={{
                 marginTop: 12,
                 display: "flex",
@@ -2057,6 +2082,12 @@ function CashToBankTransferTab({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+
+  useEffect(() => {
+    if (!success) return;
+    const timer = setTimeout(() => setSuccess(""), 10000);
+    return () => clearTimeout(timer);
+  }, [success]);
 
   const accounts = arr(masters.accounts);
   const defaultCash = str(accounts.find((a) => a.type === "cash")?.id ?? "");
@@ -2276,7 +2307,7 @@ function CashToBankTransferTab({
           </Field>
 
           {error && <p role="alert" className="error" style={{ marginTop: 12 }}>{error}</p>}
-          {success && <p role="status" className="notice" style={{ marginTop: 12 }}>{success}</p>}
+          {success && <p role="status" className="notice success" style={{ marginTop: 12 }}>{success}</p>}
 
           {/* And then that button */}
           <div
@@ -2331,70 +2362,29 @@ function ReceiveFromStaffTab({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+
+  useEffect(() => {
+    if (!success) return;
+    const timer = setTimeout(() => setSuccess(""), 10000);
+    return () => clearTimeout(timer);
+  }, [success]);
   const [createdDocId, setCreatedDocId] = useState<string | null>(null);
 
   const accounts = arr(masters.accounts);
   const defaultCash = str(accounts.find((a) => a.type === "cash")?.id ?? "");
 
-  // Employees query
-  const employeesQuery = useQuery({
-    queryKey: ["employees"],
-    queryFn: async () => {
-      const r = await fetch("/api/v1/employees");
-      return (await r.json()) as Array<{
-        id: string;
-        name: string;
-        role: string;
-        phone?: string;
-        active: boolean;
-      }>;
-    },
-  });
-  const employeeOptions = (employeesQuery.data ?? []).filter((e) => e.active);
-
-  // Foods salesmen query
-  const foodsSalesmenQuery = useQuery({
-    queryKey: ["foods-salesmen"],
-    queryFn: async () => {
-      const r = await fetch("/api/v1/foods-salesmen");
-      return (await r.json()) as Array<{
-        id: string;
-        name: string;
-        territory?: string;
-        phone?: string;
-        active: boolean;
-      }>;
-    },
-  });
-  const foodsSalesmen = (foodsSalesmenQuery.data ?? []).filter((f) => f.active);
-  const cigSalesmen = arr(masters.salesmen).filter((s) => s.active !== false);
-
-  const allStaffRecipients = [
-    ...employeeOptions.map((e) => ({
-      id: `emp:${e.id}`,
-      name: e.name,
-      subtitle: e.role ? `(${e.role})` : "",
-      group: "employee" as const,
-      employeeId: e.id,
-    })),
-    ...foodsSalesmen.map((f) => ({
-      id: `foods:${f.id}`,
-      name: f.name,
-      subtitle: f.territory ? `(${f.territory})` : "(Foods)",
-      group: "foods" as const,
-      employeeId: undefined,
-    })),
-    ...cigSalesmen.map((c) => ({
-      id: `cig:${str(c.id)}`,
-      name: str(c.name),
-      subtitle: c.code ? `(${c.code})` : "(Cig)",
-      group: "cig" as const,
-      employeeId: undefined,
-    })),
-  ];
+  const RECEIVE_FROM_OPTIONS = [
+    "Humali online",
+    "online by cash",
+    "reliance",
+    "Yash",
+    "online from Hyderabad",
+    "others",
+  ] as const;
 
   // Form states
   const [empName, setEmpName] = useState("");
+  const [otherName, setOtherName] = useState("");
   const [empAmount, setEmpAmount] = useState("");
   const [empAccount, setEmpAccount] = useState<string>(defaultCash);
   const [empDate, setEmpDate] = useState(date);
@@ -2411,8 +2401,13 @@ function ReceiveFromStaffTab({
     setSuccess("");
     setCreatedDocId(null);
 
-    if (!empName.trim()) {
-      setError("Please select the staff member.");
+    const effectiveName = empName === "others" ? otherName.trim() : empName.trim();
+    if (!effectiveName) {
+      setError(
+        empName === "others"
+          ? "Please enter the specific name / details for 'others'."
+          : "Please select who the money was received from."
+      );
       return;
     }
     const cleanAmt = cleanMoney(empAmount);
@@ -2427,19 +2422,12 @@ function ReceiveFromStaffTab({
 
     setBusy(true);
     try {
-      const selectedRecipient = allStaffRecipients.find(
-        (r) => r.id === empName || r.name.toLowerCase() === empName.trim().toLowerCase()
-      );
-      const empDisplayName = selectedRecipient?.name || empName.trim();
-      const employeeId = selectedRecipient?.employeeId;
-
       const docResult = (await api(
         "commands/employeeReceipt",
         commandResult,
         {
           date: empDate,
-          employeeName: empDisplayName,
-          employeeId,
+          employeeName: effectiveName,
           amount: cleanAmt,
           accountId: empAccount,
           note: empNotes,
@@ -2467,10 +2455,12 @@ function ReceiveFromStaffTab({
       if (docResult?.id) {
         setCreatedDocId(docResult.id);
         setSuccess(
-          `Money received from employee recorded successfully as #${docResult.number ?? ""}. Added to account!`
+          `Money received recorded successfully as #${docResult.number ?? ""}. Added to account!`
         );
       }
 
+      setEmpName("");
+      setOtherName("");
       setEmpAmount("");
       setEmpNotes("");
       setSignatureBlob(null);
@@ -2497,41 +2487,40 @@ function ReceiveFromStaffTab({
         >
           <HandCoins size={18} style={{ color: "#8b5cf6" }} />
           <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: "#292524" }}>
-            Receive Money from Staff (Advance Repayment / Cash Return)
+            Others Collection
           </h3>
         </div>
 
         <form onSubmit={handleReceiveSubmit}>
           <div className="form-grid">
-            <Field label="Staff Member *">
+            <Field label="Received From *">
               <select
                 value={empName}
-                onChange={(e) => setEmpName(e.target.value)}
+                onChange={(e) => {
+                  setEmpName(e.target.value);
+                  if (e.target.value !== "others") {
+                    setOtherName("");
+                  }
+                }}
                 required
               >
-                <option value="">Choose recipient / staff member…</option>
-                <optgroup label="👨‍💼 Staff & Employees">
-                  {employeeOptions.map((e) => (
-                    <option key={`rec-emp-${e.id}`} value={`emp:${e.id}`}>
-                      {e.name} {e.role ? `(${e.role})` : ""}
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label="🍞 Foods Salesmen">
-                  {foodsSalesmen.map((f) => (
-                    <option key={`rec-foods-${f.id}`} value={`foods:${f.id}`}>
-                      {f.name} {f.territory ? `(${f.territory})` : "(Foods Salesman)"}
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label="🚬 Cigarette Salesmen">
-                  {cigSalesmen.map((s) => (
-                    <option key={`rec-cig-${str(s.id)}`} value={`cig:${str(s.id)}`}>
-                      {str(s.name)} {s.code ? `(${s.code})` : "(Cig Salesman)"}
-                    </option>
-                  ))}
-                </optgroup>
+                <option value="">Choose who money was received from…</option>
+                {RECEIVE_FROM_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
               </select>
+              {empName === "others" && (
+                <input
+                  style={{ marginTop: 6 }}
+                  placeholder="Specify name or details…"
+                  value={otherName}
+                  onChange={(e) => setOtherName(e.target.value)}
+                  required
+                  autoFocus
+                />
+              )}
             </Field>
 
             <Field label="Amount Received (₹) *">
@@ -2591,7 +2580,7 @@ function ReceiveFromStaffTab({
           {success && (
             <div
               role="status"
-              className="notice"
+              className="notice success"
               style={{
                 display: "flex",
                 alignItems: "center",

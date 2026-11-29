@@ -577,11 +577,8 @@ async function receive(
     const custBal = await customerBalance(t, a.org, p.customerId, p.actualDate);
     prevBal = D(custBal);
   } else if (p.salesmanId) {
-    const [prevRow] = await rows<{ bal: string }>(
-      t,
-      sql`select coalesce(sum(j.debit - j.credit), 0)::text bal from journal j join documents doc on doc.id = j.document_id where j.org=${a.org} and j.account=${trade(p.salesmanId)} and not exists(select 1 from documents rev where rev.org=${a.org} and rev.reverses=doc.id)`,
-    );
-    prevBal = D(prevRow?.bal || "0");
+    const bal = await balance(t, a.org, trade(p.salesmanId), p.date);
+    prevBal = D(bal);
   }
   const overallOut = prevBal.minus(p.amount);
 
@@ -1293,7 +1290,7 @@ async function execute<K extends CommandName>(
       );
       const [old] = await rows(
         t,
-        sql`select id,data,amount,number,business_date::text from documents where org=${a.org} and kind in ('opening','loan') and data->>'targetId'=${o.targetId} limit 1`,
+        sql`select id,data,amount,number,business_date::text from documents where org=${a.org} and kind in ('opening','loan') and data->>'targetId'=${o.targetId} and not exists(select 1 from documents rev where rev.org=${a.org} and rev.reverses=documents.id) limit 1`,
       );
       if (old) {
         const data = old.data as Row;
@@ -1328,7 +1325,7 @@ async function execute<K extends CommandName>(
         effectiveSalesmanId = o.targetId;
         const history = await rows(
           t,
-          sql`select id from documents where org=${a.org} and salesman_id=${o.targetId} limit 1`,
+          sql`select id from documents where org=${a.org} and salesman_id=${o.targetId} and kind not in ('opening', 'reversal') and not exists(select 1 from documents rev where rev.org=${a.org} and rev.reverses=documents.id) limit 1`,
         );
         ensure(
           !history.length,

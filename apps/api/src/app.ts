@@ -508,12 +508,11 @@ app.get("/api/v1/dashboard", async (c) =>
               join documents d on d.id = j.document_id
               where j.org = ${a.org}
                 and j.account = 'money:' || (select id from mudhasir_cash_account)
-                and not exists(select 1 from documents rev where rev.org = ${a.org} and rev.reverses = d.id)
             ),
             collections as (
               select 
                 d.salesman_id,
-                sum(case when d.reverses is null then d.amount else -d.amount end) as amt,
+                sum(d.amount) as amt,
                 max(d.created_at) as last_collected_at
               from documents d
               where d.org = ${a.org}
@@ -523,6 +522,7 @@ app.get("/api/v1/dashboard", async (c) =>
                 and d.data->>'handoverId' is null
                 and coalesce(d.data->>'isHandoverConfirmation', 'false') != 'true'
                 and not (d.data ? 'reference' and d.data->>'reference' like 'Cash handover confirmed%')
+                and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id)
               group by d.salesman_id
             ),
             confirmed as (
@@ -586,7 +586,6 @@ app.get("/api/v1/dashboard", async (c) =>
               join documents d on d.id = j.document_id
               where j.org = ${a.org}
                 and j.account = 'money:' || macc.id
-                and not exists(select 1 from documents rev where rev.org = ${a.org} and rev.reverses = d.id)
             ) ob
             where s.org = ${a.org} and s.active = true and ob.bal > 0
             order by amount desc limit 100
@@ -759,20 +758,21 @@ app.get("/api/v1/dashboard", async (c) =>
         where s.org = ${a.org} and s.active = true
       )
       select
-        coalesce(sum(case when d.kind = 'bill' then (case when d.reverses is null then d.amount else -d.amount end) else 0 end), 0)::numeric(18,2)::text total_billed,
-        coalesce(sum(case when d.kind = 'bill' and d.salesman_id in (select id from non_mubashir) then (case when d.reverses is null then d.amount else -d.amount end) else 0 end), 0)::numeric(18,2)::text retail_billed,
-        coalesce(sum(case when d.kind = 'bill' and d.salesman_id in (select id from mubashir) then (case when d.reverses is null then d.amount else -d.amount end) else 0 end), 0)::numeric(18,2)::text mubashir_billed,
-        coalesce(sum(case when d.kind in ('receipt', 'identify') and coalesce(d.data->>'isHandoverConfirmation', 'false') != 'true' and not (d.data ? 'reference' and d.data->>'reference' like 'Cash handover confirmed%') then (case when d.reverses is null then d.amount else -d.amount end) else 0 end), 0)::numeric(18,2)::text total_collections,
-        coalesce(sum(case when d.kind in ('receipt', 'identify') and coalesce(d.data->>'isHandoverConfirmation', 'false') != 'true' and not (d.data ? 'reference' and d.data->>'reference' like 'Cash handover confirmed%') and d.salesman_id in (select id from non_mubashir) then (case when d.reverses is null then d.amount else -d.amount end) else 0 end), 0)::numeric(18,2)::text retail_collections,
-        coalesce(sum(case when d.kind in ('receipt', 'identify') and coalesce(d.data->>'isHandoverConfirmation', 'false') != 'true' and not (d.data ? 'reference' and d.data->>'reference' like 'Cash handover confirmed%') and d.salesman_id in (select id from mubashir) then (case when d.reverses is null then d.amount else -d.amount end) else 0 end), 0)::numeric(18,2)::text mubashir_collections,
-        coalesce(sum(case when d.kind = 'bill' and d.business_date = ${date}::date then (case when d.reverses is null then d.amount else -d.amount end) else 0 end), 0)::numeric(18,2)::text today_billed,
-        coalesce(sum(case when d.kind = 'bill' and d.salesman_id in (select id from non_mubashir) and d.business_date = ${date}::date then (case when d.reverses is null then d.amount else -d.amount end) else 0 end), 0)::numeric(18,2)::text today_retail_billed,
-        coalesce(sum(case when d.kind = 'bill' and d.salesman_id in (select id from mubashir) and d.business_date = ${date}::date then (case when d.reverses is null then d.amount else -d.amount end) else 0 end), 0)::numeric(18,2)::text today_mubashir_billed,
+        coalesce(sum(case when d.kind = 'bill' then d.amount else 0 end), 0)::numeric(18,2)::text total_billed,
+        coalesce(sum(case when d.kind = 'bill' and d.salesman_id in (select id from non_mubashir) then d.amount else 0 end), 0)::numeric(18,2)::text retail_billed,
+        coalesce(sum(case when d.kind = 'bill' and d.salesman_id in (select id from mubashir) then d.amount else 0 end), 0)::numeric(18,2)::text mubashir_billed,
+        coalesce(sum(case when d.kind in ('receipt', 'identify') and coalesce(d.data->>'isHandoverConfirmation', 'false') != 'true' and not (d.data ? 'reference' and d.data->>'reference' like 'Cash handover confirmed%') then d.amount else 0 end), 0)::numeric(18,2)::text total_collections,
+        coalesce(sum(case when d.kind in ('receipt', 'identify') and coalesce(d.data->>'isHandoverConfirmation', 'false') != 'true' and not (d.data ? 'reference' and d.data->>'reference' like 'Cash handover confirmed%') and d.salesman_id in (select id from non_mubashir) then d.amount else 0 end), 0)::numeric(18,2)::text retail_collections,
+        coalesce(sum(case when d.kind in ('receipt', 'identify') and coalesce(d.data->>'isHandoverConfirmation', 'false') != 'true' and not (d.data ? 'reference' and d.data->>'reference' like 'Cash handover confirmed%') and d.salesman_id in (select id from mubashir) then d.amount else 0 end), 0)::numeric(18,2)::text mubashir_collections,
+        coalesce(sum(case when d.kind = 'bill' and d.business_date = ${date}::date then d.amount else 0 end), 0)::numeric(18,2)::text today_billed,
+        coalesce(sum(case when d.kind = 'bill' and d.salesman_id in (select id from non_mubashir) and d.business_date = ${date}::date then d.amount else 0 end), 0)::numeric(18,2)::text today_retail_billed,
+        coalesce(sum(case when d.kind = 'bill' and d.salesman_id in (select id from mubashir) and d.business_date = ${date}::date then d.amount else 0 end), 0)::numeric(18,2)::text today_mubashir_billed,
         (select retail_dues::text from dues_calc) as retail_dues,
         (select mubashir_dues::text from dues_calc) as mubashir_dues,
         (select total_dues::text from dues_calc) as total_dues
       from documents d
-      where d.org = ${a.org} and d.business_date <= ${date}::date`,
+      where d.org = ${a.org} and d.business_date <= ${date}::date
+        and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id)`,
     );
     return c.json({
       date,
@@ -2559,7 +2559,7 @@ app.get("/api/v1/direct-cig/summary", async (c) => {
     if (mudhasirCashAcc) {
       const [mcb] = await rows<{ bal: string }>(
         db,
-        sql`select coalesce(sum(debit - credit), 0)::text as bal from journal j join documents d on d.id = j.document_id where j.org=${a.org} and j.account=${'money:' + mudhasirCashAcc.id} and not exists(select 1 from documents rev where rev.org=${a.org} and rev.reverses=d.id)`,
+        sql`select coalesce(sum(debit - credit), 0)::text as bal from journal j where j.org=${a.org} and j.account=${'money:' + mudhasirCashAcc.id}`,
       );
       if (mcb && D(mcb.bal).gt(finalCashInHand)) {
         finalCashInHand = D(mcb.bal);
@@ -2574,7 +2574,7 @@ app.get("/api/v1/direct-cig/summary", async (c) => {
     if (mudhasirBankAcc) {
       const [mob] = await rows<{ bal: string }>(
         db,
-        sql`select coalesce(sum(debit - credit), 0)::text as bal from journal j join documents d on d.id = j.document_id where j.org=${a.org} and j.account=${'money:' + mudhasirBankAcc.id} and not exists(select 1 from documents rev where rev.org=${a.org} and rev.reverses=d.id)`,
+        sql`select coalesce(sum(debit - credit), 0)::text as bal from journal j where j.org=${a.org} and j.account=${'money:' + mudhasirBankAcc.id}`,
       );
       if (mob && D(mob.bal).gt(0)) {
         onlineInAccount = money(mob.bal);
@@ -3622,7 +3622,7 @@ app.post("/api/v1/opening-import/preview", async (c) => {
     }
     const [existing] = await rows(
       db,
-      sql`select id from documents where org=${a.org} and (data->>'targetId'=${r.targetId} or (data->>'batchId'=${p.batchId} and data->>'rowId'=${r.rowId})) and kind in ('opening','loan')`,
+      sql`select id from documents where org=${a.org} and (data->>'targetId'=${r.targetId} or (data->>'batchId'=${p.batchId} and data->>'rowId'=${r.rowId})) and kind in ('opening','loan') and not exists(select 1 from documents rev where rev.org=${a.org} and rev.reverses=documents.id)`,
     );
     if (existing)
       errors.push({

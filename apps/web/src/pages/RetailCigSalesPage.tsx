@@ -260,6 +260,18 @@ export function RetailCigSalesPage({
   const [billDraftNotice, setBillDraftNotice] = useState("");
   const [reviewDraftRecord, setReviewDraftRecord] = useState<Row | null>(null);
 
+  useEffect(() => {
+    if (!billSuccess) return;
+    const timer = setTimeout(() => setBillSuccess(null), 10000);
+    return () => clearTimeout(timer);
+  }, [billSuccess]);
+
+  useEffect(() => {
+    if (!billDraftNotice) return;
+    const timer = setTimeout(() => setBillDraftNotice(""), 10000);
+    return () => clearTimeout(timer);
+  }, [billDraftNotice]);
+
   // Query retail bill drafts
   const draftsQuery = useQuery({
     queryKey: ["drafts"],
@@ -355,6 +367,12 @@ export function RetailCigSalesPage({
   const [receiveBusy, setReceiveBusy] = useState(false);
   const [receiveError, setReceiveError] = useState("");
   const [receiveSuccess, setReceiveSuccess] = useState("");
+
+  useEffect(() => {
+    if (!receiveSuccess) return;
+    const timer = setTimeout(() => setReceiveSuccess(""), 10000);
+    return () => clearTimeout(timer);
+  }, [receiveSuccess]);
 
   const receiveCashVal = useMemo(() => {
     const c = cleanMoney(receiveCashAmount);
@@ -672,6 +690,7 @@ export function RetailCigSalesPage({
       );
 
       setReceiveSuccess("Payment recorded successfully.");
+      setReceiveSalesmanId("");
       setReceiveCashAmount("");
       setReceiveBankAmount("");
       setReceiveNote("");
@@ -1228,7 +1247,7 @@ export function RetailCigSalesPage({
                   setBillDraft(null);
                   setBillDraftNotice("");
                 }}
-                style={{ background: "none", border: "none", color: "#6b7280", cursor: "pointer", fontSize: 12, fontWeight: 600 }}
+                style={{ background: "none", border: "none", color: "#2563eb", cursor: "pointer", fontSize: 12, fontWeight: 600 }}
               >
                 Clear draft association
               </button>
@@ -2672,6 +2691,7 @@ export function RetailCigSalesPage({
             setBillCashPay("");
             setBillOnlinePay("");
             setBillPaymentNote("");
+            setBillSalesmanId("");
             setBillDraft(null);
             setBillDraftNotice("");
             setActiveView("new_bill");

@@ -594,6 +594,30 @@ tr:last-child td {
   border-radius: 7px;
 }
 
+.notice.success,
+.notice-success,
+.success-bar {
+  padding: 12px 15px;
+  border: 1px solid #86efac;
+  background: #f0fdf4;
+  color: #166534;
+  font-size: 12px;
+  border-radius: 7px;
+}
+
+.notice.draft,
+.notice.info,
+.notice-draft,
+.notice-info,
+.draft-bar {
+  padding: 12px 15px;
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1e40af;
+  font-size: 12px;
+  border-radius: 7px;
+}
+
 .error {
   padding: 12px;
   background: #fdf0ec;
@@ -605,7 +629,12 @@ tr:last-child td {
 }
 
 .success {
-  color: #2d6b46;
+  padding: 12px 15px;
+  border: 1px solid #86efac;
+  background: #f0fdf4;
+  color: #166534;
+  font-size: 12px;
+  border-radius: 7px;
 }
 
 .pagination {
@@ -1088,7 +1117,13 @@ footer {
   .workspace-profile,
   .nav-item,
   .field,
-  .notice {
+  .notice,
+  .success,
+  .notice-success,
+  .success-bar,
+  .draft-bar,
+  .notice-draft,
+  .notice-info {
     display: none !important;
     width: 0 !important;
     height: 0 !important;
@@ -1669,34 +1704,42 @@ aside {
   justify-content: space-between;
   border-bottom: 1px solid var(--dashboard-line);
   position: relative;
+  padding: clamp(16px, 1.2vw, 22px) clamp(12px, 1vw, 16px);
+  min-height: 84px;
+  box-sizing: border-box;
 }
 
 .sidebar-toggle-btn {
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  color: var(--dashboard-muted);
-  cursor: pointer;
-  padding: 8px;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  margin-left: 8px;
+  margin-right: 0;
+  padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin-right: 14px;
-  transition: background 0.15s, color 0.15s;
+  border-radius: 8px;
+  border: 1px solid #e7e5e4;
+  background: #fafaf9;
+  color: var(--dashboard-muted);
+  cursor: pointer;
+  transition: all 0.15s ease;
 }
 
 .sidebar-toggle-btn:hover {
   background: #f5f5f4;
+  border-color: #d6d3d1;
   color: var(--dashboard-ink);
 }
 
 .brand {
   flex: 1;
   min-width: 0;
-  padding: clamp(20px, 1.4vw, 28px) clamp(16px, 1.2vw, 24px);
-  min-height: 90px;
+  padding: 0;
+  min-height: auto;
   border-bottom: none;
-  gap: 13px;
+  gap: 12px;
   display: flex;
   align-items: center;
   text-decoration: none;
@@ -1715,14 +1758,18 @@ aside {
 
 .app-shell.sidebar-collapsed .sidebar-header {
   flex-direction: column;
-  padding: 14px 0 10px;
-  gap: 8px;
+  padding: 16px 8px 12px;
+  gap: 10px;
+  min-height: auto;
+  align-items: center;
+  justify-content: center;
 }
 
 .app-shell.sidebar-collapsed .brand {
   padding: 0;
   min-height: auto;
   justify-content: center;
+  margin: 0 auto;
 }
 
 .app-shell.sidebar-collapsed .brand-copy,
@@ -1733,8 +1780,12 @@ aside {
 }
 
 .app-shell.sidebar-collapsed .sidebar-toggle-btn {
-  margin: 0;
-  padding: 6px;
+  margin: 0 auto;
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .app-shell.sidebar-collapsed nav {
@@ -1745,6 +1796,11 @@ aside {
   padding: 10px 0;
   justify-content: center;
   gap: 0;
+  width: 100%;
+}
+
+.app-shell.sidebar-collapsed .nav-item svg {
+  margin: 0 auto;
 }
 
 .app-shell.sidebar-collapsed .sidebar-bottom {
@@ -1833,22 +1889,30 @@ aside {
 }
 
 nav {
-  padding: 0 15px 20px;
+  padding: 0 clamp(12px, 1vw, 16px) 20px;
   gap: 6px;
 }
 
 .nav-item {
   color: #57534e;
-  font-size: clamp(14px, 0.98vw, 20px);
+  font-size: clamp(14px, 0.95vw, 17px);
   font-weight: 600;
-  min-height: clamp(44px, 2.75vw, 57px);
-  gap: 15px;
+  min-height: clamp(42px, 2.6vw, 50px);
+  padding: 10px 14px;
+  gap: 12px;
   border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
 }
 
 .nav-item svg {
+  width: 19px;
+  height: 19px;
   color: #847d76;
   flex-shrink: 0;
+  display: block;
 }
 
 .nav-item.active {
@@ -1882,15 +1946,29 @@ nav {
 }
 
 .sidebar-bottom {
-  padding: 18px 20px;
+  padding: 16px clamp(12px, 1vw, 16px);
   border-top-color: var(--dashboard-line);
 }
 
 .sign-out {
-  padding-left: 10px;
+  padding: 10px 14px;
+  gap: 12px;
   color: #57534e;
-  font-size: clamp(14px, 0.98vw, 20px);
+  font-size: clamp(14px, 0.95vw, 17px);
+  font-weight: 600;
+  display: flex;
+  align-items: center;
   justify-content: flex-start;
+  width: 100%;
+  border-radius: 10px;
+}
+
+.sign-out svg {
+  width: 19px;
+  height: 19px;
+  color: #847d76;
+  flex-shrink: 0;
+  display: block;
 }
 
 .main-wrap {
@@ -1966,7 +2044,7 @@ nav {
 
 .dashboard-actions {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: clamp(10px, 0.7vw, 16px);
   margin-bottom: clamp(24px, 1.6vw, 33px);
 }
@@ -2296,20 +2374,37 @@ nav {
     --sidebar-width: 205px;
   }
 
+  .sidebar-header {
+    padding: 14px 10px;
+    min-height: 74px;
+  }
+
   .workspace-profile {
     flex-wrap: wrap;
-    margin-bottom: 18px;
+    margin: 12px 10px 16px;
+    padding: 10px;
   }
 
   .brand {
-    padding: 20px 13px;
+    padding: 0;
     gap: 8px;
   }
 
   .brand-icon {
-    width: 38px;
-    height: 38px;
-    font-size: 17px;
+    width: 36px;
+    height: 36px;
+    font-size: 16px;
+    border-radius: 12px;
+  }
+
+  .sidebar-toggle-btn {
+    width: 30px;
+    height: 30px;
+    margin-left: 4px;
+  }
+
+  nav {
+    padding: 0 10px 16px;
   }
 
   .home-shell main {
@@ -2339,9 +2434,14 @@ nav {
     padding: 0;
   }
 
+  .sidebar-header {
+    padding: 12px 16px;
+    min-height: auto;
+  }
+
   .brand {
     min-height: auto;
-    padding: 17px 16px;
+    padding: 0;
   }
 
   .brand-copy {
@@ -3246,6 +3346,12 @@ main.workflow-main {
   .nav-item,
   .field,
   .notice,
+  .success,
+  .notice-success,
+  .success-bar,
+  .draft-bar,
+  .notice-draft,
+  .notice-info,
   .pagination,
   .pagination-mobile,
   .direct-cig-tabs-line,
@@ -3448,36 +3554,38 @@ main.workflow-main {
     padding: 2.5px 4px !important;
   }
 
-  /* 2. Thermal POS Slip (80mm Roll) */
+  /* 2. Thermal POS Slip (58mm / 2-inch Roll, e.g. Phi BP-201) */
   .print-template-thermal {
-    width: 72mm !important;
-    max-width: 72mm !important;
-    margin: 0 auto !important;
-    padding: 2mm 3mm !important;
+    width: 48mm !important;
+    max-width: 48mm !important;
+    margin: 0 !important;
+    padding: 1mm 1.5mm !important;
     box-sizing: border-box !important;
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace !important;
-    font-size: 7.5pt !important;
-    line-height: 1.25 !important;
+    font-size: 6.8pt !important;
+    line-height: 1.2 !important;
     color: #000000 !important;
     background: #ffffff !important;
   }
 
   .print-template-thermal table {
     width: 100% !important;
-    font-size: 7pt !important;
+    font-size: 6.5pt !important;
     border: none !important;
+    table-layout: fixed !important;
   }
 
   .print-template-thermal th,
   .print-template-thermal td {
     border: none !important;
-    padding: 1.5px 2px !important;
+    padding: 1px 1px !important;
+    word-break: break-word !important;
   }
 
   .print-template-thermal hr,
   .print-template-thermal .dotted-line {
     border-top: 1px dashed #000000 !important;
-    margin: 3px 0 !important;
+    margin: 2px 0 !important;
   }
 
   /* 3. A4 Dual Vertical A5 Bills (Side-by-Side Landscape) */

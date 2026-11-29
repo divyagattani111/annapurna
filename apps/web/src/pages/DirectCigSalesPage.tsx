@@ -302,6 +302,18 @@ export function DirectCigSalesPage({
   const [billDraftNotice, setBillDraftNotice] = useState("");
   const [reviewDraftRecord, setReviewDraftRecord] = useState<Row | null>(null);
 
+  useEffect(() => {
+    if (!billSuccess) return;
+    const timer = setTimeout(() => setBillSuccess(null), 10000);
+    return () => clearTimeout(timer);
+  }, [billSuccess]);
+
+  useEffect(() => {
+    if (!billDraftNotice) return;
+    const timer = setTimeout(() => setBillDraftNotice(""), 10000);
+    return () => clearTimeout(timer);
+  }, [billDraftNotice]);
+
   // Query drafts for direct bills
   const directDraftsQuery = useQuery({
     queryKey: ["drafts"],
@@ -403,6 +415,12 @@ export function DirectCigSalesPage({
   const [payBusy, setPayBusy] = useState(false);
   const [payError, setPayError] = useState("");
   const [paySuccess, setPaySuccess] = useState("");
+
+  useEffect(() => {
+    if (!paySuccess) return;
+    const timer = setTimeout(() => setPaySuccess(""), 10000);
+    return () => clearTimeout(timer);
+  }, [paySuccess]);
   const [customerPageOffset, setCustomerPageOffset] = useState(0);
   const CUSTOMER_PAGE_SIZE = 15;
 
@@ -737,6 +755,7 @@ export function DirectCigSalesPage({
       );
 
       setPaySuccess("Customer payment recorded successfully.");
+      setReceiveCustomerId("");
       setCashAmount("");
       setBankAmount("");
       setPaymentNote("");
@@ -756,6 +775,12 @@ export function DirectCigSalesPage({
   const [handoverBusy, setHandoverBusy] = useState(false);
   const [handoverError, setHandoverError] = useState("");
   const [handoverSuccess, setHandoverSuccess] = useState("");
+
+  useEffect(() => {
+    if (!handoverSuccess) return;
+    const timer = setTimeout(() => setHandoverSuccess(""), 10000);
+    return () => clearTimeout(timer);
+  }, [handoverSuccess]);
 
   const cashInHand = str(stats.cashInHand ?? "0.00");
   const onlineInAccount = str(stats.onlineInAccount ?? "0.00");
@@ -1088,7 +1113,7 @@ export function DirectCigSalesPage({
       </div>
 
       {handoverSuccess && (
-        <div className="notice no-print" role="status" style={{ margin: "4px 0" }}>
+        <div className="notice success no-print" role="status" style={{ margin: "4px 0" }}>
           {handoverSuccess}
         </div>
       )}
@@ -1597,7 +1622,7 @@ export function DirectCigSalesPage({
                   setBillDraft(null);
                   setBillDraftNotice("");
                 }}
-                style={{ background: "none", border: "none", color: "#6b7280", cursor: "pointer", fontSize: 12, fontWeight: 600 }}
+                style={{ background: "none", border: "none", color: "#2563eb", cursor: "pointer", fontSize: 12, fontWeight: 600 }}
               >
                 Clear draft association
               </button>
@@ -4218,6 +4243,7 @@ export function DirectCigSalesPage({
             setBillCashPay("");
             setBillOnlinePay("");
             setBillPaymentNote("");
+            setBillCustomerId("");
             setBillDraft(null);
             setBillDraftNotice("");
             summaryQuery.refetch();

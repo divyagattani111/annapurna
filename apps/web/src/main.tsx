@@ -927,6 +927,12 @@ function Dashboard({
   const [closeError, setCloseError] = useState("");
   const [closeSuccess, setCloseSuccess] = useState("");
 
+  useEffect(() => {
+    if (!closeSuccess) return;
+    const timer = setTimeout(() => setCloseSuccess(""), 10000);
+    return () => clearTimeout(timer);
+  }, [closeSuccess]);
+
   // Inbound Route Collections state on Dashboard
   const pendingHandovers = arr(d.pendingHandovers);
   const pendingCashItem = pendingHandovers.find((h) => str(h.collection_type) !== "online");
@@ -942,6 +948,12 @@ function Dashboard({
   const [handoverBusy, setHandoverBusy] = useState(false);
   const [handoverError, setHandoverError] = useState("");
   const [handoverSuccess, setHandoverSuccess] = useState("");
+
+  useEffect(() => {
+    if (!handoverSuccess) return;
+    const timer = setTimeout(() => setHandoverSuccess(""), 10000);
+    return () => clearTimeout(timer);
+  }, [handoverSuccess]);
 
   const defaultHandoverCashAccount = str(
     cash.find(
@@ -1221,7 +1233,7 @@ function Dashboard({
             </div>
 
             {closeSuccess && (
-              <div className="notice" role="status" style={{ marginBottom: 10, fontSize: 13, padding: "8px 12px" }}>
+              <div className="notice success" role="status" style={{ marginBottom: 10, fontSize: 13, padding: "8px 12px" }}>
                 {closeSuccess}
               </div>
             )}
@@ -1451,7 +1463,7 @@ function Dashboard({
             </div>
 
             {handoverSuccess && (
-              <div className="notice" role="status" style={{ marginBottom: 12 }}>
+              <div className="notice success" role="status" style={{ marginBottom: 12 }}>
                 {handoverSuccess}
               </div>
             )}
@@ -1693,6 +1705,12 @@ function ReceiveMoneyPage({
     [error, setError] = useState(""),
     [success, setSuccess] = useState("");
 
+  useEffect(() => {
+    if (!success) return;
+    const timer = setTimeout(() => setSuccess(""), 10000);
+    return () => clearTimeout(timer);
+  }, [success]);
+
   const accounts = arr(masters?.accounts);
   const managerCashAcc = accounts.find(
     (a) =>
@@ -1780,6 +1798,7 @@ function ReceiveMoneyPage({
       const savedSalesmanId = salesmanId;
       setLastRecordedSalesmanId(savedSalesmanId);
       setSuccess("Payment recorded successfully.");
+      setSalesmanId("");
       setCashAmount("");
       setBankAmount("");
       setNote("");
@@ -1902,7 +1921,7 @@ function ReceiveMoneyPage({
           {success && (
             <div
               role="status"
-              className="notice"
+              className="notice success"
               style={{
                 display: "flex",
                 justifyContent: "space-between",
@@ -1922,7 +1941,7 @@ function ReceiveMoneyPage({
                       background: "none",
                       border: "none",
                       padding: 0,
-                      color: "#b45309",
+                      color: "#166534",
                       fontWeight: 700,
                       textDecoration: "underline",
                       cursor: "pointer",
@@ -2704,6 +2723,12 @@ function CommandPage({
     [busy, setBusy] = useState(false),
     [key, setKey] = useState(crypto.randomUUID()),
     [draft, setDraft] = useState<{ id: string; version: number } | null>(null);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(""), 10000);
+    return () => clearTimeout(timer);
+  }, [notice]);
   useEffect(() => {
     if (!restore) return;
     try {
@@ -3140,14 +3165,14 @@ function CommandPage({
       ) : (
         <>
           {name !== "bill" && (
-            <p className="notice">
+            <p className="notice draft">
               {onlyRequest
                 ? "Owner approval required. This saves a request with no financial effect."
                 : "Review before posting. Online claims remain pending until verified."}
             </p>
           )}
           {name === "bill" && step === "review" && onlyRequest && (
-            <p className="notice">
+            <p className="notice draft">
               Owner review required for this bill's pricing, discount or
               credit-limit exception. No financial effect until approved.
             </p>
@@ -3951,7 +3976,7 @@ function CommandPage({
             </div>
           )}
           {notice && (
-            <p role="status" className="notice">
+            <p role="status" className={`notice ${notice.toLowerCase().includes("draft") ? "draft" : notice.toLowerCase().includes("saved") || notice.toLowerCase().includes("success") ? "success" : ""}`}>
               {notice}
             </p>
           )}
