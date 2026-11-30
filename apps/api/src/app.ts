@@ -2032,16 +2032,6 @@ app.get("/api/v1/export/itc", async (c) => {
   XLSX.utils.book_append_sheet(wb, ws, "ITC_Upload");
   const xlsxBuffer = XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
 
-  // Compress .xlsx into a .zip file
-  const { execFile } = await import("node:child_process");
-  const { promisify } = await import("node:util");
-  const { mkdtemp, rm, readFile, writeFile } = await import("node:fs/promises");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-
-  const exec = promisify(execFile);
-  const tempDir = await mkdtemp(join(tmpdir(), "itc-export-"));
-
   // Format timestamp in Asia/Kolkata timezone: YYYY-MM-DD_HH-mm-ss
   const kolkataNow = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata",
@@ -2059,20 +2049,16 @@ app.get("/api/v1/export/itc", async (c) => {
 
   const xlsxFilename = `ITC_Upload_${targetDate}_${timeStr}.xlsx`;
   const zipFilename = `ITC_Upload_${targetDate}_${timeStr}.zip`;
-  const xlsxFilePath = join(tempDir, xlsxFilename);
-  const zipFilePath = join(tempDir, zipFilename);
 
-  try {
-    await writeFile(xlsxFilePath, xlsxBuffer);
-    await exec("/usr/bin/zip", ["-j", zipFilePath, xlsxFilePath]);
-    const zipData = await readFile(zipFilePath);
+  // In-memory pure JS zip compression (zero OS / /usr/bin/zip dependency)
+  const { zipSync } = await import("fflate");
+  const zipData = zipSync({
+    [xlsxFilename]: new Uint8Array(xlsxBuffer),
+  });
 
-    c.header("Content-Type", "application/zip");
-    c.header("Content-Disposition", `attachment; filename="${zipFilename}"`);
-    return c.body(zipData);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true }).catch(() => { });
-  }
+  c.header("Content-Type", "application/zip");
+  c.header("Content-Disposition", `attachment; filename="${zipFilename}"`);
+  return c.body(zipData);
 });
 app.get("/api/v1/itc/bills", async (c) => {
   const a = c.get("actor");
