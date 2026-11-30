@@ -2184,14 +2184,13 @@ async function execute<K extends CommandName>(
               t,
               sql`select coalesce(sum(debit - credit), 0)::text as bal from journal where org=${a.org} and account=${'money:' + resolvedSourceId}`,
             );
-            if (D(cashBal?.bal ?? "0").gte(D(c.acceptedAmount))) {
-              const srcAcc = await account(t, a, resolvedSourceId, "cash");
-              sourceAccName = srcAcc.name;
-              creditAccount = cash(resolvedSourceId);
-            } else {
-              creditAccount = `transit:salesman:${salesmanId}`;
-              resolvedSourceId = undefined;
-            }
+            ensure(
+              D(cashBal?.bal ?? "0").gte(D(c.acceptedAmount)),
+              `Accepted amount (₹${money(c.acceptedAmount)}) exceeds the available balance in Mudhasir's cash account (₹${money(cashBal?.bal ?? "0")}). Please enter at most ₹${money(cashBal?.bal ?? "0")}.`,
+            );
+            const srcAcc = await account(t, a, resolvedSourceId, "cash");
+            sourceAccName = srcAcc.name;
+            creditAccount = cash(resolvedSourceId);
           } else {
             creditAccount = `transit:salesman:${salesmanId}`;
           }

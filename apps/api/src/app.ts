@@ -424,7 +424,7 @@ app.get("/api/v1/dashboard", async (c) =>
     );
     const a = c.get("actor"),
       date = dateSchema.parse(c.req.query("asOf") ?? businessDate());
-    const [people, accounts, activity, claims, transit, loans, closes, pendingHandovers] =
+    const [people, accounts, claims, transit, loans, closes, pendingHandovers] =
       await Promise.all([
         rows(
           t,
@@ -433,10 +433,6 @@ app.get("/api/v1/dashboard", async (c) =>
         rows(
           t,
           sql`with totals as materialized(select j.account,sum(j.debit-j.credit)::numeric(18,2) balance from journal j join documents d on d.id=j.document_id where j.org=${a.org} and j.account like 'money:%' and d.business_date<=${date}::date group by j.account) select m.*,coalesce(t.balance,0)::numeric(18,2)::text balance from money_accounts m left join totals t on t.account='money:'||m.id::text where m.org=${a.org} order by m.type,m.name`,
-        ),
-        rows(
-          t,
-          sql`with events as (select kind,coalesce(data->>'method','') method,amount,data from documents where org=${a.org} and business_date=${date} and reverses is null union all select o.kind,coalesce(o.data->>'method','') method,-d.amount,o.data from documents d join lateral(select kind,data from documents x where x.id=d.reverses limit 1)o on true where d.org=${a.org} and d.business_date=${date} and d.reverses is not null) select kind,method,sum(amount)::numeric(18,2)::text amount,count(*)::text count from events where coalesce(data->>'isHandoverConfirmation', 'false') != 'true' and not (data ? 'reference' and data->>'reference' like 'Cash handover confirmed%') group by kind,method order by kind`,
         ),
         rows(
           t,
@@ -695,10 +691,6 @@ app.get("/api/v1/dashboard", async (c) =>
       t,
       sql`select c.id,c.date::text date,m.name account,c.expected,c.counted,c.difference,c.reason from closes c join money_accounts m on m.id=c.account_id and m.org=c.org where c.org=${a.org} and c.state='closed' and c.difference<>0 and c.date<=${date} and not exists(select 1 from audit u where u.org=c.org and u.action='close_exception_resolved' and u.target=c.id::text and ((u.data->>'resolution'='recount_confirmed') or (u.data->>'resolution'='linked_correction' and not exists(select 1 from documents r where r.org=c.org and r.reverses=(u.data->>'documentId')::uuid)))) order by c.date,c.created_at limit 100`,
     );
-    const [otherBalances] = await rows(
-      t,
-      sql`select coalesce(sum(j.debit-j.credit) filter(where j.account like 'loan:%'),0)::numeric(18,2)::text loans_given,coalesce(sum(j.credit-j.debit) filter(where j.account like 'borrowed:%'),0)::numeric(18,2)::text borrowings,coalesce(sum(j.debit-j.credit) filter(where j.account like 'staff:%'),0)::numeric(18,2)::text staff_advances,coalesce(sum(j.debit-j.credit) filter(where j.account like 'transit:%'),0)::numeric(18,2)::text transit from journal j join documents d on d.id=j.document_id where j.org=${a.org} and d.business_date<=${date}`,
-    );
     const [segments] = await rows(
       t,
       sql`with mubashir as (
@@ -732,7 +724,7 @@ app.get("/api/v1/dashboard", async (c) =>
           coalesce(sum(case when coalesce(t.balance,0) > 0 then t.balance else 0 end), 0)::numeric(18,2) as total_dues
         from salesmen s
         left join totals t on t.account = 'trade:' || s.id::text
-        where s.org = ${a.org} and s.active = true
+        where s.org = ${a.org}
       )
       select
         coalesce(sum(case when d.kind = 'bill' then d.amount else 0 end), 0)::numeric(18,2)::text total_billed,
@@ -758,7 +750,7 @@ app.get("/api/v1/dashboard", async (c) =>
       credit: money(credit),
       people,
       accounts,
-      activity,
+      activity: [],  // unused in frontend — kept for schema compatibility
       claims,
       transit,
       loans,
@@ -769,7 +761,6 @@ app.get("/api/v1/dashboard", async (c) =>
       dayClosed: period?.closed ?? false,
       backupStatus: "Not connected",
       exceptions,
-      otherBalances,
       segments: segments ?? {
         total_billed: "0.00",
         retail_billed: "0.00",

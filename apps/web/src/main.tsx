@@ -1010,6 +1010,10 @@ function Dashboard({
   const [handoverBusy, setHandoverBusy] = useState(false);
   const [handoverError, setHandoverError] = useState("");
   const [handoverSuccess, setHandoverSuccess] = useState("");
+  // Stable idempotency keys per confirm attempt — generated once when form opens,
+  // reused on retry so a partial failure (cash ok, online fails) doesn't double-post.
+  const [handoverCashKey, setHandoverCashKey] = useState("");
+  const [handoverOnlineKey, setHandoverOnlineKey] = useState("");
 
   useEffect(() => {
     if (!handoverSuccess) return;
@@ -1042,6 +1046,9 @@ function Dashboard({
     setSettleNote("");
     setHandoverError("");
     setHandoverSuccess("");
+    // Fresh stable keys for this new form open — reused on retry within the same open session
+    setHandoverCashKey(crypto.randomUUID());
+    setHandoverOnlineKey(crypto.randomUUID());
     setIsReceivingOpen(true);
   };
 
@@ -1085,7 +1092,7 @@ function Dashboard({
             managerNote: settleNote.trim() || "Route cash received into drawer",
           },
           "POST",
-          crypto.randomUUID(),
+          handoverCashKey || crypto.randomUUID(),
         );
         messages.push(`${rupees(cashAmtNum.toFixed(2))} cash into drawer`);
       }
@@ -1111,7 +1118,7 @@ function Dashboard({
             managerNote: settleNote.trim() || "Route online collections transferred into bank",
           },
           "POST",
-          crypto.randomUUID(),
+          handoverOnlineKey || crypto.randomUUID(),
         );
         messages.push(`${rupees(onlineAmtNum.toFixed(2))} online into receiving bank`);
       }
@@ -1652,14 +1659,29 @@ function Dashboard({
                           onChange={(e) => setSettleCashAmount(e.target.value)}
                           placeholder="0.00"
                           disabled={handoverBusy}
-                          style={{ fontSize: 13, padding: "7px 10px", fontWeight: 600 }}
+                          style={{
+                            fontSize: 13,
+                            padding: "7px 10px",
+                            fontWeight: 600,
+                            borderColor:
+                              parseMoneyNumber(pendingCashAmt) > 0 &&
+                              parseMoneyNumber(settleCashAmount) > parseMoneyNumber(pendingCashAmt)
+                                ? "#dc2626"
+                                : undefined,
+                          }}
                         />
                         {parseMoneyNumber(pendingCashAmt) > 0 && (
-                          <small style={{ color: "#64748b", fontSize: 11, marginTop: 3, display: "block" }}>
-                            Reported cash in hand: <b>{rupees(pendingCashAmt)}</b>
-                            {parseMoneyNumber(settleCashAmount) < parseMoneyNumber(pendingCashAmt) && (
+                          <small style={{ fontSize: 11, marginTop: 3, display: "block",
+                            color: parseMoneyNumber(settleCashAmount) > parseMoneyNumber(pendingCashAmt) ? "#dc2626" : "#64748b" }}>
+                            Available cash in account: <b>{rupees(pendingCashAmt)}</b>
+                            {parseMoneyNumber(settleCashAmount) > parseMoneyNumber(pendingCashAmt) && (
+                              <span style={{ color: "#dc2626", marginLeft: 4, fontWeight: 600 }}>
+                                ⚠ Cannot exceed ₹{parseMoneyNumber(pendingCashAmt).toFixed(2)} — server will reject.
+                              </span>
+                            )}
+                            {parseMoneyNumber(settleCashAmount) > 0 && parseMoneyNumber(settleCashAmount) < parseMoneyNumber(pendingCashAmt) && (
                               <span style={{ color: "#b45309", marginLeft: 4 }}>
-                                (₹{(parseMoneyNumber(pendingCashAmt) - (parseMoneyNumber(settleCashAmount) || 0)).toFixed(2)} remains with salesman)
+                                (₹{(parseMoneyNumber(pendingCashAmt) - parseMoneyNumber(settleCashAmount)).toFixed(2)} remains with salesman)
                               </span>
                             )}
                           </small>
@@ -1674,14 +1696,29 @@ function Dashboard({
                           onChange={(e) => setSettleOnlineAmount(e.target.value)}
                           placeholder="0.00"
                           disabled={handoverBusy}
-                          style={{ fontSize: 13, padding: "7px 10px", fontWeight: 600 }}
+                          style={{
+                            fontSize: 13,
+                            padding: "7px 10px",
+                            fontWeight: 600,
+                            borderColor:
+                              parseMoneyNumber(pendingOnlineAmt) > 0 &&
+                              parseMoneyNumber(settleOnlineAmount) > parseMoneyNumber(pendingOnlineAmt)
+                                ? "#dc2626"
+                                : undefined,
+                          }}
                         />
                         {parseMoneyNumber(pendingOnlineAmt) > 0 && (
-                          <small style={{ color: "#64748b", fontSize: 11, marginTop: 3, display: "block" }}>
-                            Reported online: <b>{rupees(pendingOnlineAmt)}</b>
-                            {parseMoneyNumber(settleOnlineAmount) < parseMoneyNumber(pendingOnlineAmt) && (
+                          <small style={{ fontSize: 11, marginTop: 3, display: "block",
+                            color: parseMoneyNumber(settleOnlineAmount) > parseMoneyNumber(pendingOnlineAmt) ? "#dc2626" : "#64748b" }}>
+                            Available online in account: <b>{rupees(pendingOnlineAmt)}</b>
+                            {parseMoneyNumber(settleOnlineAmount) > parseMoneyNumber(pendingOnlineAmt) && (
+                              <span style={{ color: "#dc2626", marginLeft: 4, fontWeight: 600 }}>
+                                ⚠ Cannot exceed ₹{parseMoneyNumber(pendingOnlineAmt).toFixed(2)} — server will reject.
+                              </span>
+                            )}
+                            {parseMoneyNumber(settleOnlineAmount) > 0 && parseMoneyNumber(settleOnlineAmount) < parseMoneyNumber(pendingOnlineAmt) && (
                               <span style={{ color: "#b45309", marginLeft: 4 }}>
-                                (₹{(parseMoneyNumber(pendingOnlineAmt) - (parseMoneyNumber(settleOnlineAmount) || 0)).toFixed(2)} remains in salesman account)
+                                (₹{(parseMoneyNumber(pendingOnlineAmt) - parseMoneyNumber(settleOnlineAmount)).toFixed(2)} remains in salesman account)
                               </span>
                             )}
                           </small>
@@ -1715,7 +1752,9 @@ function Dashboard({
                         className="primary"
                         disabled={
                           handoverBusy ||
-                          (parseMoneyNumber(settleCashAmount) <= 0 && parseMoneyNumber(settleOnlineAmount) <= 0)
+                          (parseMoneyNumber(settleCashAmount) <= 0 && parseMoneyNumber(settleOnlineAmount) <= 0) ||
+                          (parseMoneyNumber(pendingCashAmt) > 0 && parseMoneyNumber(settleCashAmount) > parseMoneyNumber(pendingCashAmt)) ||
+                          (parseMoneyNumber(pendingOnlineAmt) > 0 && parseMoneyNumber(settleOnlineAmount) > parseMoneyNumber(pendingOnlineAmt))
                         }
                         style={{ padding: "6px 16px", fontSize: 12, background: "#15803d" }}
                         onClick={handleConfirmConsolidatedReceive}
