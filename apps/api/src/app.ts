@@ -3652,9 +3652,10 @@ app.get("/api/v1/reports/:name", async (c) => {
             else d.kind
           end as "type",
           case 
-            when d.kind = 'bill' then coalesce(s.name, '—')
-            when d.kind in ('receipt', 'identify') and (coalesce(d.data->>'isHandoverConfirmation', 'false') = 'true' or (d.data ? 'reference' and d.data->>'reference' like 'Cash handover confirmed%')) then coalesce(s.name, d.data->>'salesmanName', 'Salesman') || ' (Cash Handover)'
+            when coalesce(c.customer_name, d.data->>'customerName') is not null then coalesce(c.customer_name, d.data->>'customerName')
+            when d.kind in ('receipt', 'identify') and (coalesce(d.data->>'isHandoverConfirmation', 'false') = 'true' or (d.data ? 'reference' and d.data->>'reference' like 'Cash handover confirmed%')) then coalesce(s.name, d.data->>'salesmanName', 'Salesman')
             when d.kind in ('receipt', 'identify') then coalesce(s.name, '—')
+            when d.kind = 'bill' then coalesce(s.name, '—')
             when d.kind = 'foods_receipt' then coalesce(d.data->>'foodsSalesman', 'Foods')
             when d.kind = 'sony_receipt' then coalesce('Sony (' || (d.data->>'area') || ')', 'Sony Collection')
             when d.kind = 'salary' then coalesce(d.data->>'payee', d.data->>'employeeName', 'Staff')
@@ -3663,11 +3664,10 @@ app.get("/api/v1/reports/:name", async (c) => {
             when d.kind = 'deposit' then coalesce(dest_acc.name, d.data->>'destinationAccountName', 'Demo receiving bank')
             when d.kind = 'transfer' then coalesce(
               case 
-                when dest_acc.name is not null and src_acc.name is not null then dest_acc.name || ' (from ' || src_acc.name || ')'
-                when dest_acc.name is not null then dest_acc.name
-                when src_acc.name is not null then 'To bank / from ' || src_acc.name
+                when dest_acc.name is not null then 'To: ' || dest_acc.name
+                when src_acc.name is not null then 'From: ' || src_acc.name
               end,
-              case when d.data ? 'destinationAccountName' then d.data->>'destinationAccountName' end,
+              case when d.data ? 'destinationAccountName' then 'To: ' || (d.data->>'destinationAccountName') end,
               case when d.data ? 'sourceAccountName' then 'From: ' || (d.data->>'sourceAccountName') end,
               'Demo receiving bank'
             )
@@ -3675,6 +3675,12 @@ app.get("/api/v1/reports/:name", async (c) => {
             when d.kind = 'return' then coalesce(s.name, '—')
             else coalesce(s.name, d.data->>'category', d.data->>'payee', '—')
           end as "category",
+          case 
+            when coalesce(c.customer_name, d.data->>'customerName') is not null then s.name
+            when d.kind in ('receipt', 'identify') and (coalesce(d.data->>'isHandoverConfirmation', 'false') = 'true' or (d.data ? 'reference' and d.data->>'reference' like 'Cash handover confirmed%')) then 'Cash Handover'
+            when d.kind = 'transfer' and (src_acc.name is not null or d.data ? 'sourceAccountName') then 'from ' || coalesce(src_acc.name, d.data->>'sourceAccountName')
+            else null
+          end as "subtext",
           (case when d.reverses is null then d.amount else -d.amount end)::numeric(18,2)::text as "amount",
           case 
             when d.kind<>'bill' then null 
@@ -3710,6 +3716,7 @@ app.get("/api/v1/reports/:name", async (c) => {
         from documents d
         left join "user" u on u.id = d.actor
         left join salesmen s on s.id = d.salesman_id and s.org = d.org
+        left join itc_customers c on (c.id = d.customer_id or c.id::text = d.data->>'customerId') and c.org = d.org
         left join money_accounts src_acc on src_acc.org = d.org and src_acc.id::text = coalesce(d.data->>'sourceId', d.data->>'sourceAccountId')
         left join money_accounts dest_acc on dest_acc.org = d.org and dest_acc.id::text = coalesce(d.data->>'destinationId', d.data->>'accountId')
         left join lateral (

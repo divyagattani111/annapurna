@@ -3254,8 +3254,10 @@ export function ReportExplorer({
         }
       }
       if (txColCategory.trim()) {
+        const qCat = txColCategory.toLowerCase().trim();
         const catVal = String(r.category ?? "").toLowerCase();
-        if (!catVal.includes(txColCategory.toLowerCase().trim())) return false;
+        const subVal = String(r.subtext ?? "").toLowerCase();
+        if (!catVal.includes(qCat) && !subVal.includes(qCat)) return false;
       }
       if (txColAmount.trim()) {
         const amtVal = String(r.amount ?? "").toLowerCase();
@@ -3289,7 +3291,12 @@ export function ReportExplorer({
   const currentTabObj = reportTabs.find((t) => t.id === activeTab) ?? reportTabs[0];
 
   const handleExport = async () => {
-    const snapshot = data.map((r) => ({ ...r }));
+    const snapshot = data.map((r) => ({
+      ...r,
+      ...(activeTab === "transactions" && r.subtext
+        ? { category: `${r.category} (${r.subtext})` }
+        : {}),
+    }));
     try {
       await api("report-export-audit", rowSchema, {
         name: activeTab,
@@ -3825,8 +3832,15 @@ export function ReportExplorer({
                             );
                           })()}
                         </td>
-                        <td style={{ padding: '10px 12px', fontWeight: 500, color: '#0f172a' }}>
-                          {str(r.category)}
+                        <td style={{ padding: '10px 12px' }}>
+                          <div style={{ display: 'flex', flexDirection: 'column' }}>
+                            <span style={{ fontWeight: 600, color: '#0f172a' }}>{str(r.category)}</span>
+                            {r.subtext ? (
+                              <span style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
+                                {str(r.subtext)}
+                              </span>
+                            ) : null}
+                          </div>
                         </td>
                         <td
                           className="money-cell"
