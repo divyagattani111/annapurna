@@ -22,7 +22,11 @@ export function Documents({
   title?: string;
 }) {
   const [offset, setOffset] = useState(0);
-  const pageSize = 20;
+  const pageSize = 15;
+  const chunkRowSpan = 90; // 6 pages × 15 rows per chunk; fetch 100 rows (10 lookahead)
+  const chunkFetchLimit = 100;
+  const chunkIndex = Math.floor(offset / chunkRowSpan);
+  const serverOffset = chunkIndex * chunkRowSpan;
 
   // Dedicated column-wise filter states
   const [colRecord, setColRecord] = useState("");
@@ -33,18 +37,59 @@ export function Documents({
   const [colStatus, setColStatus] = useState("");
   const [colNote, setColNote] = useState("");
 
+  // Debounced text filters sent to server so PostgreSQL searches across all history
+  const [debouncedFilters, setDebouncedFilters] = useState({
+    record: "",
+    dateSearch: "",
+    person: "",
+    amount: "",
+    status: "",
+    note: "",
+  });
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedFilters({
+        record: colRecord.trim(),
+        dateSearch: colDate.trim(),
+        person: colPerson.trim(),
+        amount: colAmount.trim(),
+        status: colStatus.trim(),
+        note: colNote.trim(),
+      });
+    }, 250);
+    return () => clearTimeout(t);
+  }, [colRecord, colDate, colPerson, colAmount, colStatus, colNote]);
+
   const q = useQuery({
-    queryKey: ["documents", kind, salesmanId, excludeSalesmanId, requireSalesman, offset],
+    queryKey: [
+      "documents",
+      kind,
+      salesmanId,
+      excludeSalesmanId,
+      requireSalesman,
+      serverOffset,
+      colType,
+      debouncedFilters,
+    ],
     queryFn: () => {
       const params = new URLSearchParams();
-      params.set("offset", "0");
-      params.set("limit", "100"); // Load generous window for instantaneous column filtering
+      params.set("offset", String(serverOffset));
+      params.set("limit", String(chunkFetchLimit));
       if (kind) params.set("kind", kind);
       if (salesmanId) params.set("salesmanId", salesmanId);
       if (excludeSalesmanId) params.set("excludeSalesmanId", excludeSalesmanId);
       if (requireSalesman) params.set("requireSalesman", "true");
+      if (debouncedFilters.record) params.set("record", debouncedFilters.record);
+      if (debouncedFilters.dateSearch) params.set("dateSearch", debouncedFilters.dateSearch);
+      if (debouncedFilters.person) params.set("person", debouncedFilters.person);
+      if (colType.trim()) params.set("type", colType.trim());
+      if (debouncedFilters.amount) params.set("amount", debouncedFilters.amount);
+      if (debouncedFilters.status) params.set("status", debouncedFilters.status);
+      if (debouncedFilters.note) params.set("note", debouncedFilters.note);
       return api(`documents?${params.toString()}`, rowsSchema);
     },
+    placeholderData: (prev) => prev,
   });
 
   const rawRows: Row[] = (q.data ?? []).map((r: Row) => {
@@ -173,7 +218,10 @@ export function Documents({
     return true;
   });
 
-  const paginatedRows = filteredRows.slice(offset, offset + pageSize);
+  const localOffset = Math.max(0, offset - serverOffset);
+  const paginatedRows = filteredRows.slice(localOffset, localOffset + pageSize);
+  const hasMoreOnServer = rawRows.length === chunkFetchLimit;
+  const hasNextPage = localOffset + pageSize < filteredRows.length || (filteredRows.length > 0 && hasMoreOnServer);
 
   const availableTypes = useMemo(() => {
     const map = new Map<string, string>();
@@ -255,7 +303,7 @@ export function Documents({
                       : "Register")}
           </h2>
           <span className="badge" style={{ fontSize: 12, fontWeight: 700 }}>
-            {filteredRows.length} record{filteredRows.length === 1 ? "" : "s"}
+            {serverOffset + filteredRows.length}{hasMoreOnServer ? "+" : ""} record{serverOffset + filteredRows.length === 1 && !hasMoreOnServer ? "" : "s"}
           </span>
         </div>
 
@@ -562,22 +610,23 @@ export function Documents({
         </div>
       )}
 
-      {filteredRows.length > 0 && (
-        <div className="pagination" style={{ marginTop: 14 }}>
+      {paginatedRows.length > 0 && (
+        <div className="pagination" style={{ marginTop: 14, flexWrap: "wrap", gap: 8 }}>
           <Button
-            disabled={!offset}
+            disabled={!offset || q.isFetching}
             onClick={() => setOffset(Math.max(0, offset - pageSize))}
           >
             Previous
           </Button>
           <span>
-            Records {offset + 1}–{Math.min(offset + pageSize, filteredRows.length)} of {filteredRows.length}
+            Records {offset + 1}–{offset + paginatedRows.length}
+            {hasMoreOnServer ? "+" : ` of ${serverOffset + filteredRows.length}`}
           </span>
           <Button
-            disabled={offset + pageSize >= filteredRows.length}
+            disabled={!hasNextPage || q.isFetching}
             onClick={() => setOffset(offset + pageSize)}
           >
-            Next
+            {q.isFetching ? "Loading…" : "Next"}
           </Button>
         </div>
       )}

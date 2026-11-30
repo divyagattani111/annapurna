@@ -24,6 +24,7 @@ export function DraftReviewModal({
   onPostSuccess,
   salesmanList,
   customerList,
+  owner = false,
 }: {
   draft: Row;
   masters: Row;
@@ -32,10 +33,12 @@ export function DraftReviewModal({
   onPostSuccess: (res: { id?: string; number?: string; message?: string }) => void;
   salesmanList?: Row[];
   customerList?: Row[];
+  owner?: boolean;
 }) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [overrideReason, setOverrideReason] = useState("");
 
   const draftId = str(draft.id);
   const dData = (draft.data ?? {}) as Row;
@@ -212,7 +215,7 @@ export function DraftReviewModal({
       }
     }
     return r;
-  }, [withPayments, cashPay, onlinePay, cashAccountId, bankAccountId, masters.accounts, billDate, paymentNote]);
+  }, [withPayments, cashPay, onlinePay, cashAccountId, bankAccountId, masters.accounts, billDate, paymentNote, isDirectCig]);
 
   const cleanBillDisc = cleanMoney(billDiscount);
   const previewPayload = useMemo(() => {
@@ -224,10 +227,10 @@ export function DraftReviewModal({
       lines,
       receipts: billReceipts,
       ...(!isDirectCig && paperRef ? { paperReference: paperRef } : {}),
-      ...(cleanBillDisc && parseMoneyNumber(cleanBillDisc) > 0 ? { discount: cleanBillDisc } : {}),
-      overrideReason: "",
+      ...(cleanBillDisc && D(cleanBillDisc).gt(0) ? { discount: cleanBillDisc } : {}),
+      overrideReason: overrideReason.trim(),
     };
-  }, [billDate, note, salesmanId, isDirectCig, customerId, lines, billReceipts, paperRef, cleanBillDisc]);
+  }, [billDate, note, salesmanId, isDirectCig, customerId, lines, billReceipts, paperRef, cleanBillDisc, overrideReason]);
 
   // Query server preview quote
   const previewQuery = useQuery({
@@ -256,28 +259,31 @@ export function DraftReviewModal({
   const displayItems = useMemo(() => {
     return lines.map((line, idx) => {
       if (line.category === "confectionery" || line.category === "CF-05 CONFECTIONERY") {
-        const qNum = Number(line.quantity) || 0;
-        const rNum = Number(line.rate) || 0;
-        const amt = (qNum * rNum).toFixed(2);
+        const prod = line.productId ? productMap.get(line.productId) : undefined;
+        const qDec = D(line.quantity || 0);
+        const rDec = D(line.rate || str(prod?.rate) || 0);
+        const bDec = D(str(prod?.basis) || 1).gt(0) ? D(str(prod?.basis) || 1) : D(1);
+        const amt = qDec.times(rDec).div(bDec).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2);
+        const qLine = quote?.lines?.find((ql) => line.productId && str(ql.productId) === str(line.productId));
         return {
           id: `conf-${idx}`,
-          name: line.name || "Confectionery Item",
-          code: line.code || "",
+          name: line.name || (prod ? str(prod.name) : "Confectionery Item"),
+          code: line.code || (prod?.code ? str(prod.code) : ""),
           category: "Confectionery",
           quantity: line.quantity,
-          unit: "pcs",
-          rate: line.rate || "0",
-          amount: amt,
+          unit: qLine?.unit ? str(qLine.unit) : (prod?.unit ? str(prod.unit) : "pcs"),
+          rate: qLine?.effectiveRate ? str(qLine.effectiveRate) : (line.rate || (prod?.rate ? str(prod.rate) : "0")),
+          amount: qLine?.amount ? str(qLine.amount) : amt,
         };
       }
       const prod = productMap.get(line.productId || "");
       const prodName = prod ? str(prod.name) : `Product ${line.productId}`;
       const prodCode = prod?.code ? str(prod.code) : "";
       const prodUnit = prod?.unit ? str(prod.unit) : "pkt";
-      const qNum = Number(line.quantity) || 0;
-      const rNum = Number(prod?.rate) || 0;
-      const bNum = Number(prod?.basis || 1) || 1;
-      const clientAmt = ((qNum * rNum) / bNum).toFixed(2);
+      const qDec = D(line.quantity || 0);
+      const rDec = D(str(prod?.rate) || 0);
+      const bDec = D(str(prod?.basis) || 1).gt(0) ? D(str(prod?.basis) || 1) : D(1);
+      const clientAmt = qDec.times(rDec).div(bDec).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2);
 
       // Match server quote line if available
       const qLine = quote?.lines?.find((ql) => str(ql.productId) === str(line.productId));
@@ -288,7 +294,7 @@ export function DraftReviewModal({
         category: "Cigarette",
         quantity: line.quantity,
         unit: qLine?.unit ? str(qLine.unit) : prodUnit,
-        rate: qLine?.effectiveRate ? str(qLine.effectiveRate) : (rNum > 0 ? String(rNum) : "—"),
+        rate: qLine?.effectiveRate ? str(qLine.effectiveRate) : (rDec.gt(0) ? rDec.toString() : "—"),
         amount: qLine?.amount ? str(qLine.amount) : clientAmt,
       };
     });
@@ -351,19 +357,23 @@ export function DraftReviewModal({
   };
 
   const onlineAmountsList = parseMultiAmounts(onlinePay);
-  const totalOnlinePaid = onlineAmountsList.reduce((acc, curr) => acc.plus(curr), D(0));
-  const totalConfirmedPaid = withPayments
-    ? (cleanMoney(cashPay) || "0.00")
-    : "0.00";
-  const billTotalNum = quote?.total
-    ? Number(quote.total)
-    : displayItems.reduce((acc, it) => acc + Number(it.amount || 0), 0) - Number(cleanBillDisc || 0);
-  const balanceRemaining = (billTotalNum - Number(totalConfirmedPaid)).toFixed(2);
+  const totalOnlinePaid = onlineAmountsList.reduce((acc, curr) => acc.plus(D(curr)), D(0));
+  const cleanCashStr = cleanMoney(cashPay);
+  const totalCashPaid = cleanCashStr && D(cleanCashStr).gt(0) ? D(cleanCashStr) : D(0);
+  const totalConfirmedPaidDec = withPayments ? totalCashPaid.plus(totalOnlinePaid) : D(0);
+  const displaySubtotalDec = displayItems.reduce((acc, it) => acc.plus(D(it.amount || 0)), D(0));
+  const billTotalDec = quote?.total
+    ? D(quote.total)
+    : Decimal.max(0, displaySubtotalDec.minus(D(cleanBillDisc || 0)));
+  const billTotalNum = billTotalDec.toNumber();
+  const balanceRemaining = billTotalDec.minus(totalConfirmedPaidDec).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2);
+  const creditLimitExceeded = Boolean(quote?.needsOwnerApproval);
+  const overrideBlocked = creditLimitExceeded && (!owner || overrideReason.trim().length < 3);
 
-  const totalQuantityNum = displayItems.reduce((acc, it) => acc + (Number(it.quantity) || 0), 0);
-  const totalQuantityFormatted = Number.isInteger(totalQuantityNum)
-    ? String(totalQuantityNum)
-    : (Math.round(totalQuantityNum * 100) / 100).toFixed(2);
+  const totalQuantityDec = displayItems.reduce((acc, it) => acc.plus(D(it.quantity || 0)), D(0));
+  const totalQuantityFormatted = totalQuantityDec.isInteger()
+    ? totalQuantityDec.toFixed(0)
+    : totalQuantityDec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2);
 
   return (
     <div
@@ -805,6 +815,58 @@ export function DraftReviewModal({
             </div>
           )}
 
+          {/* Credit Limit / Owner Approval Warning */}
+          {creditLimitExceeded && (
+            <div
+              style={{
+                background: "#fffbeb",
+                border: "1.5px solid #f59e0b",
+                borderRadius: 10,
+                padding: "12px 14px",
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+                color: "#92400e",
+                fontSize: 13,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700 }}>
+                <AlertTriangle size={16} color="#d97706" style={{ flexShrink: 0 }} />
+                <span>
+                  {salesmanObj?.credit_limit
+                    ? `Credit limit exceeded (Limit: ${rupees(salesmanObj.credit_limit)}). Owner override required to post.`
+                    : "Owner approval required to post this bill."}
+                </span>
+              </div>
+              {owner ? (
+                <div>
+                  <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#78350f", marginBottom: 4 }}>
+                    Owner Override Reason (min 3 characters) *
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Approved by owner for festival stock…"
+                    value={overrideReason}
+                    onChange={(e) => setOverrideReason(e.target.value)}
+                    style={{
+                      width: "100%",
+                      padding: "8px 10px",
+                      borderRadius: 8,
+                      border: "1px solid #f59e0b",
+                      background: "#ffffff",
+                      fontSize: 13,
+                      color: "#0f172a",
+                    }}
+                  />
+                </div>
+              ) : (
+                <div style={{ fontSize: 12, color: "#b45309" }}>
+                  Please ask an Owner to review and post this bill, or collect more payment to stay within the credit limit.
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Warnings / Errors */}
           {quoteError && (
             <div
@@ -885,7 +947,7 @@ export function DraftReviewModal({
               type="button"
               className="primary"
               onClick={handleConfirmPost}
-              disabled={busy || quoteLoading || Boolean(quoteError) || !quote?.quoteHash || displayItems.length === 0}
+              disabled={busy || quoteLoading || Boolean(quoteError) || !quote?.quoteHash || displayItems.length === 0 || overrideBlocked}
               style={{
                 fontSize: 13,
                 padding: "8px 18px",

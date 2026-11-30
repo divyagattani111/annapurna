@@ -790,7 +790,14 @@ app.get("/api/v1/documents", async (c) => {
     toDate = (c.req.query("to") ?? "").trim(),
     salesmanId = c.req.query("salesmanId"),
     excludeSalesmanId = c.req.query("excludeSalesmanId"),
-    requireSalesman = c.req.query("requireSalesman") === "true";
+    requireSalesman = c.req.query("requireSalesman") === "true",
+    recordFilter = (c.req.query("record") ?? "").trim().slice(0, 100),
+    dateSearch = (c.req.query("dateSearch") ?? "").trim().slice(0, 100),
+    personFilter = (c.req.query("person") ?? "").trim().slice(0, 100),
+    typeFilter = (c.req.query("type") ?? "").trim().slice(0, 100),
+    amountFilter = (c.req.query("amount") ?? "").trim().slice(0, 100),
+    statusFilter = (c.req.query("status") ?? "").trim().slice(0, 100),
+    noteFilter = (c.req.query("note") ?? "").trim().slice(0, 100);
 
   const conditions = [sql`d.org = ${a.org}`];
   if (salesmanId) {
@@ -825,6 +832,70 @@ app.get("/api/v1/documents", async (c) => {
     const s = "%" + search.replace(/[%_\\]/g, "\\$&") + "%";
     conditions.push(
       sql`(d.number ilike ${s} or s.name ilike ${s} or d.data->>'customerName' ilike ${s} or d.data->>'customerRef' ilike ${s} or d.data->>'paperReference' ilike ${s} or d.data->>'reference' ilike ${s} or d.data->>'payee' ilike ${s} or d.data->>'category' ilike ${s} or d.data->>'foodsSalesman' ilike ${s} or d.data->>'foodItems' ilike ${s} or d.data->>'billNo' ilike ${s} or d.data->>'note' ilike ${s} or src_acc.name ilike ${s} or dest_acc.name ilike ${s})`,
+    );
+  }
+  if (recordFilter) {
+    const r = "%" + recordFilter.replace(/[%_\\]/g, "\\$&") + "%";
+    conditions.push(sql`d.number ilike ${r}`);
+  }
+  if (dateSearch) {
+    const ds = "%" + dateSearch.replace(/[%_\\]/g, "\\$&") + "%";
+    conditions.push(
+      sql`(to_char(d.business_date, 'YYYY-MM-DD') ilike ${ds} or to_char(d.business_date, 'DD Mon YYYY') ilike ${ds})`,
+    );
+  }
+  if (personFilter) {
+    const pf = "%" + personFilter.replace(/[%_\\]/g, "\\$&") + "%";
+    conditions.push(
+      sql`(s.name ilike ${pf} or d.data->>'customerName' ilike ${pf} or d.data->>'foodsSalesman' ilike ${pf} or d.data->>'payee' ilike ${pf} or d.data->>'counterparty' ilike ${pf} or d.data->>'employeeName' ilike ${pf} or src_acc.name ilike ${pf} or dest_acc.name ilike ${pf})`,
+    );
+  }
+  if (typeFilter) {
+    const tf = typeFilter.toLowerCase();
+    if (tf === "reversed") {
+      conditions.push(sql`exists(select 1 from documents r where r.org=d.org and r.reverses=d.id)`);
+    } else if (tf === "receipt_cash") {
+      conditions.push(sql`d.kind = 'receipt' and coalesce(d.data->>'method', 'cash') = 'cash'`);
+    } else if (tf === "receipt_online") {
+      conditions.push(sql`((d.kind = 'receipt' and d.data->>'method' = 'online') or d.kind = 'identify')`);
+    } else if (tf === "foods_receipt_cash") {
+      conditions.push(sql`d.kind = 'foods_receipt' and coalesce(d.data->>'method', 'cash') = 'cash'`);
+    } else if (tf === "foods_receipt_online") {
+      conditions.push(sql`d.kind = 'foods_receipt' and d.data->>'method' = 'online'`);
+    } else if (tf === "sales_return") {
+      conditions.push(sql`d.kind = 'return'`);
+    } else if (tf === "bank_deposit") {
+      conditions.push(sql`d.kind in ('deposit', 'bank_deposit')`);
+    } else if (tf === "cash_transfer") {
+      conditions.push(sql`d.kind in ('transfer', 'cash_transfer')`);
+    } else {
+      conditions.push(sql`d.kind = ${tf}`);
+    }
+  }
+  if (amountFilter) {
+    const af = "%" + amountFilter.replace(/[%_\\]/g, "\\$&") + "%";
+    conditions.push(sql`d.amount::text ilike ${af}`);
+  }
+  if (statusFilter) {
+    const sf = statusFilter.toLowerCase();
+    if (sf.includes("revers")) {
+      conditions.push(sql`exists(select 1 from documents r where r.org=d.org and r.reverses=d.id)`);
+    } else if (sf.includes("return")) {
+      conditions.push(sql`d.kind = 'bill' and exists(select 1 from documents ret where ret.org = d.org and ret.kind = 'return' and (ret.data->>'billId' = d.id::text or exists(select 1 from bill_lines bl where bl.org = d.org and bl.document_id = d.id and bl.id = ret.return_line_id)) and not exists(select 1 from documents rev where rev.org = ret.org and rev.reverses = ret.id))`);
+    } else if (sf.includes("settl")) {
+      conditions.push(sql`d.kind = 'bill' and coalesce(ap.applied, 0) >= d.amount`);
+    } else if (sf.includes("part")) {
+      conditions.push(sql`d.kind = 'bill' and coalesce(ap.applied, 0) > 0 and coalesce(ap.applied, 0) < d.amount`);
+    } else if (sf.includes("unpaid")) {
+      conditions.push(sql`d.kind = 'bill' and coalesce(ap.applied, 0) <= 0`);
+    } else if (sf.includes("post")) {
+      conditions.push(sql`d.kind <> 'bill' and not exists(select 1 from documents r where r.org=d.org and r.reverses=d.id)`);
+    }
+  }
+  if (noteFilter) {
+    const nf = "%" + noteFilter.replace(/[%_\\]/g, "\\$&") + "%";
+    conditions.push(
+      sql`(d.data->>'note' ilike ${nf} or d.data->>'notes' ilike ${nf} or d.data->>'remarks' ilike ${nf} or d.data->>'reference' ilike ${nf} or d.data->>'reason' ilike ${nf})`,
     );
   }
 
@@ -3306,10 +3377,17 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
   let refundsCashOut = new Decimal(0);
   let otherCashOut = new Decimal(0);
 
+  const bankAccounts = await rows<{ id: string; name: string }>(
+    db,
+    sql`select id, name from money_accounts where org = ${a.org} and type = 'bank'`,
+  );
+  const bankAccountIds = new Set(bankAccounts.map((b) => b.id));
+
   const inflowItems: Array<{
     id: string;
     no: string;
     time: string;
+    created_at: string;
     division: "Cigarettes" | "Foods" | "Sony" | "Others";
     method: "cash" | "online";
     party: string;
@@ -3321,6 +3399,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
     id: string;
     no: string;
     time: string;
+    created_at: string;
     category: "expense" | "salary" | "deposit" | "refund" | "other";
     party: string;
     amount: string;
@@ -3369,6 +3448,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
         id: m.id,
         no: m.no,
         time,
+        created_at: m.created_at,
         division,
         method: "cash",
         party,
@@ -3381,18 +3461,55 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
       let category: "expense" | "salary" | "deposit" | "refund" | "other" = "other";
       let party = "General";
 
-      if (m.kind === "expense") {
+      const isDeposit =
+        m.kind === "deposit" ||
+        (m.kind === "transfer" && (
+          (m.data?.destinationId && bankAccountIds.has(String(m.data.destinationId))) ||
+          Boolean(m.data?.bankName) ||
+          (typeof m.data?.destinationAccountName === "string" && (
+            m.data.destinationAccountName.toLowerCase().includes("bank") ||
+            m.data.destinationAccountName.toLowerCase().includes("sbi") ||
+            m.data.destinationAccountName.toLowerCase().includes("hdfc")
+          )) ||
+          (typeof m.data?.reference === "string" && (
+            m.data.reference.toLowerCase().includes("deposit") ||
+            m.data.reference.toLowerCase().includes("bank")
+          )) ||
+          (typeof m.data?.managerNote === "string" && (
+            m.data.managerNote.toLowerCase().includes("bank")
+          ))
+        ));
+
+      const isStaffPayout =
+        m.kind === "salary" ||
+        (m.kind === "loan" && (
+          m.data?.direction === "staff" ||
+          Boolean(m.data?.employeeId) ||
+          String(m.data?.target ?? "").startsWith("staff:")
+        )) ||
+        (m.kind === "expense" && (
+          Boolean(m.data?.employeeId) ||
+          (typeof m.data?.category === "string" && (
+            m.data.category.toLowerCase().includes("employee") ||
+            m.data.category.toLowerCase().includes("salary") ||
+            m.data.category.toLowerCase().includes("wage") ||
+            m.data.category.toLowerCase().includes("staff")
+          ))
+        ));
+
+      if (isDeposit) {
+        category = "deposit";
+        const bankName = String(m.data?.destinationAccountName ?? m.data?.bankName ?? "Bank");
+        party = bankName.toLowerCase().includes("deposit") ? bankName : `Deposit to ${bankName}`;
+        depositsCashOut = depositsCashOut.plus(credit);
+      } else if (isStaffPayout) {
+        category = "salary";
+        party = String(m.data?.counterparty ?? m.data?.employeeName ?? m.data?.payee ?? "Staff wage / advance");
+        salariesCashOut = salariesCashOut.plus(credit);
+      } else if (m.kind === "expense") {
         category = "expense";
         party = String(m.data?.category ?? m.data?.payee ?? "Expense");
         expensesCashOut = expensesCashOut.plus(credit);
-      } else if (m.kind === "salary") {
-        category = "salary";
-        party = String(m.data?.payee ?? m.data?.employeeName ?? "Staff wage");
-        salariesCashOut = salariesCashOut.plus(credit);
-      } else if (m.kind === "deposit") {
-        category = "deposit";
-        party = "Deposit to bank";
-        depositsCashOut = depositsCashOut.plus(credit);
       } else if (m.kind === "refund" || m.kind === "return") {
         category = "refund";
         party = m.salesman_name ?? "Customer refund";
@@ -3407,6 +3524,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
         id: m.id,
         no: m.no,
         time,
+        created_at: m.created_at,
         category,
         party,
         amount: credit.toFixed(2),
@@ -3433,6 +3551,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
       id: om.id,
       no: om.no,
       time: om.created_at ? om.created_at.slice(11, 16) : "--:--",
+      created_at: om.created_at,
       division: div,
       method: "online",
       party: om.party,
@@ -3493,26 +3612,48 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
     let category: "expense" | "salary" | "deposit" | "refund" | "other" = "other";
     let party = bm.account_name;
 
-    if (bm.kind === "expense") {
+    const isStaffPayout =
+      bm.kind === "salary" ||
+      (bm.kind === "loan" && (
+        bm.data?.direction === "staff" ||
+        Boolean(bm.data?.employeeId) ||
+        String(bm.data?.target ?? "").startsWith("staff:")
+      )) ||
+      (bm.kind === "expense" && (
+        Boolean(bm.data?.employeeId) ||
+        (typeof bm.data?.category === "string" && (
+          bm.data.category.toLowerCase().includes("employee") ||
+          bm.data.category.toLowerCase().includes("salary") ||
+          bm.data.category.toLowerCase().includes("wage") ||
+          bm.data.category.toLowerCase().includes("staff")
+        ))
+      ));
+
+    if (isStaffPayout) {
+      category = "salary";
+      party = String(bm.data?.counterparty ?? bm.data?.employeeName ?? bm.data?.payee ?? "Staff wage / advance");
+      salariesBankOut = salariesBankOut.plus(credit);
+    } else if (bm.kind === "expense") {
       category = "expense";
       party = String(bm.data?.category ?? bm.data?.payee ?? bm.account_name);
       expensesBankOut = expensesBankOut.plus(credit);
-    } else if (bm.kind === "salary") {
-      category = "salary";
-      party = String(bm.data?.payee ?? bm.data?.employeeName ?? "Staff wage");
-      salariesBankOut = salariesBankOut.plus(credit);
     }
 
     outflowItems.push({
       id: bm.id,
       no: bm.no,
       time,
+      created_at: bm.created_at,
       category,
       party,
       amount: credit.toFixed(2),
       note: `${bm.account_name}${note ? ` · ${note}` : ""}`,
     });
   }
+
+  // Sort both inflow and outflow items by timestamp/time
+  inflowItems.sort((x, y) => (x.created_at > y.created_at ? 1 : x.created_at < y.created_at ? -1 : 0));
+  outflowItems.sort((x, y) => (x.created_at > y.created_at ? 1 : x.created_at < y.created_at ? -1 : 0));
 
   const totalCashInflows = cigCashIn.plus(foodsCashIn).plus(sonyCashIn).plus(otherCashIn);
   const totalCashOutflows = expensesCashOut.plus(salariesCashOut).plus(depositsCashOut).plus(refundsCashOut).plus(otherCashOut);

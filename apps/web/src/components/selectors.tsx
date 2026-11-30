@@ -632,6 +632,7 @@ export function ConfectionerySearchableSelect({
   onSelectMaster,
   onSelectManual,
   disabledIds,
+  allowManual = true,
 }: {
   products: Row[];
   selectedId?: string;
@@ -639,6 +640,7 @@ export function ConfectionerySearchableSelect({
   onSelectMaster: (product: Row) => void;
   onSelectManual: (customName: string) => void;
   disabledIds?: string[] | Set<string>;
+  allowManual?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -689,7 +691,7 @@ export function ConfectionerySearchableSelect({
         }}
       >
         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
-          {displayName || "Select from master or type…"}
+          {displayName || (allowManual ? "Select from master or type…" : "Select confectionery product…")}
         </span>
         <span style={{ fontSize: 11, color: "#64748b", marginLeft: 6 }}>▼</span>
       </button>
@@ -719,14 +721,14 @@ export function ConfectionerySearchableSelect({
               if (e.key === "Enter" || e.keyCode === 13) {
                 e.preventDefault();
                 e.stopPropagation();
-                if (search.trim()) {
+                if (allowManual && search.trim()) {
                   onSelectManual(search.trim());
                   setOpen(false);
                   setSearch("");
                 }
               }
             }}
-            placeholder="Search master or type custom item…"
+            placeholder={allowManual ? "Search master or type custom item…" : "Search confectionery product…"}
             style={{
               width: "100%",
               padding: "7px 10px",
@@ -740,7 +742,7 @@ export function ConfectionerySearchableSelect({
           />
 
           <div style={{ maxHeight: 220, overflowY: "auto" }}>
-            {search.trim() && (
+            {allowManual && search.trim() && (
               <div
                 onClick={() => {
                   onSelectManual(search.trim());

@@ -133,10 +133,13 @@ export function DirectCigSalesPage({
     onViewChange?.(nextView);
   };
 
-  // Loading sheet state
+  // Loading sheet state (Mubashir Salesman route only)
   const [loadingSheetFrom, setLoadingSheetFrom] = useState(date);
   const [loadingSheetTo, setLoadingSheetTo] = useState(date);
-  const [loadingSheetScope, setLoadingSheetScope] = useState<"route" | "all">("route");
+  useEffect(() => {
+    setLoadingSheetFrom(date);
+    setLoadingSheetTo(date);
+  }, [date]);
   const [showReversedBills, setShowReversedBills] = useState(false);
   const [hasManuallySelectedBills, setHasManuallySelectedBills] = useState(false);
   const [selectedBillIds, setSelectedBillIds] = useState<string[]>([]);
@@ -144,12 +147,21 @@ export function DirectCigSalesPage({
   const [copyFeedback, setCopyFeedback] = useState(false);
   const [loadingSheetBillsCollapsed, setLoadingSheetBillsCollapsed] = useState(false);
 
-  const switchView = (nextView: "ledger" | "new_bill" | "receive_money" | "loading_sheet" | "register" | "saved_drafts" | "handovers") => {
+  // Reset bill selection whenever date range, salesman, or reversed toggle changes
+  useEffect(() => {
+    setHasManuallySelectedBills(false);
+    setSelectedBillIds([]);
+  }, [loadingSheetFrom, loadingSheetTo, selectedSalesmanId, showReversedBills]);
+
+  const switchView = (
+    nextView: "ledger" | "new_bill" | "receive_money" | "loading_sheet" | "register" | "saved_drafts" | "handovers",
+    preselectedCustomerId = ""
+  ) => {
     setBillSuccess(null);
     setBillError("");
     setPaySuccess("");
     setPayError("");
-    setHandoverModalOpen(false);
+    setDraftDeleteError("");
     if (nextView === "new_bill") {
       // Direct click on New Bill clears customer & payment fields, but keeps active draft items if saved locally
       const existingDraft = loadLocalBillDraft(DIRECT_BILL_LOCAL_DRAFT_KEY);
@@ -157,16 +169,24 @@ export function DirectCigSalesPage({
         setBillRowIds([crypto.randomUUID()]);
         setBillRowProducts({});
         setQuantities({});
+        setHasConfectionery(false);
         setConfectioneryRows([]);
         setBillDiscount("");
       }
-      setBillCustomerId("");
+      setBillCustomerId(preselectedCustomerId);
+      setBillNote("");
       setBillWithPayments(true);
       setBillCashPay("");
       setBillOnlinePay("");
       setBillPaymentNote("");
       setBillDraft(null);
       setBillDraftNotice("");
+    }
+    if (nextView === "receive_money") {
+      setReceiveCustomerId(preselectedCustomerId);
+      setCashAmount("");
+      setBankAmount("");
+      setPaymentNote("");
     }
     setActiveView(nextView);
   };
@@ -193,9 +213,9 @@ export function DirectCigSalesPage({
       : rawCustomers;
 
     return [...filtered].sort((a, b) => {
-      const balA = parseFloat(str(a.balance ?? "0"));
-      const balB = parseFloat(str(b.balance ?? "0"));
-      return balB - balA; // Highest outstanding dues first
+      const balA = D(str(a.balance ?? "0"));
+      const balB = D(str(b.balance ?? "0"));
+      return balB.comparedTo(balA); // Highest outstanding dues first
     });
   }, [rawCustomers, searchTerm]);
   const stats = (summaryQuery.data?.stats ?? {}) as Row;
@@ -218,8 +238,13 @@ export function DirectCigSalesPage({
   const [billCustomerId, setBillCustomerId] = useState("");
   const [billNote, setBillNote] = useState("");
   const [billDate, setBillDate] = useState(date);
+  useEffect(() => {
+    setBillDate(date);
+  }, [date]);
   const [billRowIds, setBillRowIds] = useState<string[]>(() => (initialLocalDraft?.rowIds?.length ? initialLocalDraft.rowIds : [crypto.randomUUID()]));
   const [billRowProducts, setBillRowProducts] = useState<Record<string, string>>(() => initialLocalDraft?.rowProducts || {});
+  const billRowProductsRef = useRef(billRowProducts);
+  billRowProductsRef.current = billRowProducts;
   const [quantities, setQuantities] = useState<Record<string, string>>(() => initialLocalDraft?.quantities || {});
   const [hasConfectionery, setHasConfectionery] = useState<boolean>(() => Boolean(initialLocalDraft?.hasConfectionery));
   const [confectioneryRows, setConfectioneryRows] = useState<ConfectioneryRowItem[]>(() => initialLocalDraft?.confectioneryRows || []);
@@ -265,6 +290,7 @@ export function DirectCigSalesPage({
   const applyProductsToBill = (scannedProducts: Row[]) => {
     if (!scannedProducts.length) return;
     let firstTargetRowId: string | null = null;
+    const latestProducts = { ...billRowProductsRef.current };
 
     setBillRowIds((currentIds) => {
       const updatedIds = [...currentIds];
@@ -272,25 +298,28 @@ export function DirectCigSalesPage({
 
       for (const scannedProduct of scannedProducts) {
         const prodId = str(scannedProduct.id);
-        const existingRowId = updatedIds.find((id) => (newProductsMap[id] || billRowProducts[id]) === prodId);
+        const existingRowId = updatedIds.find((id) => (newProductsMap[id] || latestProducts[id]) === prodId);
 
         if (existingRowId) {
           if (!firstTargetRowId) firstTargetRowId = existingRowId;
         } else {
           // Look for an empty row in currentIds that hasn't been assigned yet
-          const emptyRowId = updatedIds.find((id) => !newProductsMap[id] && !billRowProducts[id]);
+          const emptyRowId = updatedIds.find((id) => !newProductsMap[id] && !latestProducts[id]);
           if (emptyRowId) {
             newProductsMap[emptyRowId] = prodId;
+            latestProducts[emptyRowId] = prodId;
             if (!firstTargetRowId) firstTargetRowId = emptyRowId;
           } else {
             const newId = crypto.randomUUID();
             updatedIds.push(newId);
             newProductsMap[newId] = prodId;
+            latestProducts[newId] = prodId;
             if (!firstTargetRowId) firstTargetRowId = newId;
           }
         }
       }
 
+      billRowProductsRef.current = latestProducts;
       setBillRowProducts((prev) => ({ ...prev, ...newProductsMap }));
       return updatedIds;
     });
@@ -345,6 +374,7 @@ export function DirectCigSalesPage({
   const [billSuccess, setBillSuccess] = useState<{ text: string; billNo?: string; billId?: string } | null>(null);
   const [billDraft, setBillDraft] = useState<{ id?: string; version?: number } | null>(null);
   const [billDraftNotice, setBillDraftNotice] = useState("");
+  const [draftDeleteError, setDraftDeleteError] = useState("");
   const [reviewDraftRecord, setReviewDraftRecord] = useState<Row | null>(null);
 
   useEffect(() => {
@@ -386,13 +416,6 @@ export function DirectCigSalesPage({
     }
     if (data.quantities && typeof data.quantities === "object") {
       setQuantities(data.quantities as Record<string, string>);
-    }
-    if (typeof data.hasConfectionery === "boolean") {
-      setHasConfectionery(data.hasConfectionery);
-    } else if (Array.isArray(data.confectioneryRows) && data.confectioneryRows.length > 0) {
-      setHasConfectionery(true);
-    } else {
-      setHasConfectionery(false);
     }
     if (typeof data.hasConfectionery === "boolean") {
       setHasConfectionery(data.hasConfectionery);
@@ -454,6 +477,9 @@ export function DirectCigSalesPage({
     }
   }, [initialSalesmanId]);
   const [paymentDate, setPaymentDate] = useState(date);
+  useEffect(() => {
+    setPaymentDate(date);
+  }, [date]);
   const [cashAmount, setCashAmount] = useState("");
   const [bankAmount, setBankAmount] = useState("");
   const [paymentNote, setPaymentNote] = useState("");
@@ -529,7 +555,7 @@ export function DirectCigSalesPage({
   const activeCashAccountId = defaultCash;
   const activeBankAccountId = defaultBank;
 
-  // Client estimated bill total & subtotals
+  // Client estimated bill total & subtotals (Decimal.js exact arithmetic)
   const {
     cigSubtotal,
     cigTotalQty,
@@ -540,57 +566,56 @@ export function DirectCigSalesPage({
     estimatedBillTotal,
     estimatedTotalQty,
   } = (() => {
-    let sum = 0;
-    let qtySum = 0;
+    let sum = D(0);
+    let qtySum = D(0);
     for (const rId of billRowIds) {
       const pId = billRowProducts[rId];
       const rawQ = (quantities[rId] ?? "").trim();
       const qStr = rawQ.startsWith(".") ? "0" + rawQ : rawQ;
-      const q = Number(qStr);
-      if (!isNaN(q) && q > 0) {
-        qtySum += q;
-      }
+      const qNum = Number(qStr);
+      if (!qStr || isNaN(qNum) || qNum <= 0) continue;
+      const qDec = D(qStr);
+      qtySum = qtySum.plus(qDec);
       const prod = arr(masters.products).find((x) => str(x.id) === pId);
       if (!prod || !prod.rate) continue;
-      const r = Number(prod.rate);
-      const b = Number(prod.basis || 1) || 1;
-      if (isNaN(q) || isNaN(r) || q <= 0 || r <= 0) continue;
-      sum += (q * r) / b;
+      const rDec = D(str(prod.rate));
+      const bDec = D(str(prod.basis) || 1).gt(0) ? D(str(prod.basis) || 1) : D(1);
+      if (rDec.lte(0)) continue;
+      sum = sum.plus(qDec.times(rDec).div(bDec).toDecimalPlaces(2, Decimal.ROUND_HALF_UP));
     }
-    let confSum = 0;
-    let confQtySum = 0;
+    let confSum = D(0);
+    let confQtySum = D(0);
     if (hasConfectionery) {
       for (const cr of confectioneryRows) {
         const rawQ = cr.quantity.trim();
         const qStr = rawQ.startsWith(".") ? "0" + rawQ : rawQ;
-        const q = Number(qStr);
         const rawR = cr.rate.trim();
         const rStr = rawR.startsWith(".") ? "0" + rawR : rawR;
-        const r = Number(rStr);
-        if (!isNaN(q) && q > 0) {
-          confQtySum += q;
-        }
-        if (!isNaN(q) && !isNaN(r) && q > 0 && r > 0) {
-          confSum += q * r;
-        }
+        const qNum = Number(qStr);
+        const rNum = Number(rStr);
+        if (!qStr || isNaN(qNum) || qNum <= 0) continue;
+        const qDec = D(qStr);
+        confQtySum = confQtySum.plus(qDec);
+        if (!rStr || isNaN(rNum) || rNum <= 0) continue;
+        confSum = confSum.plus(qDec.times(D(rStr)).toDecimalPlaces(2, Decimal.ROUND_HALF_UP));
       }
     }
-    const totalGross = sum + confSum;
+    const totalGross = sum.plus(confSum);
     const cleanDisc = cleanMoney(billDiscount);
-    const discNum = cleanDisc ? parseMoneyNumber(cleanDisc) : 0;
-    const netSum = Math.max(0, totalGross - (isNaN(discNum) ? 0 : discNum));
-    const totalQty = qtySum + confQtySum;
-    const fmtQty = (q: number) =>
-      Number.isInteger(q) ? String(q) : (Math.round(q * 100) / 100).toFixed(2);
+    const discDec = cleanDisc && D(cleanDisc).gt(0) ? D(cleanDisc) : D(0);
+    const netSum = Decimal.max(0, totalGross.minus(discDec));
+    const totalQty = qtySum.plus(confQtySum);
+    const fmtQty = (q: Decimal) =>
+      q.isInteger() ? q.toFixed(0) : q.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2);
 
     return {
-      cigSubtotal: sum > 0 ? (Math.round(sum * 100) / 100).toFixed(2) : "0.00",
+      cigSubtotal: sum.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
       cigTotalQty: fmtQty(qtySum),
-      confSubtotal: confSum > 0 ? (Math.round(confSum * 100) / 100).toFixed(2) : "0.00",
+      confSubtotal: confSum.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
       confTotalQty: fmtQty(confQtySum),
-      grossSubtotal: totalGross > 0 ? (Math.round(totalGross * 100) / 100).toFixed(2) : "0.00",
-      estimatedDiscount: discNum > 0 ? (Math.round(discNum * 100) / 100).toFixed(2) : "0.00",
-      estimatedBillTotal: netSum > 0 ? (Math.round(netSum * 100) / 100).toFixed(2) : "0.00",
+      grossSubtotal: totalGross.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
+      estimatedDiscount: discDec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
+      estimatedBillTotal: netSum.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
       estimatedTotalQty: fmtQty(totalQty),
     };
   })();
@@ -631,9 +656,14 @@ export function DirectCigSalesPage({
         const qStr = rawQ.startsWith(".") ? "0" + rawQ : rawQ;
         const rawR = cr.rate.trim();
         const rStr = rawR.startsWith(".") ? "0" + rawR : rawR;
-        if (Number(qStr) > 0 && Number(rStr) > 0 && (cr.productId || cr.name.trim())) {
+        const hasQty = Boolean(qStr && !isNaN(Number(qStr)) && Number(qStr) > 0);
+        if (hasQty && !cr.productId) {
+          setBillError("Please select a confirmed confectionery product from the list (or remove the empty row).");
+          return;
+        }
+        if (cr.productId && hasQty && Number(rStr) > 0) {
           lines.push({
-            ...(cr.productId ? { productId: cr.productId } : {}),
+            productId: cr.productId,
             name: cr.name.trim() || undefined,
             code: cr.code.trim() || undefined,
             category: "CF-05 CONFECTIONERY",
@@ -649,10 +679,35 @@ export function DirectCigSalesPage({
       return;
     }
 
+    const rawDiscTrim = billDiscount.trim();
+    if (rawDiscTrim) {
+      const cleanDisc = cleanMoney(rawDiscTrim);
+      if (!cleanDisc || D(cleanDisc).lt(0)) {
+        setBillError("Bill discount must be a valid non-negative amount.");
+        return;
+      }
+      if (D(cleanDisc).gte(D(grossSubtotal))) {
+        setBillError("Bill discount cannot be greater than or equal to the bill subtotal.");
+        return;
+      }
+    }
+
+    const rawCashTrim = billCashPay.trim();
     const cleanCash = cleanMoney(billCashPay);
-    const cleanOnline = cleanMoney(billOnlinePay);
-    const hasCash = Boolean(cleanCash && parseMoneyNumber(cleanCash) > 0);
-    const hasOnline = Boolean(cleanOnline && parseMoneyNumber(cleanOnline) > 0);
+    if (rawCashTrim && (!cleanCash || D(cleanCash).lt(0))) {
+      setBillError("Cash payment must be a valid non-negative amount.");
+      return;
+    }
+
+    const rawOnlineTrim = billOnlinePay.trim();
+    const onlineAmounts = parseMultiAmounts(billOnlinePay);
+    if (rawOnlineTrim && onlineAmounts.length === 0 && cleanMoney(rawOnlineTrim) !== "0.00") {
+      setBillError("Online payment must contain valid positive amount(s) (e.g. 500 or 500 + 1,200).");
+      return;
+    }
+
+    const hasCash = Boolean(cleanCash && D(cleanCash).gt(0));
+    const hasOnline = onlineAmounts.length > 0;
     const shouldRecordPayment = billWithPayments && (hasCash || hasOnline);
 
     const sObj = salesmenList.find((s) => str(s.id) === selectedSalesmanId);
@@ -740,9 +795,21 @@ export function DirectCigSalesPage({
       return;
     }
 
+    const rawCashTrim = cashAmount.trim();
     const cleanCash = cleanMoney(cashAmount);
+    if (rawCashTrim && (!cleanCash || D(cleanCash).lt(0))) {
+      setPayError("Cash amount must be a valid non-negative amount.");
+      return;
+    }
+
+    const rawBankTrim = bankAmount.trim();
     const bankAmounts = parseMultiAmounts(bankAmount);
-    const hasCash = Boolean(cleanCash && parseMoneyNumber(cleanCash) > 0);
+    if (rawBankTrim && bankAmounts.length === 0 && cleanMoney(rawBankTrim) !== "0.00") {
+      setPayError("Bank/online amount must contain valid positive amount(s) (e.g. 500 or 500 + 1,200).");
+      return;
+    }
+
+    const hasCash = Boolean(cleanCash && D(cleanCash).gt(0));
     const hasBank = bankAmounts.length > 0;
     if (!hasCash && !hasBank) {
       setPayError("Enter either a cash amount or at least one bank/online amount (separate multiple with + or /).");
@@ -813,80 +880,24 @@ export function DirectCigSalesPage({
     }
   };
 
-  // Handover state
-  const [handoverModalOpen, setHandoverModalOpen] = useState(false);
-  const [handoverAmount, setHandoverAmount] = useState("");
-  const [handoverNote, setHandoverNote] = useState("");
-  const [handoverBusy, setHandoverBusy] = useState(false);
-  const [handoverError, setHandoverError] = useState("");
-  const [handoverSuccess, setHandoverSuccess] = useState("");
-
-  useEffect(() => {
-    if (!handoverSuccess) return;
-    const timer = setTimeout(() => setHandoverSuccess(""), 10000);
-    return () => clearTimeout(timer);
-  }, [handoverSuccess]);
-
   const cashInHand = str(stats.cashInHand ?? "0.00");
   const onlineInAccount = str(stats.onlineInAccount ?? "0.00");
   const handoversHistory = arr(summaryQuery.data?.handovers);
 
-  const handleInitiateHandover = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setHandoverError("");
-    setHandoverSuccess("");
-    const cleanAmt = cleanMoney(handoverAmount);
-    const entered = parseMoneyNumber(cleanAmt);
-    if (isNaN(entered) || entered <= 0) {
-      setHandoverError("Please enter a valid cash amount to transfer.");
-      return;
-    }
-    const maxHand = parseMoneyNumber(cashInHand);
-    if (entered > maxHand && maxHand > 0) {
-      setHandoverError(`Amount exceeds current cash in hand of ${rupees(cashInHand)}.`);
-      return;
-    }
-    setHandoverBusy(true);
-    try {
-      await api(
-        "commands/initiateCashHandover",
-        commandResult,
-        {
-          date,
-          salesmanId: selectedSalesmanId,
-          amount: cleanAmt,
-          salesmanNote: handoverNote.trim() || undefined,
-        },
-        "POST",
-        crypto.randomUUID(),
-      );
-      setHandoverSuccess(`Cash handover of ${rupees(cleanAmt)} initiated. Awaiting manager confirmation.`);
-      setHandoverAmount("");
-      setHandoverNote("");
-      setHandoverModalOpen(false);
-      await qc.invalidateQueries();
-      summaryQuery.refetch();
-    } catch (err) {
-      setHandoverError((err as Error).message);
-    } finally {
-      setHandoverBusy(false);
-    }
-  };
-
   const selectedBillCustomer = customers.find((c) => str(c.id) === billCustomerId);
   const selectedReceiveCustomer = customers.find((c) => str(c.id) === receiveCustomerId);
 
-  // Loading Sheet / Bill Products Queries & Processing
+  // Loading Sheet / Bill Products Queries & Processing (Mubashir Salesman only)
   const loadingSheetBillsQuery = useQuery({
     queryKey: [
       "loading-sheet-bills",
-      loadingSheetScope === "all" ? "all" : selectedSalesmanId,
+      selectedSalesmanId,
       loadingSheetFrom,
       loadingSheetTo,
     ],
     queryFn: () => {
       const params = new URLSearchParams({ kind: "bill", limit: "1000" });
-      if (loadingSheetScope === "route" && selectedSalesmanId) {
+      if (selectedSalesmanId) {
         params.set("salesmanId", selectedSalesmanId);
       }
       if (loadingSheetFrom.trim()) {
@@ -897,7 +908,7 @@ export function DirectCigSalesPage({
       }
       return api<Row[]>(`documents?${params.toString()}`, rowsSchema);
     },
-    enabled: activeView === "loading_sheet",
+    enabled: activeView === "loading_sheet" && Boolean(selectedSalesmanId),
   });
 
   const loadingBills = useMemo(() => {
@@ -1017,7 +1028,7 @@ export function DirectCigSalesPage({
 
   const handleCopyList = () => {
     if (aggregatedProducts.length === 0) return;
-    const salesmanName = "MUBASHIR SALESMAN";
+    const salesmanName = str(salesmenList.find((s) => str(s.id) === selectedSalesmanId)?.name || "MUBASHIR SALESMAN");
     const dateStr =
       !loadingSheetFrom && !loadingSheetTo
         ? "All Dates"
@@ -1138,7 +1149,7 @@ export function DirectCigSalesPage({
           tone="cash"
         />
         <Metric
-          label="Total Products Sold"
+          label="Today's Products Sold"
           value={stats.todayQty ?? "0"}
           caption={`Today: ${stats.todayQty ?? "0"} · Overall: ${stats.totalQty ?? "0"}`}
           icon={FileText}
@@ -1156,17 +1167,6 @@ export function DirectCigSalesPage({
           tone="bills"
         />
       </div>
-
-      {handoverSuccess && (
-        <div className="notice success no-print" role="status" style={{ margin: "4px 0" }}>
-          {handoverSuccess}
-        </div>
-      )}
-      {handoverError && (
-        <div className="error no-print" role="alert" style={{ margin: "4px 0" }}>
-          {handoverError}
-        </div>
-      )}
 
       {/* 3. Navigation Tabs (Line tab style) */}
       <div className="direct-cig-tabs-line no-print">
@@ -1338,8 +1338,10 @@ export function DirectCigSalesPage({
                       {customers
                         .slice(customerPageOffset, customerPageOffset + CUSTOMER_PAGE_SIZE)
                         .map((c) => {
-                          const balNum = parseFloat(str(c.balance || "0"));
-                          const hasDue = balNum > 0;
+                          const balStr = str(c.balance ?? "0.00");
+                          const balDec = D(balStr);
+                          const isAdvance = balStr.startsWith("-");
+                          const hasDue = balDec.gt(0);
                           return (
                             <tr
                               key={str(c.id)}
@@ -1384,19 +1386,16 @@ export function DirectCigSalesPage({
                                   textAlign: "right",
                                   fontWeight: 700,
                                   fontSize: 14,
-                                  color: hasDue ? "#dc2626" : "#475569",
+                                  color: isAdvance ? "#16a34a" : hasDue ? "#dc2626" : "#475569",
                                 }}
                               >
-                                {rupees(c.balance)}
+                                {isAdvance ? `(Advance) ${rupees(c.balance)}` : rupees(c.balance)}
                               </td>
                               <td style={{ padding: "10px 12px", textAlign: "center" }}>
                                 <div style={{ display: "inline-flex", gap: 6, alignItems: "center" }} onClick={(e) => e.stopPropagation()}>
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      setBillCustomerId(str(c.id));
-                                      setActiveView("new_bill");
-                                    }}
+                                    onClick={() => switchView("new_bill", str(c.id))}
                                     title={`Create new direct bill for ${str(c.customer_name)}`}
                                     style={{
                                       background: "#f8fafc",
@@ -1416,10 +1415,7 @@ export function DirectCigSalesPage({
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      setReceiveCustomerId(str(c.id));
-                                      setActiveView("receive_money");
-                                    }}
+                                    onClick={() => switchView("receive_money", str(c.id))}
                                     title={`Receive money from ${str(c.customer_name)}`}
                                     style={{
                                       background: "#f8fafc",
@@ -1469,8 +1465,10 @@ export function DirectCigSalesPage({
                 {customers
                   .slice(customerPageOffset, customerPageOffset + CUSTOMER_PAGE_SIZE)
                   .map((c) => {
-                    const balNum = parseFloat(str(c.balance || "0"));
-                    const hasDue = balNum > 0;
+                    const balStr = str(c.balance ?? "0.00");
+                    const balDec = D(balStr);
+                    const isAdvance = balStr.startsWith("-");
+                    const hasDue = balDec.gt(0);
                     return (
                       <div
                         key={str(c.id)}
@@ -1489,7 +1487,9 @@ export function DirectCigSalesPage({
 
                         <div className="customer-card-stats" style={{ gridTemplateColumns: "1fr", padding: "10px 14px", background: hasDue ? "#fef2f2" : "#f0fdf4", border: `1px solid ${hasDue ? "#fecaca" : "#bbf7d0"}` }}>
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                            <span style={{ fontSize: 12, fontWeight: 600, color: hasDue ? "#991b1b" : "#166534" }}>Outstanding Due</span>
+                            <span style={{ fontSize: 12, fontWeight: 600, color: hasDue ? "#991b1b" : "#166534" }}>
+                              {isAdvance ? "Advance Balance" : "Outstanding Due"}
+                            </span>
                             <span
                               style={{
                                 fontSize: 16,
@@ -1518,10 +1518,7 @@ export function DirectCigSalesPage({
                           <div style={{ display: "flex", gap: 6 }}>
                             <button
                               type="button"
-                              onClick={() => {
-                                setBillCustomerId(str(c.id));
-                                setActiveView("new_bill");
-                              }}
+                              onClick={() => switchView("new_bill", str(c.id))}
                               style={{
                                 background: "#f8fafc",
                                 border: "1px solid #cbd5e1",
@@ -1540,10 +1537,7 @@ export function DirectCigSalesPage({
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
-                                setReceiveCustomerId(str(c.id));
-                                setActiveView("receive_money");
-                              }}
+                              onClick={() => switchView("receive_money", str(c.id))}
                               style={{
                                 background: "#f8fafc",
                                 border: "1px solid #cbd5e1",
@@ -1753,7 +1747,7 @@ export function DirectCigSalesPage({
                 {selectedBillCustomer && (
                   <div style={{ marginTop: 8, fontSize: 12, color: "#64748b", display: "flex", gap: 14, flexWrap: "wrap" }}>
                     <span>Beat: <b>{str(selectedBillCustomer.beat_name) || `Beat ${str(selectedBillCustomer.beat_code)}`}</b></span>
-                    <span>Current Due: <b style={{ color: parseFloat(str(selectedBillCustomer.balance || "0")) > 0 ? "#dc2626" : "#16a34a" }}>{rupees(selectedBillCustomer.balance)}</b></span>
+                    <span>Current Due: <b style={{ color: D(str(selectedBillCustomer.balance || "0")).gt(0) ? "#dc2626" : "#16a34a" }}>{rupees(selectedBillCustomer.balance)}</b></span>
                   </div>
                 )}
               </div>
@@ -1765,6 +1759,7 @@ export function DirectCigSalesPage({
                 <input
                   type="date"
                   value={billDate}
+                  max={date}
                   onChange={(e) => setBillDate(e.target.value)}
                   style={{
                     width: "100%",
@@ -1832,10 +1827,11 @@ export function DirectCigSalesPage({
                       const lineAmount = (() => {
                         if (!p || !p.rate) return null;
                         const qNum = Number(normQty);
-                        const rNum = Number(p.rate);
-                        if (isNaN(qNum) || isNaN(rNum) || qNum <= 0 || rNum <= 0) return null;
-                        const basisNum = Number(p.basis || 1) || 1;
-                        return (Math.round((qNum * rNum / basisNum) * 100) / 100).toFixed(2);
+                        if (!normQty || isNaN(qNum) || qNum <= 0) return null;
+                        const rDec = D(str(p.rate));
+                        if (rDec.lte(0)) return null;
+                        const bDec = D(str(p.basis) || 1).gt(0) ? D(str(p.basis) || 1) : D(1);
+                        return D(normQty).times(rDec).div(bDec).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2);
                       })();
                       const disabledProductIds = [
                         ...billRowIds.filter((id) => id !== rowId && billRowProducts[id]).map((id) => billRowProducts[id]),
@@ -1961,10 +1957,11 @@ export function DirectCigSalesPage({
                 const lineAmount = (() => {
                   if (!p || !p.rate) return null;
                   const qNum = Number(normQty);
-                  const rNum = Number(p.rate);
-                  if (isNaN(qNum) || isNaN(rNum) || qNum <= 0 || rNum <= 0) return null;
-                  const basisNum = Number(p.basis || 1) || 1;
-                  return (Math.round((qNum * rNum / basisNum) * 100) / 100).toFixed(2);
+                  if (!normQty || isNaN(qNum) || qNum <= 0) return null;
+                  const rDec = D(str(p.rate));
+                  if (rDec.lte(0)) return null;
+                  const bDec = D(str(p.basis) || 1).gt(0) ? D(str(p.basis) || 1) : D(1);
+                  return D(normQty).times(rDec).div(bDec).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2);
                 })();
                 const disabledProductIds = [
                   ...billRowIds.filter((id) => id !== rowId && billRowProducts[id]).map((id) => billRowProducts[id]),
@@ -2168,10 +2165,12 @@ export function DirectCigSalesPage({
                           </thead>
                           <tbody>
                             {confectioneryRows.map((row, idx) => {
-                              const qNum = Number(row.quantity.trim().startsWith(".") ? "0" + row.quantity.trim() : row.quantity.trim());
-                              const rNum = Number(row.rate.trim().startsWith(".") ? "0" + row.rate.trim() : row.rate.trim());
-                              const lineAmount = (!isNaN(qNum) && !isNaN(rNum) && qNum > 0 && rNum > 0)
-                                ? (Math.round(qNum * rNum * 100) / 100).toFixed(2)
+                              const qStr = row.quantity.trim().startsWith(".") ? "0" + row.quantity.trim() : row.quantity.trim();
+                              const rStr = row.rate.trim().startsWith(".") ? "0" + row.rate.trim() : row.rate.trim();
+                              const qNum = Number(qStr);
+                              const rNum = Number(rStr);
+                              const lineAmount = (qStr && rStr && !isNaN(qNum) && !isNaN(rNum) && qNum > 0 && rNum > 0)
+                                ? D(qStr).times(D(rStr)).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2)
                                 : null;
                               const disabledConfIds = [
                                 ...confectioneryRows.filter((r) => r.rowId !== row.rowId && r.productId).map((r) => r.productId),
@@ -2186,15 +2185,10 @@ export function DirectCigSalesPage({
                                   <td style={{ padding: "6px 10px" }}>
                                     <input
                                       type="text"
-                                      placeholder="e.g. CONF-01"
+                                      readOnly
+                                      placeholder="Auto"
                                       value={row.code}
-                                      onChange={(e) => {
-                                        const val = e.target.value;
-                                        setConfectioneryRows((prev) =>
-                                          prev.map((r) => (r.rowId === row.rowId ? { ...r, code: val } : r))
-                                        );
-                                      }}
-                                      style={{ width: "100%", padding: "6px 8px", borderRadius: 6, border: "1px solid #cbd5e1", fontSize: 12, fontFamily: "monospace" }}
+                                      style={{ width: "100%", padding: "6px 8px", borderRadius: 6, border: "1px solid #e2e8f0", background: "#f8fafc", color: "#64748b", fontSize: 12, fontFamily: "monospace" }}
                                     />
                                   </td>
                                   <td style={{ padding: "6px 10px" }}>
@@ -2203,6 +2197,7 @@ export function DirectCigSalesPage({
                                       selectedId={row.productId}
                                       selectedName={row.name}
                                       disabledIds={disabledConfIds}
+                                      allowManual={false}
                                       onSelectMaster={(p) => {
                                         setConfectioneryRows((prev) =>
                                           prev.map((r) =>
@@ -2304,10 +2299,12 @@ export function DirectCigSalesPage({
                       {/* Mobile Confectionery Cards */}
                       <div className="bill-lines-mobile" style={{ marginTop: 10 }}>
                         {confectioneryRows.map((row, idx) => {
-                          const qNum = Number(row.quantity.trim().startsWith(".") ? "0" + row.quantity.trim() : row.quantity.trim());
-                          const rNum = Number(row.rate.trim().startsWith(".") ? "0" + row.rate.trim() : row.rate.trim());
-                          const lineAmount = (!isNaN(qNum) && !isNaN(rNum) && qNum > 0 && rNum > 0)
-                            ? (Math.round(qNum * rNum * 100) / 100).toFixed(2)
+                          const qStr = row.quantity.trim().startsWith(".") ? "0" + row.quantity.trim() : row.quantity.trim();
+                          const rStr = row.rate.trim().startsWith(".") ? "0" + row.rate.trim() : row.rate.trim();
+                          const qNum = Number(qStr);
+                          const rNum = Number(rStr);
+                          const lineAmount = (qStr && rStr && !isNaN(qNum) && !isNaN(rNum) && qNum > 0 && rNum > 0)
+                            ? D(qStr).times(D(rStr)).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2)
                             : null;
                           const disabledConfIds = [
                             ...confectioneryRows.filter((r) => r.rowId !== row.rowId && r.productId).map((r) => r.productId),
@@ -2332,6 +2329,7 @@ export function DirectCigSalesPage({
                                   selectedId={row.productId}
                                   selectedName={row.name}
                                   disabledIds={disabledConfIds}
+                                  allowManual={false}
                                   onSelectMaster={(p) => {
                                     setConfectioneryRows((prev) =>
                                       prev.map((r) =>
@@ -2356,13 +2354,10 @@ export function DirectCigSalesPage({
                                     <label style={{ display: "block", fontSize: 10, color: "#64748b", marginBottom: 2 }}>ID/CODE:</label>
                                     <input
                                       type="text"
-                                      placeholder="CONF-01"
+                                      readOnly
+                                      placeholder="Auto"
                                       value={row.code}
-                                      onChange={(e) => {
-                                        const val = e.target.value;
-                                        setConfectioneryRows((prev) => prev.map((r) => (r.rowId === row.rowId ? { ...r, code: val } : r)));
-                                      }}
-                                      style={{ width: "100%", padding: "6px 8px", borderRadius: 6, border: "1px solid #cbd5e1", fontSize: 12 }}
+                                      style={{ width: "100%", padding: "6px 8px", borderRadius: 6, border: "1px solid #e2e8f0", background: "#f8fafc", color: "#64748b", fontSize: 12 }}
                                     />
                                   </div>
                                   <div>
@@ -2815,7 +2810,7 @@ export function DirectCigSalesPage({
                 {selectedReceiveCustomer && (
                   <div style={{ marginTop: 8, fontSize: 12, color: "#64748b", display: "flex", gap: 14, flexWrap: "wrap" }}>
                     <span>Beat: <b>{str(selectedReceiveCustomer.beat_name) || `Beat ${str(selectedReceiveCustomer.beat_code)}`}</b></span>
-                    <span>Outstanding Due: <b style={{ color: parseFloat(str(selectedReceiveCustomer.balance || "0")) > 0 ? "#dc2626" : "#16a34a" }}>{rupees(selectedReceiveCustomer.balance)}</b></span>
+                    <span>Outstanding Due: <b style={{ color: D(str(selectedReceiveCustomer.balance || "0")).gt(0) ? "#dc2626" : "#16a34a" }}>{rupees(selectedReceiveCustomer.balance)}</b></span>
                   </div>
                 )}
               </div>
@@ -2827,6 +2822,7 @@ export function DirectCigSalesPage({
                 <input
                   type="date"
                   value={paymentDate}
+                  max={date}
                   onChange={(e) => setPaymentDate(e.target.value)}
                   style={{
                     width: "100%",
@@ -3057,7 +3053,7 @@ export function DirectCigSalesPage({
               </p>
             </div>
 
-            {/* Controls Bar: Scope Toggle & Date Range Selector */}
+            {/* Controls Bar: Date Range Selector (Mubashir Salesman only) */}
             <div
               style={{
                 display: "flex",
@@ -3066,57 +3062,6 @@ export function DirectCigSalesPage({
                 gap: 12,
               }}
             >
-              {/* Salesman Scope Toggle */}
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  background: "#f8fafc",
-                  padding: "6px 12px",
-                  borderRadius: 10,
-                  border: "1px solid #e2e8f0",
-                }}
-              >
-                <span style={{ fontSize: 12, fontWeight: 700, color: "#475569" }}>Route:</span>
-                <div style={{ display: "flex", gap: 4 }}>
-                  <button
-                    type="button"
-                    onClick={() => setLoadingSheetScope("route")}
-                    style={{
-                      padding: "4px 8px",
-                      fontSize: 11,
-                      fontWeight: 600,
-                      borderRadius: 5,
-                      border: "1px solid #cbd5e1",
-                      background: loadingSheetScope === "route" ? "#0284c7" : "#ffffff",
-                      color: loadingSheetScope === "route" ? "#ffffff" : "#475569",
-                      cursor: "pointer",
-                    }}
-                  >
-                    MUBASHIR SALESMAN
-                  </button>
-                  {salesmenList.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => setLoadingSheetScope("all")}
-                      style={{
-                        padding: "4px 8px",
-                        fontSize: 11,
-                        fontWeight: 600,
-                        borderRadius: 5,
-                        border: "1px solid #cbd5e1",
-                        background: loadingSheetScope === "all" ? "#0284c7" : "#ffffff",
-                        color: loadingSheetScope === "all" ? "#ffffff" : "#475569",
-                        cursor: "pointer",
-                      }}
-                    >
-                      All Routes
-                    </button>
-                  )}
-                </div>
-              </div>
-
               {/* Date Range Selector */}
               <div
                 style={{
@@ -3602,21 +3547,6 @@ export function DirectCigSalesPage({
                                 }}
                               >
                                 {cName}
-                                {loadingSheetScope === "all" && sName ? (
-                                  <span
-                                    style={{
-                                      marginLeft: 6,
-                                      fontSize: 10,
-                                      fontWeight: 600,
-                                      color: "#0369a1",
-                                      background: "#e0f2fe",
-                                      padding: "1px 5px",
-                                      borderRadius: 4,
-                                    }}
-                                  >
-                                    {sName}
-                                  </span>
-                                ) : null}
                               </div>
                             </div>
                           </div>
@@ -4063,124 +3993,6 @@ export function DirectCigSalesPage({
         </section>
       )}
 
-      {/* Transfer Cash Modal */}
-      {handoverModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(15, 23, 42, 0.6)",
-            backdropFilter: "blur(4px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 1000,
-            padding: 16,
-          }}
-        >
-          <div
-            style={{
-              background: "#ffffff",
-              borderRadius: 16,
-              maxWidth: 480,
-              width: "100%",
-              padding: 24,
-              boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)",
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <ArrowLeftRight size={20} color="#2563eb" />
-                <h3 style={{ margin: 0, fontSize: 17, color: "#0f172a" }}>Transfer Cash to Manager</h3>
-              </div>
-              <button
-                type="button"
-                style={{ background: "none", border: "none", fontSize: 20, cursor: "pointer", color: "#64748b" }}
-                onClick={() => setHandoverModalOpen(false)}
-              >
-                ×
-              </button>
-            </div>
-
-            <p style={{ margin: "0 0 16px", fontSize: 13, color: "#64748b" }}>
-              Hand over physical cash collected to the manager. You can transfer full or partial amount. The manager will count and confirm receipt into the business till.
-            </p>
-
-            <div
-              style={{
-                background: "#f0fdf4",
-                border: "1px solid #bbf7d0",
-                borderRadius: 10,
-                padding: "10px 14px",
-                marginBottom: 16,
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-              }}
-            >
-              <div>
-                <small style={{ color: "#166534", fontSize: 11, fontWeight: 700, textTransform: "uppercase" }}>
-                  Available In Hand
-                </small>
-                <div style={{ fontSize: 17, fontWeight: 800, color: "#15803d" }}>
-                  {rupees(cashInHand)}
-                </div>
-              </div>
-              <Button
-                type="button"
-                className="secondary"
-                style={{ fontSize: 11, padding: "4px 8px" }}
-                onClick={() => setHandoverAmount(cashInHand !== "0.00" ? cashInHand : "")}
-              >
-                Transfer Full
-              </Button>
-            </div>
-
-            <form onSubmit={handleInitiateHandover} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-              <Field label="Cash Amount to Transfer (₹) * (Supports Partial Amount)">
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={handoverAmount}
-                  onChange={(e) => setHandoverAmount(e.target.value)}
-                  placeholder="e.g. 10000.00"
-                  required
-                  autoFocus
-                />
-              </Field>
-
-              <Field label="Handover Note / Remarks (Optional)">
-                <input
-                  type="text"
-                  value={handoverNote}
-                  onChange={(e) => setHandoverNote(e.target.value)}
-                  placeholder="e.g. Morning beat collections, 20x500 notes"
-                />
-              </Field>
-
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 6 }}>
-                <Button
-                  type="button"
-                  className="secondary"
-                  disabled={handoverBusy}
-                  onClick={() => setHandoverModalOpen(false)}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  className="primary"
-                  disabled={handoverBusy}
-                >
-                  {handoverBusy ? "Initiating Handover…" : `Send ${rupees(handoverAmount || "0")} to Manager`}
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
       {activeView === "saved_drafts" && (
         <section className="panel" style={{ padding: "20px 22px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
@@ -4195,6 +4007,12 @@ export function DirectCigSalesPage({
             </Button>
           </div>
 
+          {draftDeleteError && (
+            <p className="error" style={{ marginBottom: 12 }}>
+              {draftDeleteError}
+            </p>
+          )}
+
           {directCigDrafts.length === 0 ? (
             <Empty text="No saved drafts for Mudashir bills." />
           ) : (
@@ -4203,7 +4021,11 @@ export function DirectCigSalesPage({
                 const dData = (dr.data ?? {}) as Row;
                 const cName = dData.customerName ? str(dData.customerName) : "Unknown Customer";
                 const bDate = dData.date ? dateLabel(dData.date) : "No date";
-                const rowCnt = Array.isArray(dData.rowIds) ? dData.rowIds.length : Object.keys(dData.rowProducts || {}).length;
+                const cigCount = Object.values((dData.rowProducts ?? {}) as Record<string, string>).filter(Boolean).length;
+                const confCount = Array.isArray(dData.confectioneryRows)
+                  ? (dData.confectioneryRows as Row[]).filter((cr) => Boolean(cr.productId || cr.name)).length
+                  : 0;
+                const rowCnt = cigCount + confCount;
 
                 return (
                   <div
@@ -4244,6 +4066,8 @@ export function DirectCigSalesPage({
                       <Button
                         className="secondary"
                         onClick={async () => {
+                          if (!window.confirm("Are you sure you want to delete this saved draft?")) return;
+                          setDraftDeleteError("");
                           try {
                             await api(`drafts/${str(dr.id)}`, z.unknown(), undefined, "DELETE");
                             await qc.invalidateQueries({ queryKey: ["drafts"] });
@@ -4251,8 +4075,8 @@ export function DirectCigSalesPage({
                               setBillDraft(null);
                               setBillDraftNotice("");
                             }
-                          } catch {
-                            // ignore
+                          } catch (err) {
+                            setDraftDeleteError((err as Error).message || "Failed to delete draft.");
                           }
                         }}
                         style={{ color: "#dc2626", borderColor: "#fca5a5", fontSize: 12, padding: "6px 12px" }}
@@ -4293,6 +4117,7 @@ export function DirectCigSalesPage({
           masters={masters}
           customerList={customers}
           salesmanList={salesmenList}
+          owner={_owner}
           onClose={() => setReviewDraftRecord(null)}
           onResumeEdit={() => {
             const d = reviewDraftRecord;

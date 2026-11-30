@@ -1294,6 +1294,7 @@ interface DayLedgerItem {
   id: string;
   no: string;
   time: string;
+  created_at?: string;
   division?: "Cigarettes" | "Foods" | "Sony" | "Others";
   category?: "expense" | "salary" | "deposit" | "refund" | "other";
   method?: "cash" | "online";
@@ -1322,6 +1323,8 @@ export function DailyDayLedgerReport({
   const [closeSuccess, setCloseSuccess] = useState("");
   const [showInflowItems, setShowInflowItems] = useState(true);
   const [showOutflowItems, setShowOutflowItems] = useState(true);
+  const [inflowSortOrder, setInflowSortOrder] = useState<"asc" | "desc">("asc");
+  const [outflowSortOrder, setOutflowSortOrder] = useState<"asc" | "desc">("asc");
 
   const today = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata",
@@ -1351,6 +1354,24 @@ export function DailyDayLedgerReport({
   });
 
   const d = q.data;
+
+  const sortedInflowItems = useMemo(() => {
+    if (!d?.inflow_items) return [];
+    return [...d.inflow_items].sort((a: DayLedgerItem, b: DayLedgerItem) => {
+      const tA = a.created_at || a.time || "";
+      const tB = b.created_at || b.time || "";
+      return inflowSortOrder === "asc" ? tA.localeCompare(tB) : tB.localeCompare(tA);
+    });
+  }, [d?.inflow_items, inflowSortOrder]);
+
+  const sortedOutflowItems = useMemo(() => {
+    if (!d?.outflow_items) return [];
+    return [...d.outflow_items].sort((a: DayLedgerItem, b: DayLedgerItem) => {
+      const tA = a.created_at || a.time || "";
+      const tB = b.created_at || b.time || "";
+      return outflowSortOrder === "asc" ? tA.localeCompare(tB) : tB.localeCompare(tA);
+    });
+  }, [d?.outflow_items, outflowSortOrder]);
 
   const stepDate = (currentDateStr: string, days: number) => {
     const [y, m, day] = currentDateStr.split("-").map(Number);
@@ -1455,8 +1476,8 @@ export function DailyDayLedgerReport({
       `  📱 *Total UPI In:* ₹${d.collections_summary?.total_online ?? "0.00"}`,
       ``,
       `📉 *OUTFLOWS:*`,
-      `  • Expenses: ₹${d.outflows_summary?.expenses_cash ?? "0.00"}`,
-      `  • Salaries / Wages: ₹${d.outflows_summary?.salaries_cash ?? "0.00"}`,
+      `  • Expenses: ₹${d.outflows_summary?.expenses_cash ?? "0.00"}${d.outflows_summary?.expenses_bank && d.outflows_summary.expenses_bank !== "0.00" ? ` (Bank: ₹${d.outflows_summary.expenses_bank})` : ""}`,
+      `  • Staff Wages & Advances: ₹${d.outflows_summary?.salaries_cash ?? "0.00"}${d.outflows_summary?.salaries_bank && d.outflows_summary.salaries_bank !== "0.00" ? ` (Bank: ₹${d.outflows_summary.salaries_bank})` : ""}`,
       `  • Cash to Bank: ₹${d.outflows_summary?.deposits_cash ?? "0.00"}`,
       `  • Total Cash Spent: ₹${d.outflows_summary?.total_cash_outflows ?? "0.00"}`,
       ``,
@@ -1857,33 +1878,61 @@ export function DailyDayLedgerReport({
 
               {/* Itemized Inflow List */}
               <div style={{ padding: "12px 18px" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, flexWrap: "wrap", gap: 6 }}>
                   <span style={{ fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
-                    Itemized Inflow Vouchers ({d.inflow_items?.length ?? 0})
+                    Itemized Inflow Vouchers ({sortedInflowItems.length})
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowInflowItems(!showInflowItems)}
-                    style={{ background: "none", border: "none", color: "#0f766e", fontSize: 12, cursor: "pointer", fontWeight: 600 }}
-                  >
-                    {showInflowItems ? "Hide list" : "Show list"}
-                  </button>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <button
+                      type="button"
+                      onClick={() => setInflowSortOrder((prev) => (prev === "asc" ? "desc" : "asc"))}
+                      style={{
+                        background: "#f1f5f9",
+                        border: "1px solid #cbd5e1",
+                        borderRadius: 6,
+                        color: "#334155",
+                        fontSize: 11,
+                        padding: "2px 8px",
+                        cursor: "pointer",
+                        fontWeight: 600,
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 4,
+                      }}
+                      title="Click to toggle sorting based on time"
+                    >
+                      <span>Time: {inflowSortOrder === "asc" ? "Morning first (AM → PM) ↑" : "Latest first (PM → AM) ↓"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowInflowItems(!showInflowItems)}
+                      style={{ background: "none", border: "none", color: "#0f766e", fontSize: 12, cursor: "pointer", fontWeight: 600 }}
+                    >
+                      {showInflowItems ? "Hide list" : "Show list"}
+                    </button>
+                  </div>
                 </div>
 
                 {showInflowItems && (
                   <div style={{ maxHeight: 360, overflowY: "auto", border: "1px solid #e2e8f0", borderRadius: 8 }}>
-                    {d.inflow_items && d.inflow_items.length > 0 ? (
+                    {sortedInflowItems.length > 0 ? (
                       <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
                         <thead>
                           <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0", color: "#64748b" }}>
-                            <th style={{ padding: "6px 8px", textAlign: "left" }}>Doc #</th>
+                            <th
+                              style={{ padding: "6px 8px", textAlign: "left", cursor: "pointer", userSelect: "none" }}
+                              onClick={() => setInflowSortOrder((prev) => (prev === "asc" ? "desc" : "asc"))}
+                              title="Click to sort based on time"
+                            >
+                              Doc # & Time {inflowSortOrder === "asc" ? "↑" : "↓"}
+                            </th>
                             <th style={{ padding: "6px 8px", textAlign: "left" }}>Party / Route</th>
                             <th style={{ padding: "6px 8px", textAlign: "center" }}>Type</th>
                             <th style={{ padding: "6px 8px", textAlign: "right" }}>Amount</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {d.inflow_items.map((item: DayLedgerItem) => (
+                          {sortedInflowItems.map((item: DayLedgerItem) => (
                             <tr key={item.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
                               <td style={{ padding: "6px 8px" }}>
                                 {onSelect ? (
@@ -1964,17 +2013,23 @@ export function DailyDayLedgerReport({
                 <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
                   <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>⛽ Operating Expenses</div>
                   <div style={{ fontSize: 14, fontWeight: 700, color: "#b91c1c", marginTop: 2 }}>
-                    ₹{d.outflows_summary?.expenses_cash ?? "0.00"}
+                    ₹{new Decimal(d.outflows_summary?.expenses_cash ?? "0").plus(new Decimal(d.outflows_summary?.expenses_bank ?? "0")).toFixed(2)}
                   </div>
-                  <div style={{ fontSize: 11, color: "#78716c" }}>Fuel, tea, vehicle, freight</div>
+                  <div style={{ fontSize: 11, color: "#78716c" }}>
+                    Cash: ₹{d.outflows_summary?.expenses_cash ?? "0.00"}
+                    {d.outflows_summary?.expenses_bank && d.outflows_summary.expenses_bank !== "0.00" ? ` · Bank: ₹${d.outflows_summary.expenses_bank}` : ""}
+                  </div>
                 </div>
 
                 <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
                   <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>👥 Staff Wages & Advances</div>
                   <div style={{ fontSize: 14, fontWeight: 700, color: "#b91c1c", marginTop: 2 }}>
-                    ₹{d.outflows_summary?.salaries_cash ?? "0.00"}
+                    ₹{new Decimal(d.outflows_summary?.salaries_cash ?? "0").plus(new Decimal(d.outflows_summary?.salaries_bank ?? "0")).toFixed(2)}
                   </div>
-                  <div style={{ fontSize: 11, color: "#78716c" }}>Employee payouts</div>
+                  <div style={{ fontSize: 11, color: "#78716c" }}>
+                    Cash: ₹{d.outflows_summary?.salaries_cash ?? "0.00"}
+                    {d.outflows_summary?.salaries_bank && d.outflows_summary.salaries_bank !== "0.00" ? ` · Bank: ₹${d.outflows_summary.salaries_bank}` : ""}
+                  </div>
                 </div>
 
                 <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
@@ -1996,33 +2051,61 @@ export function DailyDayLedgerReport({
 
               {/* Itemized Outflow List */}
               <div style={{ padding: "12px 18px" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, flexWrap: "wrap", gap: 6 }}>
                   <span style={{ fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
-                    Itemized Outflow Vouchers ({d.outflow_items?.length ?? 0})
+                    Itemized Outflow Vouchers ({sortedOutflowItems.length})
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowOutflowItems(!showOutflowItems)}
-                    style={{ background: "none", border: "none", color: "#0f766e", fontSize: 12, cursor: "pointer", fontWeight: 600 }}
-                  >
-                    {showOutflowItems ? "Hide list" : "Show list"}
-                  </button>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <button
+                      type="button"
+                      onClick={() => setOutflowSortOrder((prev) => (prev === "asc" ? "desc" : "asc"))}
+                      style={{
+                        background: "#f1f5f9",
+                        border: "1px solid #cbd5e1",
+                        borderRadius: 6,
+                        color: "#334155",
+                        fontSize: 11,
+                        padding: "2px 8px",
+                        cursor: "pointer",
+                        fontWeight: 600,
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 4,
+                      }}
+                      title="Click to toggle sorting based on time"
+                    >
+                      <span>Time: {outflowSortOrder === "asc" ? "Morning first (AM → PM) ↑" : "Latest first (PM → AM) ↓"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowOutflowItems(!showOutflowItems)}
+                      style={{ background: "none", border: "none", color: "#0f766e", fontSize: 12, cursor: "pointer", fontWeight: 600 }}
+                    >
+                      {showOutflowItems ? "Hide list" : "Show list"}
+                    </button>
+                  </div>
                 </div>
 
                 {showOutflowItems && (
                   <div style={{ maxHeight: 360, overflowY: "auto", border: "1px solid #e2e8f0", borderRadius: 8 }}>
-                    {d.outflow_items && d.outflow_items.length > 0 ? (
+                    {sortedOutflowItems.length > 0 ? (
                       <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
                         <thead>
                           <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0", color: "#64748b" }}>
-                            <th style={{ padding: "6px 8px", textAlign: "left" }}>Doc #</th>
+                            <th
+                              style={{ padding: "6px 8px", textAlign: "left", cursor: "pointer", userSelect: "none" }}
+                              onClick={() => setOutflowSortOrder((prev) => (prev === "asc" ? "desc" : "asc"))}
+                              title="Click to sort based on time"
+                            >
+                              Doc # & Time {outflowSortOrder === "asc" ? "↑" : "↓"}
+                            </th>
                             <th style={{ padding: "6px 8px", textAlign: "left" }}>Payee / Purpose</th>
                             <th style={{ padding: "6px 8px", textAlign: "center" }}>Category</th>
                             <th style={{ padding: "6px 8px", textAlign: "right" }}>Amount</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {d.outflow_items.map((item: DayLedgerItem) => (
+                          {sortedOutflowItems.map((item: DayLedgerItem) => (
                             <tr key={item.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
                               <td style={{ padding: "6px 8px" }}>
                                 {onSelect ? (
@@ -2050,12 +2133,32 @@ export function DailyDayLedgerReport({
                                     borderRadius: 4,
                                     fontSize: 10,
                                     fontWeight: 700,
-                                    background: (item.note && (item.note.includes("Bank") || item.note.includes("SBI") || item.note.includes("HDFC"))) || (item.party && (item.party.includes("Bank") || item.party.includes("SBI") || item.party.includes("HDFC"))) ? "#eff6ff" : "#fee2e2",
-                                    color: (item.note && (item.note.includes("Bank") || item.note.includes("SBI") || item.note.includes("HDFC"))) || (item.party && (item.party.includes("Bank") || item.party.includes("SBI") || item.party.includes("HDFC"))) ? "#1d4ed8" : "#991b1b",
+                                    background:
+                                      item.category === "deposit" ||
+                                      (item.note && (item.note.includes("Bank") || item.note.includes("SBI") || item.note.includes("HDFC"))) ||
+                                      (item.party && (item.party.includes("Bank") || item.party.includes("SBI") || item.party.includes("HDFC")))
+                                        ? "#eff6ff"
+                                        : item.category === "salary"
+                                          ? "#faf5ff"
+                                          : "#fee2e2",
+                                    color:
+                                      item.category === "deposit" ||
+                                      (item.note && (item.note.includes("Bank") || item.note.includes("SBI") || item.note.includes("HDFC"))) ||
+                                      (item.party && (item.party.includes("Bank") || item.party.includes("SBI") || item.party.includes("HDFC")))
+                                        ? "#1d4ed8"
+                                        : item.category === "salary"
+                                          ? "#7e22ce"
+                                          : "#991b1b",
                                     textTransform: "uppercase",
                                   }}
                                 >
-                                  {(item.note && (item.note.includes("Bank") || item.note.includes("SBI") || item.note.includes("HDFC"))) || (item.party && (item.party.includes("Bank") || item.party.includes("SBI") || item.party.includes("HDFC"))) ? "BANK" : item.category}
+                                  {item.category === "deposit" ||
+                                  (item.note && (item.note.includes("Bank") || item.note.includes("SBI") || item.note.includes("HDFC"))) ||
+                                  (item.party && (item.party.includes("Bank") || item.party.includes("SBI") || item.party.includes("HDFC")))
+                                    ? "BANK DEPOSIT"
+                                    : item.category === "salary"
+                                      ? "STAFF PAYOUT"
+                                      : item.category?.toUpperCase() || "EXPENSE"}
                                 </span>
                               </td>
                               <td style={{ padding: "6px 8px", textAlign: "right", fontWeight: 700, color: "#b91c1c" }}>
