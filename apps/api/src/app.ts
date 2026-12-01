@@ -4016,7 +4016,6 @@ end as "subtext",
   ) ap on true 
         where d.org = ${ a.org }
           and d.business_date between ${ from } and ${ to }
-        )
         )`;
 
       const [txSum] = await rows<{

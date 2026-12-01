@@ -2240,5 +2240,106 @@ test("Online transactions verification report and batch recheck workflow", async
   expect(pendingDataUndo.rows.some((r: any) => r.id === docId)).toBe(true);
 });
 
+test("Transactions report summary excludes reversed rows across full range and day_ledger includes bank employee receipts", async () => {
+  const f = await fixture();
+  const cookie = await authCookie(f, "owner");
+
+  // Opening due for S1
+  await f.run("opening", {
+    date,
+    target: "trade",
+    targetId: f.s1,
+    amount: "500.00",
+    legacyMode: "total",
+    batchId: crypto.randomUUID(),
+    rowId: "r-open-1",
+    note: "Opening",
+  });
+
+  // Bill 1000.00 + active receipt 300.00 + reversed receipt 200.00
+  await f.bill("10", f.s1);
+
+  const r1Res = await request(cookie, "commands/receipt", {
+    date,
+    actualDate: date,
+    salesmanId: f.s1,
+    amount: "300.00",
+    method: "cash",
+    accountId: f.cash,
+    verified: true,
+  });
+  expect(r1Res.status).toBe(201);
+
+  const r2Res = await request(cookie, "commands/receipt", {
+    date,
+    actualDate: date,
+    salesmanId: f.s1,
+    amount: "200.00",
+    method: "cash",
+    accountId: f.cash,
+    verified: true,
+  });
+  expect(r2Res.status).toBe(201);
+  const r2Doc = (await r2Res.json()) as { id: string };
+
+  // Reverse the 200.00 receipt
+  const revRes = await request(cookie, "commands/reverse", {
+    documentId: r2Doc.id,
+    date,
+    reason: "Wrong entry",
+  });
+  expect(revRes.status).toBe(201);
+
+  // Employee receipt into bank account
+  const empId = crypto.randomUUID();
+  await db.execute(
+    sql`insert into employees(id, org, name, role, active) values(${empId}, ${f.org}, 'Test Staff', 'Helper', true)`,
+  );
+  const erRes = await request(cookie, "commands/employeeReceipt", {
+    date,
+    employeeId: empId,
+    employeeName: "Test Staff",
+    amount: "450.00",
+    accountId: f.bank,
+    note: "Staff bank recovery",
+  });
+  expect(erRes.status).toBe(201);
+
+  // Check retail-cig/summary includes opening
+  const retailRes = await request(cookie, `retail-cig/summary?date=${date}`);
+  expect(retailRes.status).toBe(200);
+  const retailData = (await retailRes.json()) as {
+    totalOpening: string;
+    totalBilled: string;
+    totalReceived: string;
+    customerDues: string;
+  };
+  expect(retailData.totalOpening).toBe("500.00");
+  expect(retailData.totalBilled).toBe("1000.00");
+  expect(retailData.totalReceived).toBe("300.00");
+  expect(retailData.customerDues).toBe("1200.00");
+
+  // Check reports/transactions with limit=1 still computes full-range non-reversed summary
+  const txRes = await request(cookie, `reports/transactions?from=${date}&to=${date}&limit=1&offset=0`);
+  expect(txRes.status).toBe(200);
+  const txData = (await txRes.json()) as {
+    rows: unknown[];
+    summary: { total_count: string; billed: string; collections: string; outflows: string; transfers: string };
+  };
+  expect(txData.rows.length).toBe(1);
+  expect(Number(txData.summary.total_count)).toBe(6);
+  expect(txData.summary.billed).toBe("1000.00");
+  expect(txData.summary.collections).toBe("750.00"); // 300 active cash + 450 online employee_receipt (excludes 200 reversed)
+
+  // Check reports/day_ledger includes employee_receipt in others_online
+  const dlRes = await request(cookie, `reports/day_ledger?date=${date}`);
+  expect(dlRes.status).toBe(200);
+  const dlData = (await dlRes.json()) as {
+    collections_summary: { others_online: string; total_online: string };
+  };
+  expect(dlData.collections_summary.others_online).toBe("450.00");
+  expect(dlData.collections_summary.total_online).toBe("450.00");
+});
+
 
 
