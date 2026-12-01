@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from "react";
-import { ScanBarcode, CheckCircle2, X, Plus, ArrowRight, Layers } from "lucide-react";
+import { useState, useEffect } from "react";
+import { ScanBarcode, CheckCircle2, X, ArrowRight, Layers } from "lucide-react";
 import { type Row, str, rupees } from "../utils/helpers";
 import { getProductBarcodes } from "../utils/barcodeScanner";
 

@@ -2,7 +2,6 @@ import React, {
   useEffect,
   useRef,
   useState,
-  useCallback,
   useMemo,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -12,7 +11,6 @@ import {
   AlertCircle,
   ArrowLeftRight,
   Calendar,
-  CheckCircle,
   CheckCircle2,
   Copy,
   CreditCard,
@@ -29,34 +27,30 @@ import {
   Printer,
   RefreshCw,
   Search,
-  Star,
   Trash2,
   Users,
   Wallet,
-  X,
 } from "lucide-react";
 import {
-  rowsSchema, rowSchema, commandResult, commands, cleanMoney, cleanDecimal,
-  parseMultiAmounts, cleanIndianPhone, type CommandName,
-  encodeCsvRows,
+  rowsSchema, rowSchema, commandResult, cleanMoney, cleanDecimal,
+  parseMultiAmounts,
 } from "@ledger/contracts";
 import { api } from "../api";
-import { Button, Field, Empty, DocLink, Metric } from "../components/ui";
+import { Button, Empty, DocLink, Metric } from "../components/ui";
 import { DraftReviewModal } from "../components/DraftReviewModal";
 import { ProductScanDisambiguationModal } from "../components/ProductScanDisambiguationModal";
 import { Documents } from "../components/Documents";
 import {
-  D, str, arr, rupees, formatCents, parseCents, parseMoneyNumber,
+  D, str, arr, rupees,
   formatBilledCaption, dateLabel, timeOnlyLabel, formatDateTime, type Row,
 } from "../utils/helpers";
 import {
-  getProductBarcodes, matchProductsByScanOrCode, matchProductByScanOrCode,
   useGlobalBarcodeScanner,
 } from "../utils/barcodeScanner";
 import {
   CustomerSearchableSelect, ProductIdSearchableSelect, ProductSearchableSelect,
   ConfectionerySearchableSelect, BarcodeScannerInput,
-  type ConfectioneryRowItem, type DraftConfectioneryItem,
+  type ConfectioneryRowItem,
 } from "../components/selectors";
 import {
   DIRECT_BILL_LOCAL_DRAFT_KEY,
@@ -515,7 +509,7 @@ export function DirectCigSalesPage({
   }, [billPayOnlineList]);
   const billPayTotalVal = useMemo(() => billPayCashVal.plus(billPayOnlineVal), [billPayCashVal, billPayOnlineVal]);
 
-  const accounts = arr(masters.accounts) as Array<{ id: string; name?: string; holder?: string; type?: string; active?: boolean; [key: string]: unknown }>;
+  const accounts = arr(masters.accounts) as Array<{ id: string; name?: string; holder?: string; type?: string; active?: boolean;[key: string]: unknown }>;
   const mudhasirCashAcc = accounts.find(
     (a) =>
       a.type === "cash" &&
@@ -2557,10 +2551,10 @@ export function DirectCigSalesPage({
                               <span>{parsed.length} split online records:</span>
                               {parsed.map((p, i) => (
                                 <span key={i} style={{ background: "#e0f2fe", padding: "1px 6px", borderRadius: 4, fontWeight: 600 }}>
-                                  ₹{p}
+                                  {rupees(p)}
                                 </span>
                               ))}
-                              <strong style={{ color: "#0c4a6e" }}>(Total ₹{totalParsed})</strong>
+                              <strong style={{ color: "#0c4a6e" }}>(Total {rupees(totalParsed)})</strong>
                             </div>
                           );
                         }
@@ -2575,11 +2569,11 @@ export function DirectCigSalesPage({
                           <label style={{ fontSize: 12, fontWeight: 700, color: "#166534" }}>Total Received (₹)</label>
                         </div>
                         <div style={{ fontSize: 18, fontWeight: 800, color: "#15803d", padding: "4px 0" }}>
-                          ₹{billPayTotalVal.toFixed(2)}
+                          {rupees(billPayTotalVal.toFixed(2))}
                         </div>
                       </div>
                       <div style={{ fontSize: 11, color: "#166534" }}>
-                        Cash: ₹{billPayCashVal.toFixed(2)} + Online: ₹{billPayOnlineVal.toFixed(2)}
+                        Cash: {rupees(billPayCashVal.toFixed(2))} + Online: {rupees(billPayOnlineVal.toFixed(2))}
                       </div>
                     </div>
                   </div>
@@ -2874,10 +2868,10 @@ export function DirectCigSalesPage({
                         <span>{parsed.length} split online records:</span>
                         {parsed.map((p, i) => (
                           <span key={i} style={{ background: "#e0f2fe", padding: "1px 6px", borderRadius: 4, fontWeight: 600 }}>
-                            ₹{p}
+                            {rupees(p)}
                           </span>
                         ))}
-                        <strong style={{ color: "#0c4a6e" }}>(Total ₹{totalParsed})</strong>
+                        <strong style={{ color: "#0c4a6e" }}>(Total {rupees(totalParsed)})</strong>
                       </div>
                     );
                   }
@@ -2906,11 +2900,11 @@ export function DirectCigSalesPage({
                     <label style={{ fontSize: 13, fontWeight: 700, color: "#166534" }}>Total Received (₹)</label>
                   </div>
                   <div style={{ fontSize: 24, fontWeight: 800, color: "#15803d", padding: "6px 0" }}>
-                    ₹{receiveTotalVal.toFixed(2)}
+                    {rupees(receiveTotalVal.toFixed(2))}
                   </div>
                 </div>
                 <div style={{ fontSize: 11, color: "#166534", marginTop: 4 }}>
-                  Cash: ₹{receiveCashVal.toFixed(2)} + Online: ₹{receiveOnlineVal.toFixed(2)}
+                  Cash: {rupees(receiveCashVal.toFixed(2))} + Online: {rupees(receiveOnlineVal.toFixed(2))}
                 </div>
               </div>
             </div>

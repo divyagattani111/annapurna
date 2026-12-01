@@ -706,7 +706,7 @@ app.get("/api/v1/dashboard", async (c) =>
         limit 1
       ),
       non_mubashir as (
-        select id from salesmen where org=${a.org} and active = true and id != (select id from mubashir)
+        select id from salesmen where org=${a.org} and id not in (select id from mubashir)
       ),
       totals as (
         select
@@ -725,6 +725,35 @@ app.get("/api/v1/dashboard", async (c) =>
         from salesmen s
         left join totals t on t.account = 'trade:' || s.id::text
         where s.org = ${a.org}
+      ),
+      today_sales as (
+        select
+          d.salesman_id,
+          case
+            when d.kind = 'bill' then d.amount
+            when d.kind = 'return' then -d.amount
+            else 0
+          end as net_amount
+        from documents d
+        where d.org = ${a.org}
+          and d.business_date = ${date}::date
+          and d.kind in ('bill', 'return')
+          and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id)
+        union all
+        select
+          orig.salesman_id,
+          case
+            when orig.kind = 'bill' then -rev.amount
+            when orig.kind = 'return' then rev.amount
+            else 0
+          end as net_amount
+        from documents rev
+        join documents orig on orig.id = rev.reverses and orig.org = rev.org
+        where rev.org = ${a.org}
+          and rev.business_date = ${date}::date
+          and rev.kind = 'reversal'
+          and orig.kind in ('bill', 'return')
+          and orig.business_date < ${date}::date
       )
       select
         coalesce(sum(case when d.kind = 'bill' then d.amount else 0 end), 0)::numeric(18,2)::text total_billed,
@@ -733,9 +762,9 @@ app.get("/api/v1/dashboard", async (c) =>
         coalesce(sum(case when d.kind in ('receipt', 'identify') and coalesce(d.data->>'isHandoverConfirmation', 'false') != 'true' and not (d.data ? 'reference' and d.data->>'reference' like 'Cash handover confirmed%') then d.amount else 0 end), 0)::numeric(18,2)::text total_collections,
         coalesce(sum(case when d.kind in ('receipt', 'identify') and coalesce(d.data->>'isHandoverConfirmation', 'false') != 'true' and not (d.data ? 'reference' and d.data->>'reference' like 'Cash handover confirmed%') and d.salesman_id in (select id from non_mubashir) then d.amount else 0 end), 0)::numeric(18,2)::text retail_collections,
         coalesce(sum(case when d.kind in ('receipt', 'identify') and coalesce(d.data->>'isHandoverConfirmation', 'false') != 'true' and not (d.data ? 'reference' and d.data->>'reference' like 'Cash handover confirmed%') and d.salesman_id in (select id from mubashir) then d.amount else 0 end), 0)::numeric(18,2)::text mubashir_collections,
-        coalesce(sum(case when d.kind = 'bill' and d.business_date = ${date}::date then d.amount else 0 end), 0)::numeric(18,2)::text today_billed,
-        coalesce(sum(case when d.kind = 'bill' and d.salesman_id in (select id from non_mubashir) and d.business_date = ${date}::date then d.amount else 0 end), 0)::numeric(18,2)::text today_retail_billed,
-        coalesce(sum(case when d.kind = 'bill' and d.salesman_id in (select id from mubashir) and d.business_date = ${date}::date then d.amount else 0 end), 0)::numeric(18,2)::text today_mubashir_billed,
+        coalesce((select sum(net_amount) from today_sales), 0)::numeric(18,2)::text today_billed,
+        coalesce((select sum(net_amount) from today_sales where salesman_id in (select id from non_mubashir)), 0)::numeric(18,2)::text today_retail_billed,
+        coalesce((select sum(net_amount) from today_sales where salesman_id in (select id from mubashir)), 0)::numeric(18,2)::text today_mubashir_billed,
         (select retail_dues::text from dues_calc) as retail_dues,
         (select mubashir_dues::text from dues_calc) as mubashir_dues,
         (select total_dues::text from dues_calc) as total_dues
@@ -2683,8 +2712,11 @@ app.get("/api/v1/retail-cig/summary", async (c) => {
   const date = c.req.query("date") ?? businessDate();
 
   const [totals] = await rows<{
+    total_opening: string;
     total_billed: string;
+    total_returned: string;
     total_received: string;
+    total_refunded: string;
     today_billed: string;
     today_gross_billed: string;
     today_reversed: string;
@@ -2712,6 +2744,14 @@ app.get("/api/v1/retail-cig/summary", async (c) => {
         from filtered_salesmen s
         left join journal j on j.org = ${a.org} and j.account = 'trade:' || s.id::text
         group by s.id
+      ),
+      opening_totals as (
+        select coalesce(sum(j.debit - j.credit), 0) total_opening
+        from journal j
+        join documents d on d.id = j.document_id and d.org = j.org
+        where j.org = ${a.org}
+          and d.kind = 'opening'
+          and j.account in (select 'trade:' || id::text from filtered_salesmen)
       ),
       retail_docs as (
         select d.*
@@ -2750,6 +2790,8 @@ app.get("/api/v1/retail-cig/summary", async (c) => {
       doc_totals as (
         select
           coalesce(sum(case when d.kind = 'bill' and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id) then d.amount else 0 end), 0) total_billed,
+          coalesce(sum(case when d.kind = 'return' and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id) then d.amount else 0 end), 0) total_returned,
+          coalesce(sum(case when d.kind = 'refund' and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id) then d.amount else 0 end), 0) total_refunded,
           coalesce(sum(case when d.kind in ('receipt', 'identify') and coalesce(d.data->>'isHandoverConfirmation', 'false') != 'true' and not (d.data ? 'reference' and d.data->>'reference' like 'Cash handover confirmed%') and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id) then d.amount else 0 end), 0) total_received,
           coalesce(sum(case when d.kind in ('receipt', 'identify') and coalesce(d.data->>'isHandoverConfirmation', 'false') != 'true' and not (d.data ? 'reference' and d.data->>'reference' like 'Cash handover confirmed%') and d.business_date = ${date}::date and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id) then d.amount else 0 end), 0) today_received,
           coalesce(sum(case when d.kind = 'receipt' and coalesce(d.data->>'method', 'cash') = 'cash' and coalesce(d.data->>'isHandoverConfirmation', 'false') != 'true' and not (d.data ? 'reference' and d.data->>'reference' like 'Cash handover confirmed%') and d.business_date = ${date}::date and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id) then d.amount else 0 end), 0) today_cash_received,
@@ -2786,8 +2828,11 @@ app.get("/api/v1/retail-cig/summary", async (c) => {
       )
       select
         (select count(*)::text from filtered_salesmen) active_salesmen,
+        (select total_opening::numeric(18,2)::text from opening_totals) total_opening,
         (select total_billed::numeric(18,2)::text from doc_totals) total_billed,
+        (select total_returned::numeric(18,2)::text from doc_totals) total_returned,
         (select total_received::numeric(18,2)::text from doc_totals) total_received,
+        (select total_refunded::numeric(18,2)::text from doc_totals) total_refunded,
         (tb.gross_billed - (tb.reversed_billed + tpr.prior_reversed) - tr.returned_amount)::numeric(18,2)::text today_billed,
         tb.gross_billed::numeric(18,2)::text today_gross_billed,
         (tb.reversed_billed + tpr.prior_reversed)::numeric(18,2)::text today_reversed,
@@ -2806,8 +2851,11 @@ app.get("/api/v1/retail-cig/summary", async (c) => {
 
   return c.json({
     activeSalesmen: totals?.active_salesmen ?? "0",
+    totalOpening: totals?.total_opening ?? "0.00",
     totalBilled: totals?.total_billed ?? "0.00",
+    totalReturned: totals?.total_returned ?? "0.00",
     totalReceived: totals?.total_received ?? "0.00",
+    totalRefunded: totals?.total_refunded ?? "0.00",
     customerDues: totals?.total_due ?? "0.00",
     todayBilled: totals?.today_billed ?? "0.00",
     todayGrossBilled: totals?.today_gross_billed ?? "0.00",
@@ -2909,7 +2957,7 @@ app.get("/api/v1/direct-cig/statement/:customerId", async (c) => {
 
 app.delete("/api/v1/itc/customers/:id", async (c) => {
   const a = c.get("actor");
-  owner(a);
+  ownerOrManager(a);
   const custId = id.parse(c.req.param("id"));
   await db.execute(
     sql`delete from itc_customers where org=${a.org} and id=${custId}`,
@@ -3192,6 +3240,8 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
           and m.type = 'cash'
           and (m.name not ilike '%mudhasir%' and m.name not ilike '%mubashir%')
           and d.business_date = ${date}::date
+          and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id and rev.business_date = d.business_date)
+          and not exists(select 1 from documents orig where orig.org = d.org and orig.id = d.reverses and orig.business_date = d.business_date)
         order by d.created_at asc`,
   );
 
@@ -3219,7 +3269,18 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
           d.kind,
           d.salesman_id,
           s.name as "salesman_name",
-          d.amount::numeric(18,2)::text as "amount",
+          case
+            when d.kind in ('foods_receipt', 'sony_receipt') and coalesce((d.data->>'bankAmount')::numeric, 0) > 0
+              then (d.data->>'bankAmount')::numeric(18,2)::text
+            when d.kind in ('employee_receipt', 'loan')
+              then coalesce((
+                select sum(j.debit)
+                from journal j
+                join money_accounts m on j.account = 'money:' || m.id::text and m.org = j.org
+                where j.document_id = d.id and j.org = d.org and m.type = 'bank' and j.debit > 0
+              ), d.amount)::numeric(18,2)::text
+            else d.amount::numeric(18,2)::text
+          end as "amount",
           d.data,
           case 
             when d.kind = 'foods_receipt' then 'Foods'
@@ -3231,7 +3292,8 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
             when d.kind = 'foods_receipt' then coalesce(d.data->>'foodsSalesman', 'Foods')
             when d.kind = 'sony_receipt' then coalesce('Sony (' || (d.data->>'area') || ')', 'Sony Collection')
             when d.kind in ('receipt', 'identify') then coalesce(s.name, d.data->>'salesmanName', 'Salesman')
-            else coalesce(d.data->>'counterparty', 'Other')
+            when d.kind = 'employee_receipt' then coalesce(d.data->>'employeeName', d.data->>'payee', 'Staff recovery')
+            else coalesce(d.data->>'counterparty', d.data->>'payee', 'Other')
           end as party,
           coalesce(d.data->>'reference', d.data->>'note', 'Online collection') as note
         from documents d
@@ -3244,6 +3306,11 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
             (d.kind in ('receipt', 'identify') and (coalesce(d.data->>'method', 'cash') = 'online' or d.kind = 'identify'))
             or (d.kind = 'foods_receipt' and (coalesce(d.data->>'method', '') = 'online' or coalesce((d.data->>'bankAmount')::numeric, 0) > 0))
             or (d.kind = 'sony_receipt' and (coalesce(d.data->>'method', '') = 'online' or coalesce((d.data->>'bankAmount')::numeric, 0) > 0))
+            or (d.kind in ('employee_receipt', 'loan') and exists(
+              select 1 from journal j
+              join money_accounts m on j.account = 'money:' || m.id::text and m.org = j.org
+              where j.document_id = d.id and j.org = d.org and m.type = 'bank' and j.debit > 0
+            ))
           )
         order by d.created_at asc`,
   );
@@ -3297,8 +3364,8 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
           coalesce(sum(j.debit - j.credit) filter(where d.business_date < ${date}::date), 0)::numeric(18,2)::text as opening_due,
           coalesce(sum(j.debit) filter(where d.business_date = ${date}::date and d.kind = 'bill' and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id)), 0)::numeric(18,2)::text as billed_today,
           coalesce(sum(j.credit) filter(where d.business_date = ${date}::date and d.kind = 'return' and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id)), 0)::numeric(18,2)::text as returned_today,
-          coalesce(sum(j.credit) filter(where d.business_date = ${date}::date and d.kind in ('receipt', 'identify') and coalesce(d.data->>'method', 'cash') = 'cash'), 0)::numeric(18,2)::text as cash_collected,
-          coalesce(sum(j.credit) filter(where d.business_date = ${date}::date and d.kind in ('receipt', 'identify') and (coalesce(d.data->>'method', 'cash') = 'online' or d.kind = 'identify')), 0)::numeric(18,2)::text as online_collected,
+          coalesce(sum(j.credit) filter(where d.business_date = ${date}::date and d.kind in ('receipt', 'identify') and coalesce(d.data->>'method', 'cash') = 'cash' and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id)), 0)::numeric(18,2)::text as cash_collected,
+          coalesce(sum(j.credit) filter(where d.business_date = ${date}::date and d.kind in ('receipt', 'identify') and (coalesce(d.data->>'method', 'cash') = 'online' or d.kind = 'identify') and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id)), 0)::numeric(18,2)::text as online_collected,
           coalesce(sum(j.debit - j.credit) filter(where d.business_date <= ${date}::date), 0)::numeric(18,2)::text as closing_due
         from salesmen s
         left join journal j on j.org = s.org and j.account = 'trade:' || s.id::text
@@ -3406,10 +3473,22 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
     note: string;
   }> = [];
 
+  const formatIstTime = (ts: string | null | undefined) => {
+    if (!ts) return "--:--";
+    const dt = new Date(ts);
+    if (Number.isNaN(dt.getTime())) return ts.slice(11, 16) || "--:--";
+    return new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Kolkata",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(dt);
+  };
+
   for (const m of cashMovements) {
     const debit = new Decimal(m.debit);
     const credit = new Decimal(m.credit);
-    const time = m.created_at ? m.created_at.slice(11, 16) : "--:--";
+    const time = formatIstTime(m.created_at);
     const note = String(m.data?.note ?? m.data?.reference ?? m.data?.category ?? m.data?.reason ?? "");
 
     if (debit.gt(0)) {
@@ -3550,7 +3629,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
     inflowItems.push({
       id: om.id,
       no: om.no,
-      time: om.created_at ? om.created_at.slice(11, 16) : "--:--",
+      time: formatIstTime(om.created_at),
       created_at: om.created_at,
       division: div,
       method: "online",
@@ -3607,7 +3686,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
 
   for (const bm of bankOutflowMovements) {
     const credit = new Decimal(bm.credit);
-    const time = bm.created_at ? bm.created_at.slice(11, 16) : "--:--";
+    const time = formatIstTime(bm.created_at);
     const note = String(bm.data?.note ?? bm.data?.reference ?? bm.data?.category ?? bm.data?.reason ?? "");
     let category: "expense" | "salary" | "deposit" | "refund" | "other" = "other";
     let party = bm.account_name;
@@ -3672,6 +3751,13 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
   }
   const netSales = grossBilled.minus(grossReturns).toFixed(2);
 
+  const totalCountedClose = closeRecords.length
+    ? closeRecords.reduce((acc, c) => acc.plus(new Decimal(c.counted)), new Decimal(0)).toFixed(2)
+    : null;
+  const totalDiffClose = closeRecords.length
+    ? closeRecords.reduce((acc, c) => acc.plus(new Decimal(c.difference)), new Decimal(0)).toFixed(2)
+    : null;
+
   return c.json({
     date,
     is_closed: isClosed,
@@ -3683,9 +3769,9 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
       outflows: totalCashOutflows.minus(depositsCashOut).toFixed(2),
       bank_deposits: depositsCashOut.toFixed(2),
       expected: expectedClosingCash,
-      counted: closeRecords.length ? closeRecords[0].counted : null,
-      difference: closeRecords.length ? closeRecords[0].difference : null,
-      close_reason: closeRecords.length ? closeRecords[0].reason : null,
+      counted: totalCountedClose,
+      difference: totalDiffClose,
+      close_reason: closeRecords.length ? closeRecords.map((c) => c.reason).filter(Boolean).join("; ") : null,
     },
     collections_summary: {
       cigarettes_cash: cigCashIn.toFixed(2),
@@ -3760,170 +3846,280 @@ app.get("/api/v1/reports/:name", async (c) => {
     accountId = z.string().uuid().optional().safeParse(c.req.query("accountId")).data;
   ensure(from <= to, "From must be before to");
   let result: Record<string, unknown>[];
+  let summary: Record<string, unknown> | undefined;
   switch (name) {
-    case "transactions":
-      result = await rows(
-        db,
-        sql`select 
+    case "transactions": {
+      const txSearch = (c.req.query("search") ?? "").trim().slice(0, 200);
+      const txNo = (c.req.query("no") ?? "").trim().slice(0, 100);
+      const txDate = (c.req.query("dateSearch") ?? "").trim().slice(0, 100);
+      const txType = (c.req.query("type") ?? "").trim().slice(0, 100);
+      const txCategory = (c.req.query("category") ?? "").trim().slice(0, 100);
+      const txAmount = (c.req.query("amount") ?? "").trim().slice(0, 100);
+      const txStatus = (c.req.query("status") ?? "").trim().slice(0, 100);
+      const txNote = (c.req.query("note") ?? "").trim().slice(0, 100);
+
+      const txFilters = [sql`1 = 1`];
+      if (txSearch) {
+        const q = "%" + txSearch.replace(/[%_\\]/g, "\\$&") + "%";
+        txFilters.push(
+          sql`(coalesce(no, '') ilike ${q} or coalesce(date, '') ilike ${q} or coalesce(type, '') ilike ${q} or coalesce(category, '') ilike ${q} or coalesce(subtext, '') ilike ${q} or coalesce(amount, '') ilike ${q} or coalesce(note, '') ilike ${q})`,
+        );
+      }
+      if (txNo) {
+        const q = "%" + txNo.replace(/[%_\\]/g, "\\$&") + "%";
+        txFilters.push(sql`coalesce(no, '') ilike ${q}`);
+      }
+      if (txDate) {
+        const q = "%" + txDate.replace(/[%_\\]/g, "\\$&") + "%";
+        txFilters.push(sql`(coalesce(date, '') ilike ${q} or to_char(date::date, 'DD Mon YYYY') ilike ${q})`);
+      }
+      if (txType) {
+        const tf = txType.toLowerCase();
+        if (tf === "foods_receipt") {
+          txFilters.push(sql`lower(coalesce(type, '')) like 'foods_receipt%'`);
+        } else {
+          txFilters.push(sql`lower(coalesce(type, '')) = ${tf}`);
+        }
+      }
+      if (txCategory) {
+        const q = "%" + txCategory.replace(/[%_\\]/g, "\\$&") + "%";
+        txFilters.push(sql`(coalesce(category, '') ilike ${q} or coalesce(subtext, '') ilike ${q})`);
+      }
+      if (txAmount) {
+        const q = "%" + txAmount.replace(/[%_\\]/g, "\\$&") + "%";
+        txFilters.push(sql`coalesce(amount, '') ilike ${q}`);
+      }
+      if (txStatus) {
+        const sf = txStatus.toLowerCase();
+        if (sf.includes("revers")) {
+          txFilters.push(sql`(reversed = true or type = 'reversal')`);
+        } else if (sf.includes("return")) {
+          txFilters.push(sql`(returned = true or type = 'sales_return')`);
+        } else if (sf.includes("settl")) {
+          txFilters.push(sql`lower(coalesce(settlement, '')) like 'settl%'`);
+        } else if (sf.includes("part")) {
+          txFilters.push(sql`lower(coalesce(settlement, '')) like 'part%'`);
+        } else if (sf.includes("unpaid")) {
+          txFilters.push(sql`lower(coalesce(settlement, '')) = 'unpaid'`);
+        } else if (sf.includes("post")) {
+          txFilters.push(sql`(settlement is null and reversed = false)`);
+        }
+      }
+      if (txNote) {
+        const q = "%" + txNote.replace(/[%_\\]/g, "\\$&") + "%";
+        txFilters.push(sql`coalesce(note, '') ilike ${q}`);
+      }
+      const txWhere = sql.join(txFilters, sql` and `);
+
+      const txCte = sql`with tx as (select 
           d.id,
-          d.number as "no",
-          d.business_date::text as "date",
-          d.created_at::text as "created_at",
-          u.email as actor_email,
-          upper(substring(coalesce(u.email, u.name, 'U') from 1 for 1)) as actor_initial,
+        d.number as "no",
+        d.business_date:: text as "date",
+          d.created_at:: text as "created_at",
+            u.email as actor_email,
+            upper(substring(coalesce(u.email, u.name, 'U') from 1 for 1)) as actor_initial,
           case 
             when d.kind = 'bill' then 'bill'
-            when d.kind = 'receipt' and (coalesce(d.data->>'isHandoverConfirmation', 'false') = 'true' or (d.data ? 'reference' and d.data->>'reference' like 'Cash handover confirmed%')) then 'cash_handover'
-            when d.kind = 'receipt' and coalesce(d.data->>'method', 'cash') = 'online' then 'receipt_online'
+            when d.kind = 'receipt' and(coalesce(d.data ->> 'isHandoverConfirmation', 'false') = 'true' or(d.data ? 'reference' and d.data ->> 'reference' like 'Cash handover confirmed%')) then 'cash_handover'
+            when d.kind = 'receipt' and coalesce(d.data ->> 'method', 'cash') = 'online' then 'receipt_online'
             when d.kind = 'receipt' then 'receipt_cash'
             when d.kind = 'identify' then 'receipt_online'
-            when d.kind = 'foods_receipt' and (coalesce(d.data->>'method', '') = 'online' or (coalesce((d.data->>'bankAmount')::numeric, 0) > 0 and coalesce((d.data->>'cashAmount')::numeric, 0) = 0)) then 'foods_receipt_online'
-            when d.kind = 'foods_receipt' and (coalesce(d.data->>'method', '') = 'cash' or (coalesce((d.data->>'cashAmount')::numeric, 0) > 0 and coalesce((d.data->>'bankAmount')::numeric, 0) = 0)) then 'foods_receipt_cash'
+            when d.kind = 'foods_receipt' and(coalesce(d.data ->> 'method', '') = 'online' or(coalesce((d.data ->> 'bankAmount'):: numeric, 0) > 0 and coalesce((d.data ->> 'cashAmount'):: numeric, 0) = 0)) then 'foods_receipt_online'
+            when d.kind = 'foods_receipt' and(coalesce(d.data ->> 'method', '') = 'cash' or(coalesce((d.data ->> 'cashAmount'):: numeric, 0) > 0 and coalesce((d.data ->> 'bankAmount'):: numeric, 0) = 0)) then 'foods_receipt_cash'
             when d.kind = 'foods_receipt' then 'foods_receipt'
-            when d.kind = 'sony_receipt' and (coalesce(d.data->>'method', '') = 'online' or (coalesce((d.data->>'bankAmount')::numeric, 0) > 0 and coalesce((d.data->>'cashAmount')::numeric, 0) = 0)) then 'sony_receipt_online'
-            when d.kind = 'sony_receipt' and (coalesce(d.data->>'method', '') = 'cash' or (coalesce((d.data->>'cashAmount')::numeric, 0) > 0 and coalesce((d.data->>'bankAmount')::numeric, 0) = 0)) then 'sony_receipt_cash'
+            when d.kind = 'sony_receipt' and(coalesce(d.data ->> 'method', '') = 'online' or(coalesce((d.data ->> 'bankAmount'):: numeric, 0) > 0 and coalesce((d.data ->> 'cashAmount'):: numeric, 0) = 0)) then 'sony_receipt_online'
+            when d.kind = 'sony_receipt' and(coalesce(d.data ->> 'method', '') = 'cash' or(coalesce((d.data ->> 'cashAmount'):: numeric, 0) > 0 and coalesce((d.data ->> 'bankAmount'):: numeric, 0) = 0)) then 'sony_receipt_cash'
             when d.kind = 'sony_receipt' then 'sony_receipt'
             when d.kind = 'expense' then 'expense'
             when d.kind = 'salary' then 'salary'
             when d.kind = 'employee_receipt' then 'employee_receipt'
             when d.kind = 'deposit' then 'bank_deposit'
             when d.kind = 'transfer' then 'cash_transfer'
-            when d.kind = 'loan' then coalesce(d.data->>'direction', 'loan')
+            when d.kind = 'loan' then coalesce(d.data ->> 'direction', 'loan')
             when d.kind = 'return' then 'sales_return'
+            when d.kind = 'refund' then 'salesman_refund'
             else d.kind
-          end as "type",
+end as "type",
           case 
-            when coalesce(c.customer_name, d.data->>'customerName') is not null then coalesce(c.customer_name, d.data->>'customerName')
-            when d.kind in ('receipt', 'identify') and (coalesce(d.data->>'isHandoverConfirmation', 'false') = 'true' or (d.data ? 'reference' and d.data->>'reference' like 'Cash handover confirmed%')) then coalesce(s.name, d.data->>'salesmanName', 'Salesman')
+            when coalesce(c.customer_name, d.data ->> 'customerName') is not null then coalesce(c.customer_name, d.data ->> 'customerName')
+            when d.kind in ('receipt', 'identify') and(coalesce(d.data ->> 'isHandoverConfirmation', 'false') = 'true' or(d.data ? 'reference' and d.data ->> 'reference' like 'Cash handover confirmed%')) then coalesce(s.name, d.data ->> 'salesmanName', 'Salesman')
             when d.kind in ('receipt', 'identify') then coalesce(s.name, '—')
             when d.kind = 'bill' then coalesce(s.name, '—')
-            when d.kind = 'foods_receipt' then coalesce(d.data->>'foodsSalesman', 'Foods')
-            when d.kind = 'sony_receipt' then coalesce('Sony (' || (d.data->>'area') || ')', 'Sony Collection')
-            when d.kind = 'salary' then coalesce(d.data->>'payee', d.data->>'employeeName', 'Staff')
-            when d.kind = 'employee_receipt' then coalesce(d.data->>'employeeName', d.data->>'payee', 'Staff')
-            when d.kind = 'expense' then coalesce(d.data->>'category', 'Operating expense')
-            when d.kind = 'deposit' then coalesce(dest_acc.name, d.data->>'destinationAccountName', 'Demo receiving bank')
+            when d.kind = 'foods_receipt' then coalesce(d.data ->> 'foodsSalesman', 'Foods')
+            when d.kind = 'sony_receipt' then coalesce('Sony (' || (d.data ->> 'area') || ')', 'Sony Collection')
+            when d.kind = 'salary' then coalesce(d.data ->> 'payee', d.data ->> 'employeeName', 'Staff')
+            when d.kind = 'employee_receipt' then coalesce(d.data ->> 'employeeName', d.data ->> 'payee', 'Staff')
+            when d.kind = 'expense' then coalesce(d.data ->> 'category', 'Operating expense')
+            when d.kind = 'deposit' then coalesce(dest_acc.name, d.data ->> 'destinationAccountName', 'Demo receiving bank')
             when d.kind = 'transfer' then coalesce(
-              case 
-                when dest_acc.name is not null then 'To: ' || dest_acc.name
+              case
+  when dest_acc.name is not null then 'To: ' || dest_acc.name
                 when src_acc.name is not null then 'From: ' || src_acc.name
               end,
-              case when d.data ? 'destinationAccountName' then 'To: ' || (d.data->>'destinationAccountName') end,
-              case when d.data ? 'sourceAccountName' then 'From: ' || (d.data->>'sourceAccountName') end,
-              'Demo receiving bank'
-            )
-            when d.kind = 'loan' then coalesce(d.data->>'counterparty', '—')
+              case when d.data ? 'destinationAccountName' then 'To: ' || (d.data ->> 'destinationAccountName') end,
+              case when d.data ? 'sourceAccountName' then 'From: ' || (d.data ->> 'sourceAccountName') end,
+  'Demo receiving bank'
+)
+            when d.kind = 'loan' then coalesce(d.data ->> 'counterparty', '—')
             when d.kind = 'return' then coalesce(s.name, '—')
-            else coalesce(s.name, d.data->>'category', d.data->>'payee', '—')
-          end as "category",
+            else coalesce(s.name, d.data ->> 'category', d.data ->> 'payee', '—')
+end as "category",
           case 
-            when coalesce(c.customer_name, d.data->>'customerName') is not null then s.name
-            when d.kind in ('receipt', 'identify') and (coalesce(d.data->>'isHandoverConfirmation', 'false') = 'true' or (d.data ? 'reference' and d.data->>'reference' like 'Cash handover confirmed%')) then 'Cash Handover'
-            when d.kind = 'transfer' and (src_acc.name is not null or d.data ? 'sourceAccountName') then 'from ' || coalesce(src_acc.name, d.data->>'sourceAccountName')
+            when coalesce(c.customer_name, d.data ->> 'customerName') is not null then s.name
+            when d.kind in ('receipt', 'identify') and(coalesce(d.data ->> 'isHandoverConfirmation', 'false') = 'true' or(d.data ? 'reference' and d.data ->> 'reference' like 'Cash handover confirmed%')) then 'Cash Handover'
+            when d.kind = 'transfer' and(src_acc.name is not null or d.data ? 'sourceAccountName') then 'from ' || coalesce(src_acc.name, d.data ->> 'sourceAccountName')
             else null
-          end as "subtext",
-          (case when d.reverses is null then d.amount else -d.amount end)::numeric(18,2)::text as "amount",
+end as "subtext",
+  (case when d.reverses is null then d.amount else -d.amount end):: numeric(18, 2):: text as "amount",
           case 
-            when d.kind<>'bill' then null 
-            when coalesce(ap.applied,0)>=d.amount then 'Settled' 
-            when coalesce(ap.applied,0)>0 then 'Part-paid / credited' 
+            when d.kind <> 'bill' then null 
+            when coalesce(ap.applied, 0) >= d.amount then 'Settled' 
+            when coalesce(ap.applied, 0) > 0 then 'Part-paid / credited' 
             else 'Unpaid' 
           end settlement,
-          exists(select 1 from documents r where r.org=d.org and r.reverses=d.id) reversed,
+  exists(select 1 from documents r where r.org = d.org and r.reverses = d.id) reversed,
           case 
             when d.kind = 'bill' then exists(
-              select 1 from documents ret 
+    select 1 from documents ret 
               where ret.org = d.org 
                 and ret.kind = 'return' 
-                and (
-                  ret.data->>'billId' = d.id::text 
+                and(
+      ret.data ->> 'billId' = d.id:: text 
                   or exists(
-                    select 1 from bill_lines bl 
+        select 1 from bill_lines bl 
                     where bl.org = d.org and bl.document_id = d.id and bl.id = ret.return_line_id
-                  )
-                )
+      )
+    )
                 and not exists(select 1 from documents rev where rev.org = ret.org and rev.reverses = ret.id)
-            )
+  )
             else false 
           end returned,
-          coalesce(
-            d.data->>'note',
-            d.data->>'notes',
-            d.data->>'remarks',
-            d.data->>'reference',
-            d.data->>'paperReference',
-            d.data->>'reason'
-          ) as "note"
+  coalesce(
+    d.data ->> 'note',
+    d.data ->> 'notes',
+    d.data ->> 'remarks',
+    d.data ->> 'reference',
+    d.data ->> 'paperReference',
+    d.data ->> 'reason'
+  ) as "note"
         from documents d
         left join "user" u on u.id = d.actor
         left join salesmen s on s.id = d.salesman_id and s.org = d.org
-        left join itc_customers c on (c.id = d.customer_id or c.id::text = d.data->>'customerId') and c.org = d.org
-        left join money_accounts src_acc on src_acc.org = d.org and src_acc.id::text = coalesce(d.data->>'sourceId', d.data->>'sourceAccountId')
-        left join money_accounts dest_acc on dest_acc.org = d.org and dest_acc.id::text = coalesce(d.data->>'destinationId', d.data->>'accountId')
-        left join lateral (
-          select sum(x.amount) applied 
+        left join itc_customers c on(c.id = d.customer_id or c.id:: text = d.data ->> 'customerId') and c.org = d.org
+        left join money_accounts src_acc on src_acc.org = d.org and src_acc.id:: text = coalesce(d.data ->> 'sourceId', d.data ->> 'sourceAccountId')
+        left join money_accounts dest_acc on dest_acc.org = d.org and dest_acc.id:: text = coalesce(d.data ->> 'destinationId', d.data ->> 'accountId')
+        left join lateral(
+    select sum(x.amount) applied 
           from allocations x 
-          join allocation_heads h on h.salesman_id=x.salesman_id and h.generation=x.generation 
-          where x.org=d.org and x.charge_id=d.id
-        ) ap on true 
-        where d.org = ${a.org}
-          and d.business_date between ${from} and ${to}
-        order by d.business_date desc, d.created_at desc
-        limit ${limit} offset ${offset}`,
+          join allocation_heads h on h.salesman_id = x.salesman_id and h.generation = x.generation 
+          where x.org = d.org and x.charge_id = d.id
+  ) ap on true 
+        where d.org = ${ a.org }
+          and d.business_date between ${ from } and ${ to }
+        )
+        )`;
+
+      const [txSum] = await rows<{
+        total_count: string;
+        billed: string;
+        collections: string;
+        outflows: string;
+        transfers: string;
+      }>(
+        db,
+        sql`${ txCte }
+select
+count(*):: text as total_count,
+  coalesce(sum(case when not reversed and type = 'bill' then amount:: numeric when not reversed and type = 'sales_return' then - amount:: numeric else 0 end), 0):: numeric(18, 2):: text as billed,
+    coalesce(sum(case when not reversed and(type in ('receipt_cash', 'receipt_online', 'employee_receipt') or type like 'foods_receipt%' or type like 'sony_receipt%') then amount:: numeric else 0 end), 0):: numeric(18, 2):: text as collections,
+      coalesce(sum(case when not reversed and type in ('expense', 'salary', 'staff', 'given', 'salesman_refund') then amount:: numeric else 0 end), 0):: numeric(18, 2):: text as outflows,
+        coalesce(sum(case when not reversed and type in ('bank_deposit', 'cash_transfer', 'cash_handover') then amount:: numeric else 0 end), 0):: numeric(18, 2):: text as transfers
+        from tx
+        where ${ txWhere } `,
+      );
+      summary = txSum ?? {
+        total_count: "0",
+        billed: "0.00",
+        collections: "0.00",
+        outflows: "0.00",
+        transfers: "0.00",
+      };
+
+      result = await rows(
+        db,
+        sql`${ txCte }
+select * from tx
+        where ${ txWhere }
+        order by date desc, created_at desc
+        limit ${ limit } offset ${ offset } `,
       );
       break;
+    }
     case "outstanding":
       result = await rows(
         db,
-        sql`select s.id,s.code,s.name,coalesce(sum(j.debit-j.credit) filter(where d.business_date<=${to}::date),0)::numeric(18,2)::text signed_balance,greatest(coalesce(sum(j.debit-j.credit) filter(where d.business_date<=${to}::date),0),0)::numeric(18,2)::text due,greatest(-coalesce(sum(j.debit-j.credit) filter(where d.business_date<=${to}::date),0),0)::numeric(18,2)::text advance from salesmen s left join journal j on j.org=s.org and j.account='trade:'||s.id::text left join documents d on d.id=j.document_id where s.org=${a.org} group by s.id order by s.code limit 100 offset ${offset}`,
+        sql`select s.id, s.code, s.name, coalesce(sum(j.debit - j.credit) filter(where d.business_date <= ${ to }:: date), 0):: numeric(18, 2)::text signed_balance, greatest(coalesce(sum(j.debit - j.credit) filter(where d.business_date <= ${ to }:: date), 0), 0):: numeric(18, 2)::text due, greatest(-coalesce(sum(j.debit - j.credit) filter(where d.business_date <= ${ to }:: date), 0), 0):: numeric(18, 2)::text advance from salesmen s left join journal j on j.org = s.org and j.account = 'trade:' || s.id::text left join documents d on d.id = j.document_id where s.org = ${ a.org } group by s.id order by s.code limit 100 offset ${ offset } `,
       );
       break;
     case "products":
       result = await rows(
         db,
-        sql`with movements as (select d.id source_id,d.kind,d.data,d.return_line_id,1::numeric sign from documents d where d.org=${a.org} and d.kind in ('bill','return') and d.business_date between ${from} and ${to} union all select o.id,o.kind,o.data,o.return_line_id,-1::numeric from documents r join lateral(select id,kind,data,return_line_id from documents x where x.id=r.reverses and x.kind in ('bill','return') limit 1)o on true where r.org=${a.org} and r.reverses is not null and r.business_date between ${from} and ${to}), effective as (select l.product_id,l.snapshot,l.quantity*m.sign billed,0::numeric returned from movements m join bill_lines l on l.document_id=m.source_id and l.org=${a.org} where m.kind='bill' union all select l.product_id,l.snapshot,0::numeric,(m.data->>'quantity')::numeric*m.sign from movements m join bill_lines l on l.id=m.return_line_id and l.org=${a.org} where m.kind='return') select product_id,snapshot->>'name' product,snapshot->>'unit' unit,snapshot->>'conversion' conversion,snapshot->>'basis' basis,snapshot->>'rate' rate,sum(billed)::text billed_quantity,sum(returned)::text returned_quantity from effective group by product_id,snapshot->>'name',snapshot->>'unit',snapshot->>'conversion',snapshot->>'basis',snapshot->>'rate' order by product limit 100 offset ${offset}`,
+        sql`with movements as (select d.id source_id, d.kind, d.data, d.return_line_id, 1::numeric sign from documents d where d.org = ${ a.org } and d.kind in ('bill', 'return') and d.business_date between ${ from } and ${ to } union all select o.id, o.kind, o.data, o.return_line_id, -1::numeric from documents r join lateral(select id, kind, data, return_line_id from documents x where x.id = r.reverses and x.kind in ('bill', 'return') limit 1)o on true where r.org = ${ a.org } and r.reverses is not null and r.business_date between ${ from } and ${ to }), effective as (select l.product_id, l.snapshot, l.quantity * m.sign billed, 0::numeric returned from movements m join bill_lines l on l.document_id = m.source_id and l.org = ${ a.org } where m.kind = 'bill' union all select l.product_id, l.snapshot, 0:: numeric, (m.data ->> 'quantity'):: numeric * m.sign from movements m join bill_lines l on l.id = m.return_line_id and l.org = ${ a.org } where m.kind = 'return') select product_id, snapshot ->> 'name' product, snapshot ->> 'unit' unit, snapshot ->> 'conversion' conversion, snapshot ->> 'basis' basis, snapshot ->> 'rate' rate, sum(billed)::text billed_quantity, sum(returned)::text returned_quantity from effective group by product_id, snapshot ->> 'name', snapshot ->> 'unit', snapshot ->> 'conversion', snapshot ->> 'basis', snapshot ->> 'rate' order by product limit 100 offset ${ offset } `,
       );
       break;
     case "collections":
       result = await rows(
         db,
-        sql`select d.id,d.number,d.business_date::text date,d.created_at::text created_at,s.name salesman_name,coalesce(o.kind,d.kind) type,coalesce(o.data->>'method',d.data->>'method',case when coalesce(o.kind,d.kind)='identify' then 'identified bank credit' end) method,case when d.reverses is null then d.amount else -d.amount end::numeric(18,2)::text amount,d.salesman_id,coalesce(o.data->>'accountId',d.data->>'accountId') account_id from documents d left join documents o on o.id=d.reverses and o.org=d.org left join salesmen s on s.id=d.salesman_id and s.org=d.org where d.org=${a.org} and coalesce(o.kind,d.kind) in ('receipt','identify','refund') and coalesce(d.data->>'isHandoverConfirmation', o.data->>'isHandoverConfirmation', 'false') != 'true' and not (coalesce(d.data->>'reference', o.data->>'reference', '') like 'Cash handover confirmed%') and d.business_date between ${from} and ${to} order by d.business_date,d.created_at limit 100 offset ${offset}`,
+        sql`select d.id, d.number, d.business_date::text date, d.created_at::text created_at, s.name salesman_name, coalesce(o.kind, d.kind) type, coalesce(o.data ->> 'method', d.data ->> 'method',case when coalesce(o.kind, d.kind) = 'identify' then 'identified bank credit' end) method,case when d.reverses is null then d.amount else -d.amount end:: numeric(18, 2)::text amount, d.salesman_id, coalesce(o.data ->> 'accountId', d.data ->> 'accountId') account_id from documents d left join documents o on o.id = d.reverses and o.org = d.org left join salesmen s on s.id = d.salesman_id and s.org = d.org where d.org = ${ a.org } and coalesce(o.kind, d.kind) in ('receipt', 'identify', 'refund') and coalesce(d.data ->> 'isHandoverConfirmation', o.data ->> 'isHandoverConfirmation', 'false') != 'true' and not(coalesce(d.data ->> 'reference', o.data ->> 'reference', '') like 'Cash handover confirmed%') and d.business_date between ${ from } and ${ to } order by d.business_date, d.created_at limit 100 offset ${ offset } `,
       );
       break;
     case "expenses":
       result = await rows(
         db,
-        sql`select substring(j.account from 9) category,sum(j.debit-j.credit)::numeric(18,2)::text expense from journal j join documents d on d.id=j.document_id where j.org=${a.org} and j.account like 'expense:%' and d.business_date between ${from} and ${to} group by j.account order by j.account limit 100 offset ${offset}`,
+        sql`select substring(j.account from 9) category, sum(j.debit - j.credit):: numeric(18, 2)::text expense from journal j join documents d on d.id = j.document_id where j.org = ${ a.org } and j.account like 'expense:%' and d.business_date between ${ from } and ${ to } group by j.account order by j.account limit 100 offset ${ offset } `,
       );
       break;
     case "loans":
       result = await rows(
         db,
-        sql`select d.id,d.number,d.data->>'direction' direction,d.data->>'counterparty' counterparty,d.business_date::text date,d.created_at::text created_at,d.amount principal,coalesce(sum(j.debit-j.credit) filter(where x.business_date<=${to}::date),0)::numeric(18,2)::text signed_outstanding from documents d left join journal j on j.org=d.org and j.account=d.data->>'target' left join documents x on x.id=j.document_id where d.org=${a.org} and d.kind='loan' and d.business_date<=${to}::date group by d.id order by d.created_at desc limit 100 offset ${offset}`,
+        sql`select d.id, d.number, d.data ->> 'direction' direction, d.data ->> 'counterparty' counterparty, d.business_date::text date, d.created_at::text created_at, d.amount principal, coalesce(sum(j.debit - j.credit) filter(where x.business_date <= ${ to }:: date), 0):: numeric(18, 2)::text signed_outstanding from documents d left join journal j on j.org = d.org and j.account = d.data ->> 'target' left join documents x on x.id = j.document_id where d.org = ${ a.org } and d.kind = 'loan' and d.business_date <= ${ to }::date group by d.id order by d.created_at desc limit 100 offset ${ offset } `,
       );
       break;
     case "deposits":
       result = await rows(
         db,
-        sql`select d.id,d.number,d.business_date::text date,d.created_at::text created_at,d.amount handed_over,coalesce(sum(j.credit-j.debit) filter(where coalesce(o.kind,x.kind)='deposit_credit' and x.business_date<=${to}::date),0)::numeric(18,2)::text credited,coalesce(sum(j.credit-j.debit) filter(where coalesce(o.kind,x.kind)='deposit_return' and x.business_date<=${to}::date),0)::numeric(18,2)::text returned,coalesce(sum(j.debit-j.credit) filter(where x.business_date<=${to}::date),0)::numeric(18,2)::text in_transit from documents d left join journal j on j.org=d.org and j.account='transit:'||(d.data->>'transitId') left join documents x on x.id=j.document_id left join documents o on o.id=x.reverses where d.org=${a.org} and d.kind='deposit' and d.business_date<=${to}::date group by d.id order by d.created_at desc limit 100 offset ${offset}`,
+        sql`select d.id, d.number, d.business_date::text date, d.created_at::text created_at, d.amount handed_over, coalesce(sum(j.credit - j.debit) filter(where coalesce(o.kind, x.kind) = 'deposit_credit' and x.business_date <= ${ to }:: date), 0):: numeric(18, 2)::text credited, coalesce(sum(j.credit - j.debit) filter(where coalesce(o.kind, x.kind) = 'deposit_return' and x.business_date <= ${ to }:: date), 0):: numeric(18, 2)::text returned, coalesce(sum(j.debit - j.credit) filter(where x.business_date <= ${ to }:: date), 0):: numeric(18, 2)::text in_transit from documents d left join journal j on j.org = d.org and j.account = 'transit:' || (d.data ->> 'transitId') left join documents x on x.id = j.document_id left join documents o on o.id = x.reverses where d.org = ${ a.org } and d.kind = 'deposit' and d.business_date <= ${ to }::date group by d.id order by d.created_at desc limit 100 offset ${ offset } `,
       );
       break;
-    case "closes":
+    case "closes": {
+      const closeSearch = (c.req.query("search") ?? "").trim().slice(0, 200);
+      const closeSearchCond = closeSearch
+        ? sql`and(
+  m.name ilike ${ "%" + closeSearch + "%" }
+            or c.date:: text ilike ${ "%" + closeSearch + "%" }
+            or coalesce(c.reason, '') ilike ${ "%" + closeSearch + "%" }
+            or c.state ilike ${ "%" + closeSearch + "%" }
+            or c.expected:: text ilike ${ "%" + closeSearch + "%" }
+            or c.counted:: text ilike ${ "%" + closeSearch + "%" }
+            or c.difference:: text ilike ${ "%" + closeSearch + "%" }
+)`
+        : sql``;
       result = await rows(
         db,
-        sql`select c.id,c.date::text,c.created_at::text created_at,m.name account,c.expected,c.counted,c.difference,c.reason,c.state from closes c join money_accounts m on m.id=c.account_id and m.org=c.org where c.org=${a.org} and c.date between ${from} and ${to} order by c.date desc,c.created_at desc limit 100 offset ${offset}`,
+        sql`select c.id, c.date:: text, c.created_at::text created_at, m.name account, c.expected, c.counted, c.difference, c.reason, c.state from closes c join money_accounts m on m.id = c.account_id and m.org = c.org where c.org = ${ a.org } and c.date between ${ from } and ${ to } ${ closeSearchCond } order by c.date desc, c.created_at desc limit ${ limit } offset ${ offset } `,
       );
       break;
+    }
     case "reconciliation":
       result = await rows(
         db,
-        sql`select r.id,r.date::text,r.created_at::text created_at,m.name account,r.statement,r.book,r.state,(r.statement-r.book)::numeric(18,2)::text difference,r.matches from reconciliations r join money_accounts m on m.id=r.account_id and m.org=r.org where r.org=${a.org} and r.date between ${from} and ${to} order by r.date desc,r.created_at desc limit 100 offset ${offset}`,
+        sql`select r.id, r.date:: text, r.created_at::text created_at, m.name account, r.statement, r.book, r.state, (r.statement - r.book):: numeric(18, 2)::text difference, r.matches from reconciliations r join money_accounts m on m.id = r.account_id and m.org = r.org where r.org = ${ a.org } and r.date between ${ from } and ${ to } order by r.date desc, r.created_at desc limit 100 offset ${ offset } `,
       );
       break;
     case "claims":
       result = await rows(
         db,
-        sql`select p.id,coalesce(s.name,fs.name,'Foods') salesman,p.actual_date::text reported_date,p.created_at::text created_at,p.amount,p.reference,p.state,p.reason from receipt_claims p left join salesmen s on s.id=p.salesman_id and s.org=p.org left join foods_salesmen fs on fs.id=p.foods_salesman_id and fs.org=p.org where p.org=${a.org} and p.actual_date between ${from} and ${to} order by p.created_at desc limit 100 offset ${offset}`,
+        sql`select p.id, coalesce(s.name, fs.name, 'Foods') salesman, p.actual_date::text reported_date, p.created_at::text created_at, p.amount, p.reference, p.state, p.reason from receipt_claims p left join salesmen s on s.id = p.salesman_id and s.org = p.org left join foods_salesmen fs on fs.id = p.foods_salesman_id and fs.org = p.org where p.org = ${ a.org } and p.actual_date between ${ from } and ${ to } order by p.created_at desc limit 100 offset ${ offset } `,
       );
       break;
     case "ageing":
@@ -3933,81 +4129,82 @@ app.get("/api/v1/reports/:name", async (c) => {
       );
       result = await rows(
         db,
-        sql`with applied as(select x.charge_id,sum(x.amount) amount from allocations x join allocation_heads h on h.salesman_id=x.salesman_id and h.generation=x.generation where x.org=${a.org} group by x.charge_id) select d.id,d.number,case when d.data->>'customerName' is not null and trim(d.data->>'customerName') != '' then s.name || ' / ' || (d.data->>'customerName') else s.name end salesman,d.business_date::text date,d.created_at::text created_at,case when d.kind='opening' then 'Unknown before cutover' else (${to}::date-d.business_date)::text||' days' end age,(d.amount-coalesce(applied.amount,0))::numeric(18,2)::text remaining from documents d join salesmen s on s.id=d.salesman_id and s.org=d.org left join applied on applied.charge_id=d.id where d.org=${a.org} and d.kind in ('bill','opening') and d.business_date<=${to}::date and exists(select 1 from journal j where j.document_id=d.id and j.account='trade:'||s.id::text and j.debit>0) and d.amount>coalesce(applied.amount,0) and not exists(select 1 from documents r where r.reverses=d.id) order by d.business_date,d.created_at limit 100 offset ${offset}`,
+        sql`with applied as (select x.charge_id, sum(x.amount) amount from allocations x join allocation_heads h on h.salesman_id = x.salesman_id and h.generation = x.generation where x.org = ${ a.org } group by x.charge_id) select d.id, d.number,case when d.data ->> 'customerName' is not null and trim(d.data ->> 'customerName') != '' then s.name || ' / ' || (d.data ->> 'customerName') else s.name end salesman, d.business_date::text date, d.created_at::text created_at,case when d.kind = 'opening' then 'Unknown before cutover' else (${ to }:: date - d.business_date):: text || ' days' end age, (d.amount - coalesce(applied.amount, 0)):: numeric(18, 2)::text remaining from documents d join salesmen s on s.id = d.salesman_id and s.org = d.org left join applied on applied.charge_id = d.id where d.org = ${ a.org } and d.kind in ('bill', 'opening') and d.business_date <= ${ to }::date and exists(select 1 from journal j where j.document_id = d.id and j.account = 'trade:' || s.id:: text and j.debit > 0) and d.amount > coalesce(applied.amount, 0) and not exists(select 1 from documents r where r.reverses = d.id) order by d.business_date, d.created_at limit 100 offset ${ offset } `,
       );
       break;
     case "manager_cash":
       result = await rows(
         db,
-        sql`select 
-          d.id,
-          d.number as "no",
-          d.business_date::text as "date",
-          d.created_at::text as "created_at",
-          m.name as "account",
+        sql`select
+d.id,
+  d.number as "no",
+  d.business_date:: text as "date",
+    d.created_at:: text as "created_at",
+      m.name as "account",
           case 
             when j.debit > 0 then 'IN'
             else 'OUT'
-          end as "direction",
+end as "direction",
           case 
-            when d.kind = 'receipt' and (coalesce(d.data->>'isHandoverConfirmation', 'false') = 'true' or (d.data ? 'reference' and d.data->>'reference' like 'Cash handover confirmed%')) then 'cash_handover'
-            when d.kind = 'receipt' and coalesce(d.data->>'method', 'cash') = 'online' then 'receipt_online'
+            when d.kind = 'receipt' and(coalesce(d.data ->> 'isHandoverConfirmation', 'false') = 'true' or(d.data ? 'reference' and d.data ->> 'reference' like 'Cash handover confirmed%')) then 'cash_handover'
+            when d.kind = 'receipt' and coalesce(d.data ->> 'method', 'cash') = 'online' then 'receipt_online'
             when d.kind = 'receipt' then 'receipt_cash'
             when d.kind = 'identify' then 'receipt_online'
-            when d.kind = 'foods_receipt' and (coalesce(d.data->>'method', '') = 'online' or (coalesce((d.data->>'bankAmount')::numeric, 0) > 0 and coalesce((d.data->>'cashAmount')::numeric, 0) = 0)) then 'foods_receipt_online'
-            when d.kind = 'foods_receipt' and (coalesce(d.data->>'method', '') = 'cash' or (coalesce((d.data->>'cashAmount')::numeric, 0) > 0 and coalesce((d.data->>'bankAmount')::numeric, 0) = 0)) then 'foods_receipt_cash'
+            when d.kind = 'foods_receipt' and(coalesce(d.data ->> 'method', '') = 'online' or(coalesce((d.data ->> 'bankAmount'):: numeric, 0) > 0 and coalesce((d.data ->> 'cashAmount'):: numeric, 0) = 0)) then 'foods_receipt_online'
+            when d.kind = 'foods_receipt' and(coalesce(d.data ->> 'method', '') = 'cash' or(coalesce((d.data ->> 'cashAmount'):: numeric, 0) > 0 and coalesce((d.data ->> 'bankAmount'):: numeric, 0) = 0)) then 'foods_receipt_cash'
             when d.kind = 'foods_receipt' then 'foods_receipt'
-            when d.kind = 'sony_receipt' and (coalesce(d.data->>'method', '') = 'online' or (coalesce((d.data->>'bankAmount')::numeric, 0) > 0 and coalesce((d.data->>'cashAmount')::numeric, 0) = 0)) then 'sony_receipt_online'
-            when d.kind = 'sony_receipt' and (coalesce(d.data->>'method', '') = 'cash' or (coalesce((d.data->>'cashAmount')::numeric, 0) > 0 and coalesce((d.data->>'bankAmount')::numeric, 0) = 0)) then 'sony_receipt_cash'
+            when d.kind = 'sony_receipt' and(coalesce(d.data ->> 'method', '') = 'online' or(coalesce((d.data ->> 'bankAmount'):: numeric, 0) > 0 and coalesce((d.data ->> 'cashAmount'):: numeric, 0) = 0)) then 'sony_receipt_online'
+            when d.kind = 'sony_receipt' and(coalesce(d.data ->> 'method', '') = 'cash' or(coalesce((d.data ->> 'cashAmount'):: numeric, 0) > 0 and coalesce((d.data ->> 'bankAmount'):: numeric, 0) = 0)) then 'sony_receipt_cash'
             when d.kind = 'sony_receipt' then 'sony_receipt'
             when d.kind = 'employee_receipt' then 'employee_receipt'
             when d.kind = 'deposit' then 'bank_deposit'
             when d.kind = 'transfer' then 'cash_transfer'
             when d.kind = 'expense' then 'expense'
             when d.kind = 'salary' then 'salary'
-            when d.kind = 'loan' then coalesce(d.data->>'direction', 'loan')
+            when d.kind = 'loan' then coalesce(d.data ->> 'direction', 'loan')
             when d.kind = 'return' then 'sales_return'
             when d.kind = 'refund' then 'salesman_refund'
-            when d.kind = 'owner' then coalesce(d.data->>'classification', 'owner')
+            when d.kind = 'owner' then coalesce(d.data ->> 'classification', 'owner')
             when d.kind = 'reversal' then 'reversal'
             else d.kind
-          end as "type",
+end as "type",
           case 
-            when d.kind in ('receipt', 'identify') and (coalesce(d.data->>'isHandoverConfirmation', 'false') = 'true' or (d.data ? 'reference' and d.data->>'reference' like 'Cash handover confirmed%')) then coalesce(s.name, d.data->>'salesmanName', 'Salesman') || ' (Cash Handover)'
-            when d.kind in ('receipt', 'identify') then coalesce(s.name, d.data->>'salesmanName', '—')
-            when d.kind = 'foods_receipt' then coalesce(d.data->>'foodsSalesman', 'Foods')
-            when d.kind = 'sony_receipt' then coalesce('Sony (' || (d.data->>'area') || ')', 'Sony Collection')
-            when d.kind = 'employee_receipt' then coalesce(d.data->>'employeeName', d.data->>'payee', 'Staff')
-            when d.kind = 'expense' then coalesce(d.data->>'category', d.data->>'payee', 'Operating expense')
-            when d.kind = 'salary' then coalesce(d.data->>'payee', d.data->>'employeeName', 'Staff')
+            when d.kind in ('receipt', 'identify') and(coalesce(d.data ->> 'isHandoverConfirmation', 'false') = 'true' or(d.data ? 'reference' and d.data ->> 'reference' like 'Cash handover confirmed%')) then coalesce(s.name, d.data ->> 'salesmanName', 'Salesman') || ' (Cash Handover)'
+            when d.kind in ('receipt', 'identify') then coalesce(s.name, d.data ->> 'salesmanName', '—')
+            when d.kind = 'foods_receipt' then coalesce(d.data ->> 'foodsSalesman', 'Foods')
+            when d.kind = 'sony_receipt' then coalesce('Sony (' || (d.data ->> 'area') || ')', 'Sony Collection')
+            when d.kind = 'employee_receipt' then coalesce(d.data ->> 'employeeName', d.data ->> 'payee', 'Staff')
+            when d.kind = 'expense' then coalesce(d.data ->> 'category', d.data ->> 'payee', 'Operating expense')
+            when d.kind = 'salary' then coalesce(d.data ->> 'payee', d.data ->> 'employeeName', 'Staff')
             when d.kind = 'deposit' then coalesce(dest_m.name, 'Bank deposit')
             when d.kind = 'transfer' and j.debit > 0 then coalesce(src_m.name, 'Other cash/bank')
             when d.kind = 'transfer' and j.credit > 0 then coalesce(dest_m.name, 'Other cash/bank')
-            when d.kind = 'loan' then coalesce(d.data->>'counterparty', '—')
+            when d.kind = 'loan' then coalesce(d.data ->> 'counterparty', '—')
             when d.kind = 'refund' then coalesce(s.name, 'Salesman')
             when d.kind = 'owner' then 'Owner'
             when d.kind = 'reversal' then coalesce(s.name, 'Reversal')
-            else coalesce(s.name, d.data->>'category', d.data->>'payee', '—')
-          end as "party_or_category",
-          j.debit::numeric(18,2)::text as "inflow",
-          j.credit::numeric(18,2)::text as "outflow",
-          coalesce(d.data->>'reference', d.data->>'note', d.data->>'managerNote', '—') as "note"
+            else coalesce(s.name, d.data ->> 'category', d.data ->> 'payee', '—')
+end as "party_or_category",
+  j.debit:: numeric(18, 2):: text as "inflow",
+    j.credit:: numeric(18, 2):: text as "outflow",
+      coalesce(d.data ->> 'reference', d.data ->> 'note', d.data ->> 'managerNote', '—') as "note"
         from journal j
         join documents d on d.id = j.document_id
         join money_accounts m on j.account = 'money:' || m.id::text and m.org = j.org
         left join salesmen s on s.id = d.salesman_id and s.org = d.org
-        left join money_accounts src_m on src_m.id::text = (d.data->>'sourceId') and src_m.org = d.org
-        left join money_accounts dest_m on dest_m.id::text = (d.data->>'destinationId') and dest_m.org = d.org
-        where j.org = ${a.org}
-          and (${accountId ? sql`m.id = ${accountId}` : sql`(m.name = 'Demo manager cash' or m.type = 'cash')`})
-          and (j.debit > 0 or j.credit > 0)
-          and d.business_date between ${from} and ${to}
+        left join money_accounts src_m on src_m.id:: text = (d.data ->> 'sourceId') and src_m.org = d.org
+        left join money_accounts dest_m on dest_m.id:: text = (d.data ->> 'destinationId') and dest_m.org = d.org
+        where j.org = ${ a.org }
+and(${ accountId? sql`m.id = ${accountId}` : sql`(m.name = 'Demo manager cash' or m.type = 'cash')`})
+and(j.debit > 0 or j.credit > 0)
+          and d.business_date between ${ from } and ${ to }
         order by d.business_date desc, d.created_at desc
-        limit 100 offset ${offset}`,
+        limit 100 offset ${ offset } `,
       );
       break;
     case "online_verification": {
       const statusFilter = c.req.query("status") ?? "pending";
+      const searchQ = (c.req.query("search") ?? "").trim().slice(0, 200);
       const statusCond =
         statusFilter === "pending"
           ? sql`and coalesce(o_rec.rechecked, false) != true`
@@ -4015,67 +4212,137 @@ app.get("/api/v1/reports/:name", async (c) => {
             ? sql`and o_rec.rechecked = true`
             : sql``;
       const accountCond = accountId
-        ? sql`and (coalesce(d.data->>'accountId', d.data->>'bankAccountId') = ${accountId} or m.id = ${accountId}::uuid or m2.id = ${accountId}::uuid)`
+        ? sql`and(coalesce(d.data ->> 'accountId', d.data ->> 'bankAccountId') = ${ accountId } or m.id = ${ accountId }:: uuid or m2.id = ${ accountId }:: uuid)`
         : sql``;
+      const searchCond = searchQ
+        ? sql`and(
+  d.number ilike ${ "%" + searchQ + "%" }
+            or coalesce(s.name, '') ilike ${ "%" + searchQ + "%" }
+            or coalesce(m.name, m2.name, d.data ->> 'accountName', d.data ->> 'bankAccountName', '') ilike ${ "%" + searchQ + "%" }
+            or coalesce(d.data ->> 'customerName', '') ilike ${ "%" + searchQ + "%" }
+            or coalesce(d.data ->> 'foodsSalesman', '') ilike ${ "%" + searchQ + "%" }
+            or coalesce(d.data ->> 'area', '') ilike ${ "%" + searchQ + "%" }
+            or coalesce(d.data ->> 'billNo', '') ilike ${ "%" + searchQ + "%" }
+            or coalesce(d.data ->> 'note', d.data ->> 'notes', d.data ->> 'reference', d.data ->> 'remarks', '') ilike ${ "%" + searchQ + "%" }
+            or(
+              case
+    when d.kind in ('foods_receipt', 'sony_receipt') and coalesce((d.data ->> 'bankAmount'):: numeric, 0) > 0
+                  then(d.data ->> 'bankAmount'):: numeric(18, 2):: text
+                else d.amount:: numeric(18, 2):: text
+              end
+  ) ilike ${ "%" + searchQ + "%" }
+)`
+        : sql``;
+
+      const [sumRow] = await rows<{
+        pending_count: string;
+        pending_total: string;
+        rechecked_count: string;
+        rechecked_total: string;
+        all_count: string;
+      }>(
+        db,
+        sql`select
+count(*) filter(where coalesce(o_rec.rechecked, false) != true):: text as "pending_count",
+  coalesce(sum(
+            case
+    when d.kind in ('foods_receipt', 'sony_receipt') and coalesce((d.data ->> 'bankAmount'):: numeric, 0) > 0
+                then(d.data ->> 'bankAmount'):: numeric
+              else d.amount
+            end
+  ) filter(where coalesce(o_rec.rechecked, false) != true), 0):: numeric(18, 2):: text as "pending_total",
+    count(*) filter(where o_rec.rechecked = true):: text as "rechecked_count",
+      coalesce(sum(
+            case
+        when d.kind in ('foods_receipt', 'sony_receipt') and coalesce((d.data ->> 'bankAmount'):: numeric, 0) > 0
+                then(d.data ->> 'bankAmount'):: numeric
+              else d.amount
+            end
+      ) filter(where o_rec.rechecked = true), 0):: numeric(18, 2):: text as "rechecked_total",
+        count(*):: text as "all_count"
+        from documents d
+        left join salesmen s on s.id = d.salesman_id and s.org = d.org
+        left join money_accounts m on m.id = nullif(d.data ->> 'accountId', '')::uuid and m.org = d.org
+        left join money_accounts m2 on m2.id = nullif(d.data ->> 'bankAccountId', '')::uuid and m2.org = d.org
+        left join online_rechecks o_rec on o_rec.document_id = d.id and o_rec.org = d.org
+        where d.org = ${ a.org }
+and(
+  (d.kind = 'receipt' and coalesce(d.data ->> 'method', 'cash') = 'online' and coalesce(d.data ->> 'isHandoverConfirmation', 'false') != 'true' and not(coalesce(d.data ->> 'reference', '') like 'Cash handover confirmed%'))
+            or d.kind = 'identify'
+or(d.kind = 'foods_receipt' and(coalesce(d.data ->> 'method', '') = 'online' or coalesce((d.data ->> 'bankAmount'):: numeric, 0) > 0))
+or(d.kind = 'sony_receipt' and(coalesce(d.data ->> 'method', '') = 'online' or coalesce((d.data ->> 'bankAmount'):: numeric, 0) > 0))
+          )
+          and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id)
+          and d.business_date between ${ from } and ${ to }
+          ${ accountCond } `,
+      );
+      summary = sumRow ?? {
+        pending_count: "0",
+        pending_total: "0.00",
+        rechecked_count: "0",
+        rechecked_total: "0.00",
+        all_count: "0",
+      };
 
       result = await rows(
         db,
-        sql`select 
-          d.id,
-          d.number as "receipt_id",
-          d.business_date::text as "date",
-          d.created_at::text as "created_at",
+        sql`select
+d.id,
+  d.number as "receipt_id",
+  d.business_date:: text as "date",
+    d.created_at:: text as "created_at",
           case 
-            when d.kind in ('foods_receipt', 'sony_receipt') and coalesce((d.data->>'bankAmount')::numeric, 0) > 0 
-              then (d.data->>'bankAmount')::numeric(18,2)::text 
-            else d.amount::numeric(18,2)::text 
-          end as "amount",
+            when d.kind in ('foods_receipt', 'sony_receipt') and coalesce((d.data ->> 'bankAmount'):: numeric, 0) > 0
+then(d.data ->> 'bankAmount'):: numeric(18, 2):: text 
+            else d.amount:: numeric(18, 2):: text
+end as "amount",
           case 
-            when d.kind = 'receipt' and (s.name ilike '%mudhasir%' or s.name ilike '%mubashir%' or coalesce(s.details->>'routeType', '') = 'direct') then 'Direct Cigarette'
+            when d.kind = 'receipt' and(s.name ilike '%mudhasir%' or s.name ilike '%mubashir%' or coalesce(s.details ->> 'routeType', '') = 'direct') then 'Direct Cigarette'
             when d.kind = 'receipt' then 'Salesman Route'
             when d.kind = 'identify' then 'Direct Bank Credit'
             when d.kind = 'foods_receipt' then 'Foods Collection'
             when d.kind = 'sony_receipt' then 'Sony Collection'
             else 'Online Receipt'
-          end as "stream",
+end as "stream",
           case 
-            when d.kind = 'receipt' and coalesce(d.data->>'customerName', '') != '' then coalesce(s.name, 'Direct') || ' • ' || (d.data->>'customerName')
-            when d.kind = 'receipt' then coalesce(s.name, d.data->>'salesmanName', 'Salesman Receipt')
+            when d.kind = 'receipt' and coalesce(d.data ->> 'customerName', '') != '' then coalesce(s.name, 'Direct') || ' • ' || (d.data ->> 'customerName')
+            when d.kind = 'receipt' then coalesce(s.name, d.data ->> 'salesmanName', 'Salesman Receipt')
             when d.kind = 'identify' then coalesce(s.name, 'Direct Bank Credit')
-            when d.kind = 'foods_receipt' then coalesce(d.data->>'foodsSalesman', 'Foods') || case when d.data->>'billNo' is not null and d.data->>'billNo' != '' then ' • Bill #' || (d.data->>'billNo') else '' end
-            when d.kind = 'sony_receipt' then coalesce('Sony (' || (d.data->>'area') || ')', 'Sony Collection')
+            when d.kind = 'foods_receipt' then coalesce(d.data ->> 'foodsSalesman', 'Foods') || case when d.data ->> 'billNo' is not null and d.data ->> 'billNo' != '' then ' • Bill #' || (d.data ->> 'billNo') else '' end
+            when d.kind = 'sony_receipt' then coalesce('Sony (' || (d.data ->> 'area') || ')', 'Sony Collection')
             else coalesce(s.name, d.kind)
-          end as "from_detail",
-          coalesce(m.name, m2.name, d.data->>'accountName', d.data->>'bankAccountName', 'Receiving bank') as "account_name",
-          coalesce(
-            d.data->>'note',
-            d.data->>'notes',
-            d.data->>'reference',
-            d.data->>'remarks',
-            ''
-          ) as "note",
-          coalesce(o_rec.rechecked, false) as "rechecked",
-          o_rec.rechecked_at::text as "rechecked_at",
-          o_rec.rechecked_by as "rechecked_by"
+end as "from_detail",
+  coalesce(m.name, m2.name, d.data ->> 'accountName', d.data ->> 'bankAccountName', 'Receiving bank') as "account_name",
+  coalesce(
+    d.data ->> 'note',
+    d.data ->> 'notes',
+    d.data ->> 'reference',
+    d.data ->> 'remarks',
+    ''
+  ) as "note",
+  coalesce(o_rec.rechecked, false) as "rechecked",
+  o_rec.rechecked_at:: text as "rechecked_at",
+    o_rec.rechecked_by as "rechecked_by"
         from documents d
         left join "user" u on u.id = d.actor
         left join salesmen s on s.id = d.salesman_id and s.org = d.org
-        left join money_accounts m on m.id = nullif(d.data->>'accountId', '')::uuid and m.org = d.org
-        left join money_accounts m2 on m2.id = nullif(d.data->>'bankAccountId', '')::uuid and m2.org = d.org
+        left join money_accounts m on m.id = nullif(d.data ->> 'accountId', '')::uuid and m.org = d.org
+        left join money_accounts m2 on m2.id = nullif(d.data ->> 'bankAccountId', '')::uuid and m2.org = d.org
         left join online_rechecks o_rec on o_rec.document_id = d.id and o_rec.org = d.org
-        where d.org = ${a.org}
-          and (
-            (d.kind = 'receipt' and coalesce(d.data->>'method', 'cash') = 'online' and coalesce(d.data->>'isHandoverConfirmation', 'false') != 'true' and not (coalesce(d.data->>'reference', '') like 'Cash handover confirmed%'))
+        where d.org = ${ a.org }
+and(
+  (d.kind = 'receipt' and coalesce(d.data ->> 'method', 'cash') = 'online' and coalesce(d.data ->> 'isHandoverConfirmation', 'false') != 'true' and not(coalesce(d.data ->> 'reference', '') like 'Cash handover confirmed%'))
             or d.kind = 'identify'
-            or (d.kind = 'foods_receipt' and (coalesce(d.data->>'method', '') = 'online' or coalesce((d.data->>'bankAmount')::numeric, 0) > 0))
-            or (d.kind = 'sony_receipt' and (coalesce(d.data->>'method', '') = 'online' or coalesce((d.data->>'bankAmount')::numeric, 0) > 0))
+or(d.kind = 'foods_receipt' and(coalesce(d.data ->> 'method', '') = 'online' or coalesce((d.data ->> 'bankAmount'):: numeric, 0) > 0))
+or(d.kind = 'sony_receipt' and(coalesce(d.data ->> 'method', '') = 'online' or coalesce((d.data ->> 'bankAmount'):: numeric, 0) > 0))
           )
           and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id)
-          and d.business_date between ${from} and ${to}
-          ${statusCond}
-          ${accountCond}
+          and d.business_date between ${ from } and ${ to }
+          ${ statusCond }
+          ${ accountCond }
+          ${ searchCond }
         order by d.business_date desc, d.created_at desc
-        limit ${limit} offset ${offset}`,
+        limit ${ limit } offset ${ offset } `,
       );
       break;
     }
@@ -4093,7 +4360,7 @@ app.get("/api/v1/reports/:name", async (c) => {
     c.header("Content-Type", "text/csv; charset=utf-8");
     c.header(
       "Content-Disposition",
-      `attachment; filename="${name}-${from}-${to}.csv"`,
+      `attachment; filename = "${name}-${from}-${to}.csv"`,
     );
     return c.body(
       "\uFEFF" +
@@ -4109,7 +4376,7 @@ app.get("/api/v1/reports/:name", async (c) => {
         .join("\r\n"),
     );
   }
-  return c.json({ name, from, to, offset, rows: result, limit: 100 });
+  return c.json({ name, from, to, offset, rows: result, limit: 100, ...(summary ? { summary } : {}) });
 });
 app.get("/api/v1/books/:id", async (c) =>
   db.transaction(async (t) => {
@@ -4123,17 +4390,17 @@ app.get("/api/v1/books/:id", async (c) =>
       offset = page(c.req.query("offset"));
     const [m] = await rows(
       t,
-      sql`select * from money_accounts where org=${a.org} and id=${accountId}`,
+      sql`select * from money_accounts where org = ${ a.org } and id = ${ accountId } `,
     );
     ensure(m, "Account not found", "NOT_FOUND", 404);
     ensure(from <= to, "Invalid date range");
     const [opening] = await rows<{ amount: string }>(
       t,
-      sql`select coalesce(sum(j.debit-j.credit),0)::numeric(18,2)::text amount from journal j join documents d on d.id=j.document_id where j.org=${a.org} and j.account=${"money:" + accountId} and d.business_date<${from}`,
+      sql`select coalesce(sum(j.debit - j.credit), 0):: numeric(18, 2)::text amount from journal j join documents d on d.id = j.document_id where j.org = ${ a.org } and j.account = ${ "money:" + accountId } and d.business_date < ${ from } `,
     );
     const entries = await rows(
       t,
-      sql`with grouped as(select d.id,d.number,d.kind,d.business_date::text date,d.created_at,sum(j.debit) inflow,sum(j.credit) outflow from documents d join journal j on j.document_id=d.id where j.org=${a.org} and j.account=${"money:" + accountId} and d.business_date between ${from} and ${to} group by d.id) select id,number,kind,date,created_at::text created_at,inflow::numeric(18,2)::text,outflow::numeric(18,2)::text,(${opening.amount}::numeric+sum(inflow-outflow) over(order by date,created_at,id))::numeric(18,2)::text balance from grouped order by date,created_at,id limit 100 offset ${offset}`,
+      sql`with grouped as (select d.id, d.number, d.kind, d.business_date::text date, d.created_at, sum(j.debit) inflow, sum(j.credit) outflow from documents d join journal j on j.document_id = d.id where j.org = ${ a.org } and j.account = ${ "money:" + accountId } and d.business_date between ${ from } and ${ to } group by d.id) select id, number, kind, date, created_at::text created_at, inflow:: numeric(18, 2):: text, outflow:: numeric(18, 2):: text, (${ opening.amount }:: numeric + sum(inflow - outflow) over(order by date, created_at, id)):: numeric(18, 2)::text balance from grouped order by date, created_at, id limit 100 offset ${ offset } `,
     );
     return c.json({
       account: m,
@@ -4193,7 +4460,7 @@ app.patch("/api/v1/business", async (c) => {
         documentPrefix?: string;
         documentStart?: string;
       };
-    }>(t, sql`select setup from organizations where id=${a.org}`);
+    }>(t, sql`select setup from organizations where id = ${ a.org } `);
     if (existing.setup.documentBase) {
       ensure(
         p.documentPrefix === (existing.setup.documentPrefix ?? "") &&
@@ -4202,7 +4469,7 @@ app.patch("/api/v1/business", async (c) => {
       );
     }
     await t.execute(
-      sql`update organizations set name=${p.name},setup=setup||${JSON.stringify({ ...p, liveApproved: false })}::jsonb where id=${a.org}`,
+      sql`update organizations set name = ${ p.name }, setup = setup || ${ JSON.stringify({ ...p, liveApproved: false }) }::jsonb where id = ${ a.org } `,
     );
     await auditEvent(t, a, "business_setup", a.org, p);
   });
@@ -4215,7 +4482,7 @@ app.post("/api/v1/business/approve-live", async (c) => {
     await lock(t, a.org);
     const [o] = await rows<{ mode: string; setup: { readiness: unknown } }>(
       t,
-      sql`select mode,setup from organizations where id=${a.org}`,
+      sql`select mode, setup from organizations where id = ${ a.org } `,
     );
     ensure(
       o.mode === "live",
@@ -4228,19 +4495,19 @@ app.post("/api/v1/business/approve-live", async (c) => {
     );
     const [count] = await rows<{ n: string }>(
       t,
-      sql`select count(*)::text n from money_accounts where org=${a.org} and active and type='cash'`,
+      sql`select count(*)::text n from money_accounts where org = ${ a.org } and active and type = 'cash'`,
     );
     ensure(count.n !== "0", "Configure physical cash custody");
     const invalid = await rows(
       t,
-      sql`select p.id from products p left join lateral(select confirmed from product_configurations x where x.org=p.org and x.product_id=p.id and x.effective_date<=${businessDate()} order by x.effective_date desc,x.created_at desc limit 1)c on true where p.org=${a.org} and p.active and c.confirmed is distinct from true`,
+      sql`select p.id from products p left join lateral(select confirmed from product_configurations x where x.org = p.org and x.product_id = p.id and x.effective_date <= ${ businessDate() } order by x.effective_date desc, x.created_at desc limit 1)c on true where p.org = ${ a.org } and p.active and c.confirmed is distinct from true`,
     );
     ensure(
       !invalid.length,
       "Confirm each active product unit, conversion and rate",
     );
     await t.execute(
-      sql`update organizations set setup=jsonb_set(setup,'{liveApproved}','true') where id=${a.org}`,
+      sql`update organizations set setup = jsonb_set(setup, '{liveApproved}', 'true') where id = ${ a.org } `,
     );
     await auditEvent(t, a, "live_setup_approval", a.org, { checks });
   });
@@ -4252,7 +4519,7 @@ app.get("/api/v1/members", async (c) => {
   return c.json(
     await rows(
       db,
-      sql`select m.id,m.user_id,m.role,m.active,m.capabilities,u.name,u.email from members m join "user" u on u.id=m.user_id where m.org=${a.org} order by m.role,u.name`,
+      sql`select m.id, m.user_id, m.role, m.active, m.capabilities, u.name, u.email from members m join "user" u on u.id = m.user_id where m.org = ${ a.org } order by m.role, u.name`,
     ),
   );
 });
@@ -4274,7 +4541,7 @@ app.post("/api/v1/members", async (c) => {
   await db.transaction(async (t) => {
     await lock(t, a.org);
     await t.execute(
-      sql`insert into members(org,user_id,role) values(${a.org},${created.user.id},${p.role})`,
+      sql`insert into members(org, user_id, role) values(${ a.org }, ${ created.user.id }, ${ p.role })`,
     );
     await auditEvent(t, a, "member_created", created.user.id, {
       email: p.email,
@@ -4300,13 +4567,13 @@ app.post("/api/v1/members/:id/reset-password", async (c) => {
     await lock(t, a.org);
     const [member] = await rows(
       t,
-      sql`select id from members where org=${a.org} and user_id=${userId}`,
+      sql`select id from members where org = ${ a.org } and user_id = ${ userId } `,
     );
     ensure(member, "Member not found", "NOT_FOUND", 404);
     await t.execute(
-      sql`update account set password=${hash} where "userId"=${userId} and "providerId"='credential'`,
+      sql`update account set password = ${ hash } where "userId" = ${ userId } and "providerId" = 'credential'`,
     );
-    await t.execute(sql`delete from session where "userId"=${userId}`);
+    await t.execute(sql`delete from session where "userId" = ${ userId } `);
     await auditEvent(t, a, "password_reset", userId, { reason: p.reason });
   });
   return c.json({ id: userId, sessionsRevoked: true });
@@ -4341,17 +4608,17 @@ app.get("/api/v1/portability-export", async (c) => {
     data[table] = await rows(
       db,
       table === "organizations"
-        ? sql`select * from organizations where id=${a.org}`
-        : sql`select * from ${sql.identifier(table)} where org=${a.org}`,
+        ? sql`select * from organizations where id = ${ a.org } `
+        : sql`select * from ${ sql.identifier(table) } where org = ${ a.org } `,
     );
   }
   data.members = await rows(
     db,
-    sql`select m.user_id,m.role,m.active,m.capabilities,u.name,u.email from members m join "user" u on u.id=m.user_id where m.org=${a.org}`,
+    sql`select m.user_id, m.role, m.active, m.capabilities, u.name, u.email from members m join "user" u on u.id = m.user_id where m.org = ${ a.org } `,
   );
   data.attachments = await rows(
     db,
-    sql`select id,document_id,mime,size,hash,created_at from attachments where org=${a.org}`,
+    sql`select id, document_id, mime, size, hash, created_at from attachments where org = ${ a.org } `,
   );
   await db.transaction((t) =>
     auditEvent(t, a, "portability_export", a.org, {}),
@@ -4394,7 +4661,7 @@ app.post("/api/v1/opening-import/preview", async (c) => {
             : "money_accounts";
       const [target] = await rows(
         db,
-        sql`select id from ${sql.identifier(table)} where org=${a.org} and id=${r.targetId}`,
+        sql`select id from ${ sql.identifier(table) } where org = ${ a.org } and id = ${ r.targetId } `,
       );
       if (!target)
         errors.push({
@@ -4404,7 +4671,7 @@ app.post("/api/v1/opening-import/preview", async (c) => {
     }
     const [existing] = await rows(
       db,
-      sql`select id from documents where org=${a.org} and (data->>'targetId'=${r.targetId} or (data->>'batchId'=${p.batchId} and data->>'rowId'=${r.rowId})) and kind in ('opening','loan') and not exists(select 1 from documents rev where rev.org=${a.org} and rev.reverses=documents.id)`,
+      sql`select id from documents where org = ${ a.org } and(data ->> 'targetId'=${ r.targetId } or(data ->> 'batchId'=${ p.batchId } and data ->> 'rowId'=${ r.rowId })) and kind in ('opening', 'loan') and not exists(select 1 from documents rev where rev.org = ${ a.org } and rev.reverses = documents.id)`,
     );
     if (existing)
       errors.push({
@@ -4423,33 +4690,46 @@ app.post("/api/v1/opening-import/preview", async (c) => {
 });
 app.patch("/api/v1/salesmen/:id", async (c) => {
   const a = c.get("actor");
-  owner(a);
+  ownerOrManager(a);
   const salesmanId = id.parse(c.req.param("id"));
   const rawBody = await c.req.json();
   const p = salesmanSchema
     .pick({ name: true, creditLimit: true, details: true, active: true })
-    .extend({ phone: z.string().optional() })
+    .extend({ phone: z.string().nullable().optional() })
     .parse(rawBody);
-  const normalizedPhone = p.phone !== undefined ? cleanIndianPhone(p.phone) : undefined;
+  let normalizedPhone: string | null | undefined = undefined;
+  if (p.phone !== undefined) {
+    if (p.phone === null || p.phone.trim() === "") {
+      normalizedPhone = null;
+    } else {
+      normalizedPhone = cleanIndianPhone(p.phone);
+      ensure(normalizedPhone, "Invalid Indian mobile number. Please enter a 10-digit mobile number.", "VALIDATION");
+    }
+  }
   await db.transaction(async (t) => {
     await lock(t, a.org);
     const [before] = await rows(
       t,
-      sql`select * from salesmen where org=${a.org} and id=${salesmanId}`,
+      sql`select * from salesmen where org = ${ a.org } and id = ${ salesmanId } `,
     );
     ensure(before, "Salesman not found", "NOT_FOUND", 404);
+    if (a.role !== "owner") {
+      const prevLimit = before.credit_limit !== null && before.credit_limit !== undefined ? D(String(before.credit_limit)).toFixed(2) : null;
+      const nextLimit = p.creditLimit !== null && p.creditLimit !== undefined ? D(String(p.creditLimit)).toFixed(2) : null;
+      ensure(prevLimit === nextLimit, "Only owner sets credit limits", "FORBIDDEN", 403);
+    }
     await t.execute(
-      sql`update salesmen set name=${p.name},active=${p.active},credit_limit=${p.creditLimit},details=${JSON.stringify(p.details)}::jsonb where org=${a.org} and id=${salesmanId}`,
+      sql`update salesmen set name = ${ p.name }, active = ${ p.active }, credit_limit = ${ p.creditLimit }, details = ${ JSON.stringify(p.details) }::jsonb where org = ${ a.org } and id = ${ salesmanId } `,
     );
     // Cascade to typed columns on salesmen
     await t.execute(
       sql`update salesmen set
-        itc_id = ${(p.details as Record<string, string>)?.itc_id ?? null},
-        beat_code = ${(p.details as Record<string, string>)?.beat_code ?? null},
-        beat_name = ${(p.details as Record<string, string>)?.beat_name ?? null},
-        route = ${(p.details as Record<string, string>)?.route ?? null}
-        ${normalizedPhone !== undefined ? sql`, phone = ${normalizedPhone}` : sql``}
-        where org=${a.org} and id=${salesmanId}`,
+itc_id = ${ (p.details as Record<string, string>)?.itc_id ?? null },
+beat_code = ${ (p.details as Record<string, string>)?.beat_code ?? null },
+beat_name = ${ (p.details as Record<string, string>)?.beat_name ?? null },
+route = ${ (p.details as Record<string, string>)?.route ?? null }
+        ${ normalizedPhone !== undefined ? sql`, phone = ${normalizedPhone}` : sql`` }
+        where org = ${ a.org } and id = ${ salesmanId } `,
     );
     // Cascade salesman name/itc changes to itc_customers (only cascade beat if non-empty and not wholesale)
     const newBeatCode = ((p.details as Record<string, string>)?.beat_code ?? "").trim();
@@ -4459,18 +4739,18 @@ app.patch("/api/v1/salesmen/:id", async (c) => {
     if (newBeatCode && route !== "Wholesale") {
       await t.execute(
         sql`update itc_customers set
-          salesman_name = ${p.name},
-          salesman_itc_id = coalesce(nullif(${itcId}, ''), salesman_itc_id),
-          beat_code = ${newBeatCode},
-          beat_name = ${newBeatName}
-          where salesman_id = ${salesmanId} and org = ${a.org}`,
+salesman_name = ${ p.name },
+salesman_itc_id = coalesce(nullif(${ itcId }, ''), salesman_itc_id),
+  beat_code = ${ newBeatCode },
+beat_name = ${ newBeatName }
+          where salesman_id = ${ salesmanId } and org = ${ a.org } `,
       );
     } else {
       await t.execute(
         sql`update itc_customers set
-          salesman_name = ${p.name},
-          salesman_itc_id = coalesce(nullif(${itcId}, ''), salesman_itc_id)
-          where salesman_id = ${salesmanId} and org = ${a.org}`,
+salesman_name = ${ p.name },
+salesman_itc_id = coalesce(nullif(${ itcId }, ''), salesman_itc_id)
+          where salesman_id = ${ salesmanId } and org = ${ a.org } `,
       );
     }
     await auditEvent(t, a, "salesman_policy", salesmanId, {
@@ -4494,10 +4774,10 @@ app.patch("/api/v1/salesmen/:id/phone", async (c) => {
   const normalized = cleanIndianPhone(phone);
   ensure(normalized, "Invalid Indian mobile number. Please enter a 10-digit mobile number.", "VALIDATION");
   const raw10 = normalized.startsWith("91") && normalized.length === 12 ? normalized.slice(2) : normalized;
-  await db.execute(sql`update salesmen set 
-    phone=${normalized},
-    details=jsonb_set(coalesce(details, '{}'::jsonb), '{phone}', ${JSON.stringify(raw10)}::jsonb)
-    where org=${a.org} and id=${salesmanId}`);
+  await db.execute(sql`update salesmen set
+phone = ${ normalized },
+details = jsonb_set(coalesce(details, '{}':: jsonb), '{phone}', ${ JSON.stringify(raw10) }:: jsonb)
+    where org = ${ a.org } and id = ${ salesmanId } `);
   return c.json({ id: salesmanId, phone: normalized });
 });
 
@@ -4509,14 +4789,14 @@ app.patch("/api/v1/employees/:id/phone", async (c) => {
   const { phone } = z.object({ phone: z.string().min(1) }).parse(await c.req.json());
   const normalized = cleanIndianPhone(phone);
   ensure(normalized, "Invalid Indian mobile number. Please enter a 10-digit mobile number.", "VALIDATION");
-  await db.execute(sql`update employees set phone=${normalized} where org=${a.org} and id=${eid}`);
+  await db.execute(sql`update employees set phone = ${ normalized } where org = ${ a.org } and id = ${ eid } `);
   return c.json({ id: eid, phone: normalized });
 });
 
 // ---- EMPLOYEES CRUD ----
 app.get("/api/v1/employees", async (c) => {
   const a = c.get("actor");
-  const list = await rows(db, sql`select id, name, role, phone, active, created_at from employees where org=${a.org} order by name asc`);
+  const list = await rows(db, sql`select id, name, role, phone, active, created_at from employees where org = ${ a.org } order by name asc`);
   return c.json(list);
 });
 app.post("/api/v1/employees", async (c) => {
@@ -4525,10 +4805,14 @@ app.post("/api/v1/employees", async (c) => {
   const p = z.object({
     name: z.string().min(1).max(200),
     role: z.string().default(""),
-    phone: z.string().optional(),
+    phone: z.string().nullable().optional(),
   }).parse(await c.req.json());
-  const normalizedPhone = p.phone ? cleanIndianPhone(p.phone) : null;
-  const [row] = await rows(db, sql`insert into employees (org, name, role, phone) values (${a.org}, ${p.name}, ${p.role}, ${normalizedPhone}) returning id, name, role, phone, active`);
+  let normalizedPhone: string | null = null;
+  if (p.phone && p.phone.trim() !== "") {
+    normalizedPhone = cleanIndianPhone(p.phone);
+    ensure(normalizedPhone, "Invalid Indian mobile number. Please enter a 10-digit mobile number.", "VALIDATION");
+  }
+  const [row] = await rows(db, sql`insert into employees(org, name, role, phone) values(${ a.org }, ${ p.name }, ${ p.role }, ${ normalizedPhone }) returning id, name, role, phone, active`);
   return c.json(row, 201);
 });
 app.patch("/api/v1/employees/:id", async (c) => {
@@ -4538,23 +4822,31 @@ app.patch("/api/v1/employees/:id", async (c) => {
   const p = z.object({
     name: z.string().min(1).max(200).optional(),
     role: z.string().optional(),
-    phone: z.string().optional(),
+    phone: z.string().nullable().optional(),
     active: z.boolean().optional(),
   }).parse(await c.req.json());
-  const normalizedPhone = p.phone !== undefined ? cleanIndianPhone(p.phone) : undefined;
+  let normalizedPhone: string | null | undefined = undefined;
+  if (p.phone !== undefined) {
+    if (p.phone === null || p.phone.trim() === "") {
+      normalizedPhone = null;
+    } else {
+      normalizedPhone = cleanIndianPhone(p.phone);
+      ensure(normalizedPhone, "Invalid Indian mobile number. Please enter a 10-digit mobile number.", "VALIDATION");
+    }
+  }
   await db.execute(sql`update employees set
-    name = coalesce(${p.name ?? null}, name),
-    role = coalesce(${p.role ?? null}, role),
-    phone = ${normalizedPhone !== undefined ? normalizedPhone : sql`phone`},
-    active = coalesce(${p.active ?? null}, active)
-    where id=${eid} and org=${a.org}`);
+name = coalesce(${ p.name ?? null }, name),
+  role = coalesce(${ p.role ?? null }, role),
+  phone = ${ normalizedPhone !== undefined ? normalizedPhone : sql`phone` },
+active = coalesce(${ p.active ?? null }, active)
+    where id = ${ eid } and org = ${ a.org } `);
   return c.json({ id: eid });
 });
 
 // ---- FOODS SALESMEN CRUD ----
 app.get("/api/v1/foods-salesmen", async (c) => {
   const a = c.get("actor");
-  const list = await rows(db, sql`select id, name, territory, phone, active, created_at from foods_salesmen where org=${a.org} order by name asc`);
+  const list = await rows(db, sql`select id, name, territory, phone, active, created_at from foods_salesmen where org = ${ a.org } order by name asc`);
   return c.json(list);
 });
 app.post("/api/v1/foods-salesmen", async (c) => {
@@ -4563,10 +4855,14 @@ app.post("/api/v1/foods-salesmen", async (c) => {
   const p = z.object({
     name: z.string().min(1).max(200),
     territory: z.string().optional(),
-    phone: z.string().optional(),
+    phone: z.string().nullable().optional(),
   }).parse(await c.req.json());
-  const normalizedPhone = p.phone ? cleanIndianPhone(p.phone) : null;
-  const [row] = await rows(db, sql`insert into foods_salesmen (org, name, territory, phone) values (${a.org}, ${p.name}, ${p.territory ?? null}, ${normalizedPhone}) returning id, name, territory, phone, active`);
+  let normalizedPhone: string | null = null;
+  if (p.phone && p.phone.trim() !== "") {
+    normalizedPhone = cleanIndianPhone(p.phone);
+    ensure(normalizedPhone, "Invalid Indian mobile number. Please enter a 10-digit mobile number.", "VALIDATION");
+  }
+  const [row] = await rows(db, sql`insert into foods_salesmen(org, name, territory, phone) values(${ a.org }, ${ p.name }, ${ p.territory ?? null }, ${ normalizedPhone }) returning id, name, territory, phone, active`);
   return c.json(row, 201);
 });
 app.patch("/api/v1/foods-salesmen/:id", async (c) => {
@@ -4576,23 +4872,31 @@ app.patch("/api/v1/foods-salesmen/:id", async (c) => {
   const p = z.object({
     name: z.string().min(1).max(200).optional(),
     territory: z.string().optional(),
-    phone: z.string().optional(),
+    phone: z.string().nullable().optional(),
     active: z.boolean().optional(),
   }).parse(await c.req.json());
-  const normalizedPhone = p.phone !== undefined ? cleanIndianPhone(p.phone) : undefined;
+  let normalizedPhone: string | null | undefined = undefined;
+  if (p.phone !== undefined) {
+    if (p.phone === null || p.phone.trim() === "") {
+      normalizedPhone = null;
+    } else {
+      normalizedPhone = cleanIndianPhone(p.phone);
+      ensure(normalizedPhone, "Invalid Indian mobile number. Please enter a 10-digit mobile number.", "VALIDATION");
+    }
+  }
   await db.execute(sql`update foods_salesmen set
-    name = coalesce(${p.name ?? null}, name),
-    territory = coalesce(${p.territory ?? null}, territory),
-    phone = ${normalizedPhone !== undefined ? normalizedPhone : sql`phone`},
-    active = coalesce(${p.active ?? null}, active)
-    where id=${fid} and org=${a.org}`);
+name = coalesce(${ p.name ?? null }, name),
+  territory = coalesce(${ p.territory ?? null }, territory),
+  phone = ${ normalizedPhone !== undefined ? normalizedPhone : sql`phone` },
+active = coalesce(${ p.active ?? null }, active)
+    where id = ${ fid } and org = ${ a.org } `);
   return c.json({ id: fid });
 });
 
 // ---- PRODUCT PACK/PCS CRUD ----
 app.get("/api/v1/product-pack-pcs", async (c) => {
   const a = c.get("actor");
-  const list = await rows(db, sql`select id, product_id, pcs_per_pack, updated_at from product_pack_pcs where org=${a.org}`);
+  const list = await rows(db, sql`select id, product_id, pcs_per_pack, updated_at from product_pack_pcs where org = ${ a.org } `);
   return c.json(list);
 });
 app.post("/api/v1/product-pack-pcs", async (c) => {
@@ -4603,9 +4907,9 @@ app.post("/api/v1/product-pack-pcs", async (c) => {
     pcsPerPack: z.number().int().min(1).max(10000),
   }).parse(await c.req.json());
   const [row] = await rows(db, sql`
-    insert into product_pack_pcs (org, product_id, pcs_per_pack)
-    values (${a.org}, ${p.productId}, ${p.pcsPerPack})
-    on conflict (org, product_id) do update set pcs_per_pack = excluded.pcs_per_pack, updated_at = now()
+    insert into product_pack_pcs(org, product_id, pcs_per_pack)
+values(${ a.org }, ${ p.productId }, ${ p.pcsPerPack })
+    on conflict(org, product_id) do update set pcs_per_pack = excluded.pcs_per_pack, updated_at = now()
     returning id, product_id, pcs_per_pack`);
   return c.json(row);
 });
@@ -4655,18 +4959,18 @@ app.post("/api/v1/online-transactions/batch-recheck", async (c) => {
     for (const docId of p.documentIds) {
       if (p.recheck) {
         await t.execute(sql`
-          insert into online_rechecks (org, document_id, rechecked, rechecked_by, rechecked_at)
-          values (${a.org}, ${docId}::uuid, true, ${a.email || a.id}, now())
-          on conflict (org, document_id) do update set
+          insert into online_rechecks(org, document_id, rechecked, rechecked_by, rechecked_at)
+values(${ a.org }, ${ docId }:: uuid, true, ${ a.email || a.id }, now())
+          on conflict(org, document_id) do update set
             rechecked = true,
-            rechecked_by = excluded.rechecked_by,
-            rechecked_at = now()
-        `);
+  rechecked_by = excluded.rechecked_by,
+  rechecked_at = now()
+    `);
       } else {
         await t.execute(sql`
-          delete from online_rechecks
-          where org = ${a.org} and document_id = ${docId}::uuid
-        `);
+delete from online_rechecks
+          where org = ${ a.org } and document_id = ${ docId }:: uuid
+  `);
       }
     }
     await auditEvent(t, a, "online_transactions_rechecked", p.documentIds[0] ?? a.org, {

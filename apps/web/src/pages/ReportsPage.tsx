@@ -2,7 +2,6 @@ import React, {
   useEffect,
   useRef,
   useState,
-  useCallback,
   useMemo,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,7 +16,6 @@ import {
   CheckCircle2,
   Copy,
   Download,
-  IndianRupee,
   Lock,
   Package,
   PanelLeftClose,
@@ -26,29 +24,18 @@ import {
   Search,
   Share2,
   ShieldCheck,
-  Star,
   X,
 } from "lucide-react";
 import {
-  rowsSchema, rowSchema, commandResult, commands, cleanMoney, cleanDecimal,
-  parseMultiAmounts, cleanIndianPhone, type CommandName,
+  rowsSchema, rowSchema, commandResult, cleanMoney, cleanDecimal,
   encodeCsvRows,
 } from "@ledger/contracts";
 import { api } from "../api";
 import { Button, Field, Empty, Table, DocLink, NoteTooltip, ActorBadge } from "../components/ui";
 import {
-  D, str, arr, rupees, formatCents, parseCents, parseMoneyNumber,
-  formatBilledCaption, dateLabel, timeOnlyLabel, formatDateTime, resolveTransactionType, type Row,
+  D, str, arr, rupees, formatCents, parseCents,
+  dateLabel, timeOnlyLabel, resolveTransactionType, type Row,
 } from "../utils/helpers";
-import {
-  getProductBarcodes, matchProductsByScanOrCode, matchProductByScanOrCode,
-  useGlobalBarcodeScanner,
-} from "../utils/barcodeScanner";
-import {
-  CustomerSearchableSelect, ProductIdSearchableSelect, ProductSearchableSelect,
-  ConfectionerySearchableSelect, BarcodeScannerInput,
-  type ConfectioneryRowItem, type DraftConfectioneryItem,
-} from "../components/selectors";
 
 function reportColumns(rows: Row[]): [string, string, boolean?][] {
   return rows.length
@@ -75,6 +62,7 @@ export function StockVerificationReport({
   defaultDate: string;
 }) {
   const salesmenList = arr(masters.salesmen).filter((s) => s.active);
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
 
   const [loadingSheetFrom, setLoadingSheetFrom] = useState(defaultDate);
   const [loadingSheetTo, setLoadingSheetTo] = useState(defaultDate);
@@ -136,11 +124,11 @@ export function StockVerificationReport({
     }
   }, [loadingBills, hasManuallySelectedBills, selectedBillIds.length]);
 
-  // Reset bill selection when route scope or date changes
+  // Reset bill selection when route scope, date, or reversed toggle changes
   useEffect(() => {
     setHasManuallySelectedBills(false);
     setSelectedBillIds([]);
-  }, [loadingSheetScope, selectedSalesmanId, loadingSheetFrom, loadingSheetTo]);
+  }, [loadingSheetScope, selectedSalesmanId, loadingSheetFrom, loadingSheetTo, showReversedBills]);
 
   // Query line items across selected bills
   const linesQuery = useQuery({
@@ -166,6 +154,8 @@ export function StockVerificationReport({
         unit: string;
         rate: string;
         quantity: Decimal;
+        grossQuantity: Decimal;
+        returnedQuantity: Decimal;
         amount: Decimal;
         billNumbers: string[];
       }
@@ -184,12 +174,18 @@ export function StockVerificationReport({
       const docNum = str(l.document_number);
 
       const qty = D(cleanDecimal(l.quantity) || "0");
+      const retQty = D(cleanDecimal(l.returned_quantity) || "0");
+      const netQty = Decimal.max(0, qty.minus(retQty));
       const amt = D(cleanMoney(l.amount) || "0");
+      const unitPrice = qty.gt(0) ? amt.div(qty) : D(0);
+      const netAmt = unitPrice.times(netQty);
 
       const existing = map.get(key);
       if (existing) {
-        existing.quantity = existing.quantity.plus(qty);
-        existing.amount = existing.amount.plus(amt);
+        existing.quantity = existing.quantity.plus(netQty);
+        existing.grossQuantity = existing.grossQuantity.plus(qty);
+        existing.returnedQuantity = existing.returnedQuantity.plus(retQty);
+        existing.amount = existing.amount.plus(netAmt);
         if (docNum && !existing.billNumbers.includes(docNum)) {
           existing.billNumbers.push(docNum);
         }
@@ -202,8 +198,10 @@ export function StockVerificationReport({
           category,
           unit,
           rate,
-          quantity: qty,
-          amount: amt,
+          quantity: netQty,
+          grossQuantity: qty,
+          returnedQuantity: retQty,
+          amount: netAmt,
           billNumbers: docNum ? [docNum] : [],
         });
       }
@@ -287,31 +285,21 @@ export function StockVerificationReport({
 
   const handleExportCsv = () => {
     if (aggregatedProducts.length === 0) return;
-    const headers = [
-      "Index",
-      "Product Name",
-      "Product Code",
-      "Category",
-      "Billed Quantity",
-      "Unit",
-      "Rate (INR)",
-      "Total Value (INR)",
-      "In Bills Count",
-      "Bill Numbers",
-    ];
-    const rows = aggregatedProducts.map((p, idx) => [
-      String(idx + 1),
-      `"${p.name.replace(/"/g, '""')}"`,
-      `"${p.code}"`,
-      `"${p.category}"`,
-      p.quantity.toString(),
-      `"${p.unit}"`,
-      p.rate,
-      p.amount.toFixed(2),
-      String(p.billNumbers.length),
-      `"${p.billNumbers.join(", ")}"`,
-    ]);
-    const csvContent = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+    const csvRows = aggregatedProducts.map((p, idx) => ({
+      Index: String(idx + 1),
+      "Product Name": p.name,
+      "Product Code": p.code,
+      Category: p.category,
+      "Net Quantity": p.quantity.toString(),
+      "Gross Billed": p.grossQuantity.toString(),
+      Returned: p.returnedQuantity.toString(),
+      Unit: p.unit,
+      "Rate (INR)": p.rate,
+      "Total Value (INR)": p.amount.toFixed(2),
+      "In Bills Count": String(p.billNumbers.length),
+      "Bill Numbers": p.billNumbers.join(", "),
+    }));
+    const csvContent = encodeCsvRows(csvRows);
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
@@ -457,8 +445,13 @@ export function StockVerificationReport({
               <span style={{ fontSize: 12, fontWeight: 700, color: "#475569" }}>From:</span>
               <input
                 type="date"
+                max={today}
                 value={loadingSheetFrom}
-                onChange={(e) => setLoadingSheetFrom(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setLoadingSheetFrom(val);
+                  if (val && loadingSheetTo && val > loadingSheetTo) setLoadingSheetTo(val);
+                }}
                 style={{
                   padding: "4px 8px",
                   borderRadius: 6,
@@ -473,8 +466,13 @@ export function StockVerificationReport({
               <span style={{ fontSize: 12, fontWeight: 700, color: "#475569" }}>To:</span>
               <input
                 type="date"
+                max={today}
                 value={loadingSheetTo}
-                onChange={(e) => setLoadingSheetTo(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setLoadingSheetTo(val);
+                  if (val && loadingSheetFrom && val < loadingSheetFrom) setLoadingSheetFrom(val);
+                }}
                 style={{
                   padding: "4px 8px",
                   borderRadius: 6,
@@ -509,8 +507,9 @@ export function StockVerificationReport({
               <button
                 type="button"
                 onClick={() => {
-                  const prev = new Date(defaultDate + "T12:00:00+05:30");
-                  prev.setDate(prev.getDate() - 1);
+                  const [y, m, d] = defaultDate.split("-").map(Number);
+                  const prev = new Date(Date.UTC(y, m - 1, d));
+                  prev.setUTCDate(prev.getUTCDate() - 1);
                   const prevStr = prev.toISOString().slice(0, 10);
                   setLoadingSheetFrom(prevStr);
                   setLoadingSheetTo(prevStr);
@@ -531,8 +530,9 @@ export function StockVerificationReport({
               <button
                 type="button"
                 onClick={() => {
-                  const past = new Date(defaultDate + "T12:00:00+05:30");
-                  past.setDate(past.getDate() - 7);
+                  const [y, m, d] = defaultDate.split("-").map(Number);
+                  const past = new Date(Date.UTC(y, m - 1, d));
+                  past.setUTCDate(past.getUTCDate() - 7);
                   setLoadingSheetFrom(past.toISOString().slice(0, 10));
                   setLoadingSheetTo(defaultDate);
                 }}
@@ -1173,7 +1173,12 @@ export function StockVerificationReport({
                               color: "#0369a1",
                             }}
                           >
-                            {p.quantity.toString()} {p.unit}
+                            <div>{p.quantity.toString()} {p.unit}</div>
+                            {p.returnedQuantity.gt(0) && (
+                              <div style={{ fontSize: 10, fontWeight: 600, color: "#d97706" }}>
+                                ({p.grossQuantity.toString()} billed - {p.returnedQuantity.toString()} ret)
+                              </div>
+                            )}
                           </td>
                           <td style={{ padding: "8px 10px", textAlign: "right" }}>
                             {rupees(p.rate)}
@@ -1385,17 +1390,19 @@ export function DailyDayLedgerReport({
       a.active !== false &&
       a.type === "cash" &&
       !str(a.name).toLowerCase().includes("mudhasir") &&
-      !str(a.name).toLowerCase().includes("mubashir"),
+      !str(a.name).toLowerCase().includes("mubashir") &&
+      !str(a.holder).toLowerCase().includes("mudhasir") &&
+      !str(a.holder).toLowerCase().includes("mubashir"),
   );
 
   const accountsToClose = (d?.accounts_summary && d.accounts_summary.length > 0)
     ? d.accounts_summary
     : activeCashAccounts.map((a) => ({
-        account_id: str(a.id),
-        account_name: str(a.name),
-        holder: str(a.holder),
-        expected: d?.cash_summary?.expected ?? "0.00",
-      }));
+      account_id: str(a.id),
+      account_name: str(a.name),
+      holder: str(a.holder),
+      expected: d?.cash_summary?.expected ?? "0.00",
+    }));
 
   const handleOpenCloseModal = () => {
     setCloseError("");
@@ -1405,6 +1412,7 @@ export function DailyDayLedgerReport({
       initialCounts[acc.account_id] = acc.expected;
     }
     setCloseCounts(initialCounts);
+    setCloseReasons({});
     setIsClosingOpen(true);
   };
 
@@ -1416,9 +1424,12 @@ export function DailyDayLedgerReport({
     try {
       for (const acc of accountsToClose) {
         const id = acc.account_id;
-        const countedStr = (closeCounts[id] ?? "").trim();
+        const countedStr = (closeCounts[id] ?? "").replace(/,/g, "").trim();
         if (!countedStr) {
           throw new Error(`Please enter counted cash for ${acc.account_name}`);
+        }
+        if (!/^\d+(?:\.\d{1,2})?$/.test(countedStr)) {
+          throw new Error(`Please enter a valid non-negative amount for ${acc.account_name} (up to 2 decimals).`);
         }
         const expectedCents = parseCents(acc.expected);
         const countedCents = parseCents(countedStr);
@@ -1522,6 +1533,7 @@ export function DailyDayLedgerReport({
             <input
               type="date"
               value={selectedDate}
+              max={today}
               onChange={(e) => setSelectedDate(e.target.value)}
               style={{
                 fontSize: 14,
@@ -1535,6 +1547,7 @@ export function DailyDayLedgerReport({
             <Button
               className="secondary"
               style={{ padding: "6px 10px", fontSize: 13 }}
+              disabled={selectedDate >= today}
               onClick={() => setSelectedDate((prev) => stepDate(prev, 1))}
               title="Next Day"
             >
@@ -1665,31 +1678,31 @@ export function DailyDayLedgerReport({
           >
             <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: "12px 14px" }}>
               <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: 0.5 }}>Opening Cash</div>
-              <div style={{ fontSize: 20, fontWeight: 800, color: "#0f172a", marginTop: 4 }}>₹{d.cash_summary?.opening ?? "0.00"}</div>
+              <div style={{ fontSize: 20, fontWeight: 800, color: "#0f172a", marginTop: 4 }}>{rupees(d.cash_summary?.opening ?? "0.00")}</div>
               <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 2 }}>Morning till balance</div>
             </div>
 
             <div style={{ background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 10, padding: "12px 14px" }}>
               <div style={{ fontSize: 11, fontWeight: 700, color: "#166534", textTransform: "uppercase", letterSpacing: 0.5 }}>(+) Cash Inflows</div>
-              <div style={{ fontSize: 20, fontWeight: 800, color: "#15803d", marginTop: 4 }}>+₹{d.cash_summary?.inflows ?? "0.00"}</div>
+              <div style={{ fontSize: 20, fontWeight: 800, color: "#15803d", marginTop: 4 }}>+{rupees(d.cash_summary?.inflows ?? "0.00")}</div>
               <div style={{ fontSize: 11, color: "#16a34a", marginTop: 2 }}>Collections received</div>
             </div>
 
             <div style={{ background: "#fef2f2", border: "1px solid #fecaca", borderRadius: 10, padding: "12px 14px" }}>
               <div style={{ fontSize: 11, fontWeight: 700, color: "#991b1b", textTransform: "uppercase", letterSpacing: 0.5 }}>(-) Cash Outflows</div>
-              <div style={{ fontSize: 20, fontWeight: 800, color: "#b91c1c", marginTop: 4 }}>-₹{d.cash_summary?.outflows ?? "0.00"}</div>
+              <div style={{ fontSize: 20, fontWeight: 800, color: "#b91c1c", marginTop: 4 }}>-{rupees(d.cash_summary?.outflows ?? "0.00")}</div>
               <div style={{ fontSize: 11, color: "#dc2626", marginTop: 2 }}>Expenses & salaries</div>
             </div>
 
             <div style={{ background: "#fff7ed", border: "1px solid #fed7aa", borderRadius: 10, padding: "12px 14px" }}>
               <div style={{ fontSize: 11, fontWeight: 700, color: "#9a3412", textTransform: "uppercase", letterSpacing: 0.5 }}>(-) Bank Deposits</div>
-              <div style={{ fontSize: 20, fontWeight: 800, color: "#c2410c", marginTop: 4 }}>-₹{d.cash_summary?.bank_deposits ?? "0.00"}</div>
+              <div style={{ fontSize: 20, fontWeight: 800, color: "#c2410c", marginTop: 4 }}>-{rupees(d.cash_summary?.bank_deposits ?? "0.00")}</div>
               <div style={{ fontSize: 11, color: "#ea580c", marginTop: 2 }}>Cash sent to bank</div>
             </div>
 
             <div style={{ background: "#f0fdfa", border: "2px solid #0d9488", borderRadius: 10, padding: "12px 14px" }}>
               <div style={{ fontSize: 11, fontWeight: 800, color: "#0f766e", textTransform: "uppercase", letterSpacing: 0.5 }}>(=) Expected Cash</div>
-              <div style={{ fontSize: 22, fontWeight: 900, color: "#0f766e", marginTop: 4 }}>₹{d.cash_summary?.expected ?? "0.00"}</div>
+              <div style={{ fontSize: 22, fontWeight: 900, color: "#0f766e", marginTop: 4 }}>{rupees(d.cash_summary?.expected ?? "0.00")}</div>
               <div style={{ fontSize: 11, color: "#0d9488", marginTop: 2 }}>Drawer closing balance</div>
             </div>
 
@@ -1720,10 +1733,10 @@ export function DailyDayLedgerReport({
               </div>
               {d.is_closed ? (
                 <div style={{ fontSize: 12, color: "#047857", marginTop: 4 }}>
-                  Counted: <b>₹{d.cash_summary?.counted ?? d.cash_summary?.expected}</b>
+                  Counted: <b>{rupees(d.cash_summary?.counted ?? d.cash_summary?.expected)}</b>
                   {d.cash_summary?.difference && d.cash_summary?.difference !== "0.00" && (
                     <span style={{ color: "#b91c1c", marginLeft: 4 }}>
-                      (Diff: ₹{d.cash_summary.difference})
+                      (Diff: {rupees(d.cash_summary.difference)})
                     </span>
                   )}
                 </div>
@@ -1764,7 +1777,7 @@ export function DailyDayLedgerReport({
               </span>
             </div>
             <div style={{ fontSize: 12, color: "#64748b" }}>
-              Total Debits: <b>₹{d.integrity?.total_debits ?? "0.00"}</b> · Total Credits: <b>₹{d.integrity?.total_credits ?? "0.00"}</b>
+              Total Debits: <b>{rupees(d.integrity?.total_debits ?? "0.00")}</b> · Total Credits: <b>{rupees(d.integrity?.total_credits ?? "0.00")}</b>
             </div>
           </div>
 
@@ -1786,20 +1799,20 @@ export function DailyDayLedgerReport({
             <div style={{ display: "flex", gap: 24, flexWrap: "wrap" }}>
               <div>
                 <span style={{ fontSize: 12, color: "#64748b" }}>Gross Billed Sales: </span>
-                <strong style={{ fontSize: 14, color: "#1e293b" }}>₹{d.sales_summary?.gross_billed ?? "0.00"}</strong>
+                <strong style={{ fontSize: 14, color: "#1e293b" }}>{rupees(d.sales_summary?.gross_billed ?? "0.00")}</strong>
               </div>
               <div>
                 <span style={{ fontSize: 12, color: "#64748b" }}>Sales Returns: </span>
-                <strong style={{ fontSize: 14, color: "#b91c1c" }}>-₹{d.sales_summary?.returns ?? "0.00"}</strong>
+                <strong style={{ fontSize: 14, color: "#b91c1c" }}>-{rupees(d.sales_summary?.returns ?? "0.00")}</strong>
               </div>
               <div>
                 <span style={{ fontSize: 12, color: "#64748b" }}>Net Daily Sales: </span>
-                <strong style={{ fontSize: 15, color: "#0f766e" }}>₹{d.sales_summary?.net_sales ?? "0.00"}</strong>
+                <strong style={{ fontSize: 15, color: "#0f766e" }}>{rupees(d.sales_summary?.net_sales ?? "0.00")}</strong>
               </div>
             </div>
 
             <div style={{ fontSize: 12, color: "#64748b" }}>
-              Digital / UPI Collections Today: <strong style={{ color: "#2563eb" }}>₹{d.collections_summary?.total_online ?? "0.00"}</strong> (in bank accounts)
+              Digital / UPI Collections Today: <strong style={{ color: "#2563eb" }}>{rupees(d.collections_summary?.total_online ?? "0.00")}</strong> (in bank accounts)
             </div>
           </div>
 
@@ -1833,10 +1846,10 @@ export function DailyDayLedgerReport({
                 </div>
                 <div style={{ textAlign: "right" }}>
                   <div style={{ fontSize: 16, fontWeight: 800, color: "#15803d" }}>
-                    ₹{new Decimal(d.collections_summary?.total_cash ?? "0").plus(new Decimal(d.collections_summary?.total_online ?? "0")).toFixed(2)}
+                    {rupees(new Decimal(d.collections_summary?.total_cash ?? "0").plus(new Decimal(d.collections_summary?.total_online ?? "0")).toFixed(2))}
                   </div>
                   <small style={{ fontSize: 11, color: "#166534" }}>
-                    Cash: ₹{d.collections_summary?.total_cash ?? "0"} · UPI: ₹{d.collections_summary?.total_online ?? "0"}
+                    Cash: {rupees(d.collections_summary?.total_cash ?? "0")} · UPI: {rupees(d.collections_summary?.total_online ?? "0")}
                   </small>
                 </div>
               </div>
@@ -1846,33 +1859,33 @@ export function DailyDayLedgerReport({
                 <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
                   <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>🚬 Cigarettes (Retail & Mudashir)</div>
                   <div style={{ fontSize: 14, fontWeight: 700, color: "#1c1917", marginTop: 2 }}>
-                    Cash: ₹{d.collections_summary?.cigarettes_cash ?? "0.00"}
+                    Cash: {rupees(d.collections_summary?.cigarettes_cash ?? "0.00")}
                   </div>
-                  <div style={{ fontSize: 11, color: "#78716c" }}>UPI: ₹{d.collections_summary?.cigarettes_online ?? "0.00"}</div>
+                  <div style={{ fontSize: 11, color: "#78716c" }}>UPI: {rupees(d.collections_summary?.cigarettes_online ?? "0.00")}</div>
                 </div>
 
                 <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
                   <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>🍬 Foods Division</div>
                   <div style={{ fontSize: 14, fontWeight: 700, color: "#1c1917", marginTop: 2 }}>
-                    Cash: ₹{d.collections_summary?.foods_cash ?? "0.00"}
+                    Cash: {rupees(d.collections_summary?.foods_cash ?? "0.00")}
                   </div>
-                  <div style={{ fontSize: 11, color: "#78716c" }}>UPI: ₹{d.collections_summary?.foods_online ?? "0.00"}</div>
+                  <div style={{ fontSize: 11, color: "#78716c" }}>UPI: {rupees(d.collections_summary?.foods_online ?? "0.00")}</div>
                 </div>
 
                 <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
                   <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>📺 Sony Division</div>
                   <div style={{ fontSize: 14, fontWeight: 700, color: "#1c1917", marginTop: 2 }}>
-                    Cash: ₹{d.collections_summary?.sony_cash ?? "0.00"}
+                    Cash: {rupees(d.collections_summary?.sony_cash ?? "0.00")}
                   </div>
-                  <div style={{ fontSize: 11, color: "#78716c" }}>UPI: ₹{d.collections_summary?.sony_online ?? "0.00"}</div>
+                  <div style={{ fontSize: 11, color: "#78716c" }}>UPI: {rupees(d.collections_summary?.sony_online ?? "0.00")}</div>
                 </div>
 
                 <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
                   <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>💼 Others & Recoveries</div>
                   <div style={{ fontSize: 14, fontWeight: 700, color: "#1c1917", marginTop: 2 }}>
-                    Cash: ₹{d.collections_summary?.others_cash ?? "0.00"}
+                    Cash: {rupees(d.collections_summary?.others_cash ?? "0.00")}
                   </div>
-                  <div style={{ fontSize: 11, color: "#78716c" }}>UPI: ₹{d.collections_summary?.others_online ?? "0.00"}</div>
+                  <div style={{ fontSize: 11, color: "#78716c" }}>UPI: {rupees(d.collections_summary?.others_online ?? "0.00")}</div>
                 </div>
               </div>
 
@@ -1968,7 +1981,7 @@ export function DailyDayLedgerReport({
                                 </span>
                               </td>
                               <td style={{ padding: "6px 8px", textAlign: "right", fontWeight: 700, color: "#166534" }}>
-                                ₹{item.amount}
+                                {rupees(item.amount)}
                               </td>
                             </tr>
                           ))}
@@ -2002,7 +2015,7 @@ export function DailyDayLedgerReport({
                 </div>
                 <div style={{ textAlign: "right" }}>
                   <div style={{ fontSize: 16, fontWeight: 800, color: "#b91c1c" }}>
-                    ₹{d.outflows_summary?.total_cash_outflows ?? "0.00"}
+                    {rupees(d.outflows_summary?.total_cash_outflows ?? "0.00")}
                   </div>
                   <small style={{ fontSize: 11, color: "#991b1b" }}>Total physical cash spent/deposited</small>
                 </div>
@@ -2013,37 +2026,37 @@ export function DailyDayLedgerReport({
                 <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
                   <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>⛽ Operating Expenses</div>
                   <div style={{ fontSize: 14, fontWeight: 700, color: "#b91c1c", marginTop: 2 }}>
-                    ₹{new Decimal(d.outflows_summary?.expenses_cash ?? "0").plus(new Decimal(d.outflows_summary?.expenses_bank ?? "0")).toFixed(2)}
+                    {rupees(new Decimal(d.outflows_summary?.expenses_cash ?? "0").plus(new Decimal(d.outflows_summary?.expenses_bank ?? "0")).toFixed(2))}
                   </div>
                   <div style={{ fontSize: 11, color: "#78716c" }}>
-                    Cash: ₹{d.outflows_summary?.expenses_cash ?? "0.00"}
-                    {d.outflows_summary?.expenses_bank && d.outflows_summary.expenses_bank !== "0.00" ? ` · Bank: ₹${d.outflows_summary.expenses_bank}` : ""}
+                    Cash: {rupees(d.outflows_summary?.expenses_cash ?? "0.00")}
+                    {d.outflows_summary?.expenses_bank && d.outflows_summary.expenses_bank !== "0.00" ? ` · Bank: ${rupees(d.outflows_summary.expenses_bank)}` : ""}
                   </div>
                 </div>
 
                 <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
                   <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>👥 Staff Wages & Advances</div>
                   <div style={{ fontSize: 14, fontWeight: 700, color: "#b91c1c", marginTop: 2 }}>
-                    ₹{new Decimal(d.outflows_summary?.salaries_cash ?? "0").plus(new Decimal(d.outflows_summary?.salaries_bank ?? "0")).toFixed(2)}
+                    {rupees(new Decimal(d.outflows_summary?.salaries_cash ?? "0").plus(new Decimal(d.outflows_summary?.salaries_bank ?? "0")).toFixed(2))}
                   </div>
                   <div style={{ fontSize: 11, color: "#78716c" }}>
-                    Cash: ₹{d.outflows_summary?.salaries_cash ?? "0.00"}
-                    {d.outflows_summary?.salaries_bank && d.outflows_summary.salaries_bank !== "0.00" ? ` · Bank: ₹${d.outflows_summary.salaries_bank}` : ""}
+                    Cash: {rupees(d.outflows_summary?.salaries_cash ?? "0.00")}
+                    {d.outflows_summary?.salaries_bank && d.outflows_summary.salaries_bank !== "0.00" ? ` · Bank: ${rupees(d.outflows_summary.salaries_bank)}` : ""}
                   </div>
                 </div>
 
                 <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
                   <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>🏦 Cash Deposited to Bank</div>
                   <div style={{ fontSize: 14, fontWeight: 700, color: "#c2410c", marginTop: 2 }}>
-                    ₹{d.outflows_summary?.deposits_cash ?? "0.00"}
+                    {rupees(d.outflows_summary?.deposits_cash ?? "0.00")}
                   </div>
-                  <div style={{ fontSize: 11, color: "#78716c" }}>Sent to SBI / HDFC accounts</div>
+                  <div style={{ fontSize: 11, color: "#78716c" }}>Cash deposited into bank accounts</div>
                 </div>
 
                 <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
                   <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>↩️ Returns & Refunds</div>
                   <div style={{ fontSize: 14, fontWeight: 700, color: "#b91c1c", marginTop: 2 }}>
-                    ₹{d.outflows_summary?.refunds_cash ?? "0.00"}
+                    {rupees(d.outflows_summary?.refunds_cash ?? "0.00")}
                   </div>
                   <div style={{ fontSize: 11, color: "#78716c" }}>Customer cash refunds</div>
                 </div>
@@ -2134,17 +2147,13 @@ export function DailyDayLedgerReport({
                                     fontSize: 10,
                                     fontWeight: 700,
                                     background:
-                                      item.category === "deposit" ||
-                                      (item.note && (item.note.includes("Bank") || item.note.includes("SBI") || item.note.includes("HDFC"))) ||
-                                      (item.party && (item.party.includes("Bank") || item.party.includes("SBI") || item.party.includes("HDFC")))
+                                      item.category === "deposit"
                                         ? "#eff6ff"
                                         : item.category === "salary"
                                           ? "#faf5ff"
                                           : "#fee2e2",
                                     color:
-                                      item.category === "deposit" ||
-                                      (item.note && (item.note.includes("Bank") || item.note.includes("SBI") || item.note.includes("HDFC"))) ||
-                                      (item.party && (item.party.includes("Bank") || item.party.includes("SBI") || item.party.includes("HDFC")))
+                                      item.category === "deposit"
                                         ? "#1d4ed8"
                                         : item.category === "salary"
                                           ? "#7e22ce"
@@ -2152,9 +2161,7 @@ export function DailyDayLedgerReport({
                                     textTransform: "uppercase",
                                   }}
                                 >
-                                  {item.category === "deposit" ||
-                                  (item.note && (item.note.includes("Bank") || item.note.includes("SBI") || item.note.includes("HDFC"))) ||
-                                  (item.party && (item.party.includes("Bank") || item.party.includes("SBI") || item.party.includes("HDFC")))
+                                  {item.category === "deposit"
                                     ? "BANK DEPOSIT"
                                     : item.category === "salary"
                                       ? "STAFF PAYOUT"
@@ -2162,7 +2169,7 @@ export function DailyDayLedgerReport({
                                 </span>
                               </td>
                               <td style={{ padding: "6px 8px", textAlign: "right", fontWeight: 700, color: "#b91c1c" }}>
-                                ₹{item.amount}
+                                {rupees(item.amount)}
                               </td>
                             </tr>
                           ))}
@@ -2221,19 +2228,19 @@ export function DailyDayLedgerReport({
                             {s.salesman_name} <span style={{ fontSize: 11, color: "#94a3b8", fontWeight: 400 }}>({s.salesman_code})</span>
                           </td>
                           <td style={{ padding: "10px 14px", textAlign: "right", color: "#64748b" }}>
-                            ₹{s.opening_due}
+                            {rupees(s.opening_due)}
                           </td>
                           <td style={{ padding: "10px 14px", textAlign: "right", fontWeight: 600, color: "#1e293b" }}>
-                            {s.billed_today !== "0.00" ? `+₹${s.billed_today}` : "—"}
+                            {s.billed_today !== "0.00" ? `+${rupees(s.billed_today)}` : "—"}
                           </td>
                           <td style={{ padding: "10px 14px", textAlign: "right", color: "#b91c1c" }}>
-                            {s.returned_today !== "0.00" ? `-₹${s.returned_today}` : "—"}
+                            {s.returned_today !== "0.00" ? `-${rupees(s.returned_today)}` : "—"}
                           </td>
                           <td style={{ padding: "10px 14px", textAlign: "right", fontWeight: 600, color: "#166534" }}>
-                            {s.cash_collected !== "0.00" ? `-₹${s.cash_collected}` : "—"}
+                            {s.cash_collected !== "0.00" ? `-${rupees(s.cash_collected)}` : "—"}
                           </td>
                           <td style={{ padding: "10px 14px", textAlign: "right", fontWeight: 600, color: "#2563eb" }}>
-                            {s.online_collected !== "0.00" ? `-₹${s.online_collected}` : "—"}
+                            {s.online_collected !== "0.00" ? `-${rupees(s.online_collected)}` : "—"}
                           </td>
                           <td
                             style={{
@@ -2243,10 +2250,10 @@ export function DailyDayLedgerReport({
                               color: isUp ? "#b91c1c" : isDown ? "#166534" : "#64748b",
                             }}
                           >
-                            {isUp ? `+₹${netDeltaStr}` : isDown ? `-₹${netDelta.abs().toFixed(2)}` : "₹0.00"}
+                            {isUp ? `+${rupees(netDeltaStr)}` : isDown ? `-${rupees(netDelta.abs().toFixed(2))}` : "₹0.00"}
                           </td>
                           <td style={{ padding: "10px 14px", textAlign: "right", fontWeight: 800, color: "#0f172a" }}>
-                            ₹{s.closing_due}
+                            {rupees(s.closing_due)}
                           </td>
                         </tr>
                       );
@@ -2318,9 +2325,10 @@ export function DailyDayLedgerReport({
                 const id = a.account_id;
                 const expected = a.expected;
                 const expectedCents = parseCents(expected);
-                const countedStr = closeCounts[id] ?? "";
-                const countedCents = parseCents(countedStr);
-                const diffCents = countedStr ? countedCents - expectedCents : 0n;
+                const countedStr = (closeCounts[id] ?? "").replace(/,/g, "").trim();
+                const isCountValid = /^\d+(?:\.\d{1,2})?$/.test(countedStr);
+                const countedCents = isCountValid ? parseCents(countedStr) : 0n;
+                const diffCents = countedStr && isCountValid ? countedCents - expectedCents : 0n;
                 const diffFormatted = formatCents(diffCents);
 
                 return (
@@ -2336,7 +2344,7 @@ export function DailyDayLedgerReport({
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8, fontSize: 13 }}>
                       <span><b>{a.account_name}</b> ({a.holder || "Drawer"})</span>
-                      <span>Expected: <b style={{ color: "#0f766e" }}>₹{expected}</b></span>
+                      <span>Expected: <b style={{ color: "#0f766e" }}>{rupees(expected)}</b></span>
                     </div>
 
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 8 }}>
@@ -2429,6 +2437,13 @@ export function OnlineVerificationReport({
   const [selectedAccount, setSelectedAccount] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [selectedAmounts, setSelectedAmounts] = useState<Record<string, string>>({});
+  const [pageOffset, setPageOffset] = useState(0);
+  const PAGE_SIZE = 15;
+  const chunkRowSpan = 90; // 6 pages × 15 rows; fetch 100 rows (10 lookahead)
+  const chunkFetchLimit = 100;
+  const serverOffset = Math.floor(pageOffset / chunkRowSpan) * chunkRowSpan;
+  const localOffset = pageOffset - serverOffset;
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState("");
   const [saveError, setSaveError] = useState("");
@@ -2439,86 +2454,60 @@ export function OnlineVerificationReport({
     );
   }, [masters.accounts]);
 
-  // Query online transactions (fetch status=all for the date range so count badges are always accurate)
-  const q = useQuery<Row[]>({
-    queryKey: ["report-online-verification", from, to, selectedAccount],
+  // Query online transactions in 100-row chunks with server-side status, account, and search filters
+  const q = useQuery<Row>({
+    queryKey: ["report-online-verification", from, to, statusFilter, selectedAccount, searchQuery, serverOffset],
     queryFn: async () => {
       const params = new URLSearchParams({
         from,
         to,
-        status: "all",
+        status: statusFilter,
+        limit: String(chunkFetchLimit),
+        offset: String(serverOffset),
       });
       if (selectedAccount) params.set("accountId", selectedAccount);
-      const res = await api<Row>(`reports/online_verification?${params.toString()}`, rowSchema);
-      return arr(res.rows);
+      if (searchQuery.trim()) params.set("search", searchQuery.trim());
+      return api<Row>(`reports/online_verification?${params.toString()}`, rowSchema);
     },
   });
 
-  const allRows: Row[] = q.data ?? [];
+  const allRows: Row[] = useMemo(() => arr(q.data?.rows), [q.data]);
+  const summary = (q.data?.summary && typeof q.data.summary === "object") ? (q.data.summary as Row) : null;
 
-  const pendingRows = useMemo(
-    () => allRows.filter((r) => !r.rechecked),
-    [allRows],
+  const pendingCount = Number(summary?.pending_count ?? 0);
+  const recheckedCount = Number(summary?.rechecked_count ?? 0);
+  const allCount = Number(summary?.all_count ?? 0);
+
+  const displayedRows = allRows;
+  const paginatedRows = useMemo(
+    () => displayedRows.slice(localOffset, localOffset + PAGE_SIZE),
+    [displayedRows, localOffset],
   );
+  const hasMoreOnServer = displayedRows.length === chunkFetchLimit;
+  const hasNextPage = localOffset + PAGE_SIZE < displayedRows.length || (displayedRows.length > 0 && hasMoreOnServer);
 
-  const recheckedRows = useMemo(
-    () => allRows.filter((r) => Boolean(r.rechecked)),
-    [allRows],
-  );
-
-  // Filtered rows for current view
-  const displayedRows = useMemo(() => {
-    let list =
-      statusFilter === "pending"
-        ? pendingRows
-        : statusFilter === "rechecked"
-          ? recheckedRows
-          : allRows;
-
-    if (searchQuery.trim()) {
-      const qLower = searchQuery.toLowerCase().trim();
-      list = list.filter((r) => {
-        const idMatch = str(r.receipt_id).toLowerCase().includes(qLower);
-        const fromMatch = str(r.from_detail).toLowerCase().includes(qLower);
-        const streamMatch = str(r.stream).toLowerCase().includes(qLower);
-        const accMatch = str(r.account_name).toLowerCase().includes(qLower);
-        const noteMatch = str(r.note).toLowerCase().includes(qLower);
-        const amtMatch = str(r.amount).includes(qLower);
-        return idMatch || fromMatch || streamMatch || accMatch || noteMatch || amtMatch;
-      });
-    }
-
-    return list;
-  }, [allRows, pendingRows, recheckedRows, statusFilter, searchQuery]);
-
-  // Total amounts using exact Decimal
-  const pendingTotal = useMemo(() => {
-    return pendingRows
-      .reduce((acc, r) => acc.plus(new Decimal(str(r.amount || "0"))), new Decimal(0))
-      .toFixed(2);
-  }, [pendingRows]);
-
-  const recheckedTotal = useMemo(() => {
-    return recheckedRows
-      .reduce((acc, r) => acc.plus(new Decimal(str(r.amount || "0"))), new Decimal(0))
-      .toFixed(2);
-  }, [recheckedRows]);
+  const pendingTotal = str(summary?.pending_total ?? "0.00");
+  const recheckedTotal = str(summary?.rechecked_total ?? "0.00");
 
   const selectedTotal = useMemo(() => {
-    return allRows
-      .filter((r) => selectedIds.has(str(r.id)))
-      .reduce((acc, r) => acc.plus(new Decimal(str(r.amount || "0"))), new Decimal(0))
-      .toFixed(2);
-  }, [allRows, selectedIds]);
+    let total = new Decimal(0);
+    for (const id of selectedIds) {
+      total = total.plus(new Decimal(selectedAmounts[id] || "0"));
+    }
+    return total.toFixed(2);
+  }, [selectedAmounts, selectedIds]);
 
   const handleTabChange = (tab: "pending" | "rechecked" | "all") => {
     setStatusFilter(tab);
     setSelectedIds(new Set());
+    setSelectedAmounts({});
+    setPageOffset(0);
     setSaveError("");
     setSaveSuccess("");
   };
 
   const toggleSelect = (id: string) => {
+    const rowAmt = str(allRows.find((r) => str(r.id) === id)?.amount ?? "0");
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) {
@@ -2528,14 +2517,38 @@ export function OnlineVerificationReport({
       }
       return next;
     });
+    setSelectedAmounts((prev) => {
+      const next = { ...prev };
+      if (id in next && selectedIds.has(id)) {
+        delete next[id];
+      } else {
+        next[id] = rowAmt;
+      }
+      return next;
+    });
   };
 
   const toggleSelectAll = () => {
-    if (selectedIds.size === displayedRows.length && displayedRows.length > 0) {
-      setSelectedIds(new Set());
-    } else {
-      setSelectedIds(new Set(displayedRows.map((r) => str(r.id))));
-    }
+    const pageIds = paginatedRows.map((r) => str(r.id));
+    const allPageSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id));
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allPageSelected) {
+        for (const id of pageIds) next.delete(id);
+      } else {
+        for (const id of pageIds) next.add(id);
+      }
+      return next;
+    });
+    setSelectedAmounts((prev) => {
+      const next = { ...prev };
+      if (allPageSelected) {
+        for (const id of pageIds) delete next[id];
+      } else {
+        for (const r of paginatedRows) next[str(r.id)] = str(r.amount ?? "0");
+      }
+      return next;
+    });
   };
 
   const handleBatchSave = async () => {
@@ -2554,6 +2567,7 @@ export function OnlineVerificationReport({
       await qc.invalidateQueries({ queryKey: ["report-online-verification"] });
       setSaveSuccess(`✓ Successfully marked ${documentIds.length} online transaction(s) as rechecked.`);
       setSelectedIds(new Set());
+      setSelectedAmounts({});
     } catch (err: any) {
       setSaveError(err.message || "Failed to save rechecked status.");
     } finally {
@@ -2579,6 +2593,11 @@ export function OnlineVerificationReport({
         next.delete(docId);
         return next;
       });
+      setSelectedAmounts((prev) => {
+        const next = { ...prev };
+        delete next[docId];
+        return next;
+      });
     } catch (err: any) {
       setSaveError(err.message || "Failed to undo transaction status.");
     } finally {
@@ -2602,9 +2621,11 @@ export function OnlineVerificationReport({
       setTo(today);
     }
     setSelectedIds(new Set());
+    setSelectedAmounts({});
+    setPageOffset(0);
   };
 
-  const isAllSelected = displayedRows.length > 0 && selectedIds.size === displayedRows.length;
+  const isAllSelected = paginatedRows.length > 0 && paginatedRows.every((r) => selectedIds.has(str(r.id)));
 
   const renderStreamBadge = (stream: string) => {
     const s = String(stream || "").toLowerCase();
@@ -2735,10 +2756,15 @@ export function OnlineVerificationReport({
             <span>From:</span>
             <input
               type="date"
+              max={today}
               value={from}
               onChange={(e) => {
-                setFrom(e.target.value);
+                const val = e.target.value;
+                setFrom(val);
+                if (val && to && val > to) setTo(val);
                 setSelectedIds(new Set());
+                setSelectedAmounts({});
+                setPageOffset(0);
               }}
               style={{ padding: "4px 8px", fontSize: "0.85rem", borderRadius: 6, border: "1px solid #d6d3d1" }}
             />
@@ -2747,10 +2773,15 @@ export function OnlineVerificationReport({
             <span>To:</span>
             <input
               type="date"
+              max={today}
               value={to}
               onChange={(e) => {
-                setTo(e.target.value);
+                const val = e.target.value;
+                setTo(val);
+                if (val && from && val < from) setFrom(val);
                 setSelectedIds(new Set());
+                setSelectedAmounts({});
+                setPageOffset(0);
               }}
               style={{ padding: "4px 8px", fontSize: "0.85rem", borderRadius: 6, border: "1px solid #d6d3d1" }}
             />
@@ -2762,6 +2793,7 @@ export function OnlineVerificationReport({
             onChange={(e) => {
               setSelectedAccount(e.target.value);
               setSelectedIds(new Set());
+              setPageOffset(0);
             }}
             style={{
               padding: "4px 10px",
@@ -2824,7 +2856,7 @@ export function OnlineVerificationReport({
                 fontWeight: 700,
               }}
             >
-              {pendingRows.length}
+              {pendingCount}
             </span>
           </button>
 
@@ -2856,7 +2888,7 @@ export function OnlineVerificationReport({
                 fontWeight: 700,
               }}
             >
-              {recheckedRows.length}
+              {recheckedCount}
             </span>
           </button>
 
@@ -2888,7 +2920,7 @@ export function OnlineVerificationReport({
                 fontWeight: 700,
               }}
             >
-              {allRows.length}
+              {allCount}
             </span>
           </button>
         </div>
@@ -2910,7 +2942,10 @@ export function OnlineVerificationReport({
             type="text"
             placeholder="Search receipt, customer, notes, or amount…"
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setPageOffset(0);
+            }}
             style={{
               padding: "6px 12px 6px 32px",
               fontSize: "0.85rem",
@@ -2943,7 +2978,7 @@ export function OnlineVerificationReport({
               Pending Recheck
             </span>
             <div style={{ fontSize: 16, fontWeight: 700, color: "#b45309" }}>
-              {rupees(pendingTotal)} <span style={{ fontSize: 12, fontWeight: 500, color: "#78716c" }}>({pendingRows.length} items)</span>
+              {rupees(pendingTotal)} <span style={{ fontSize: 12, fontWeight: 500, color: "#78716c" }}>({pendingCount} items)</span>
             </div>
           </div>
 
@@ -2952,7 +2987,7 @@ export function OnlineVerificationReport({
               Already Rechecked
             </span>
             <div style={{ fontSize: 16, fontWeight: 700, color: "#15803d" }}>
-              {rupees(recheckedTotal)} <span style={{ fontSize: 12, fontWeight: 500, color: "#78716c" }}>({recheckedRows.length} items)</span>
+              {rupees(recheckedTotal)} <span style={{ fontSize: 12, fontWeight: 500, color: "#78716c" }}>({recheckedCount} items)</span>
             </div>
           </div>
 
@@ -3100,7 +3135,7 @@ export function OnlineVerificationReport({
               </tr>
             </thead>
             <tbody>
-              {displayedRows.map((r) => {
+              {paginatedRows.map((r) => {
                 const isSelected = selectedIds.has(str(r.id));
                 const isRechecked = Boolean(r.rechecked);
 
@@ -3244,6 +3279,30 @@ export function OnlineVerificationReport({
           </table>
         </div>
       )}
+
+      {(paginatedRows.length > 0 || pageOffset > 0) && (
+        <div className="pagination" style={{ marginTop: 14, flexWrap: "wrap", gap: 8 }}>
+          <Button
+            className="secondary"
+            disabled={pageOffset === 0}
+            onClick={() => setPageOffset(Math.max(0, pageOffset - PAGE_SIZE))}
+          >
+            Previous
+          </Button>
+          <span>
+            {paginatedRows.length > 0
+              ? `Records ${pageOffset + 1}–${pageOffset + paginatedRows.length}`
+              : `Offset ${pageOffset}`}
+          </span>
+          <Button
+            className="secondary"
+            disabled={!hasNextPage}
+            onClick={() => setPageOffset(pageOffset + PAGE_SIZE)}
+          >
+            Next
+          </Button>
+        </div>
+      )}
     </section>
   );
 }
@@ -3288,6 +3347,31 @@ export function ReportExplorer({
   const [txColStatus, setTxColStatus] = useState("");
   const [txColNote, setTxColNote] = useState("");
 
+  const [debouncedTxFilters, setDebouncedTxFilters] = useState({
+    search: "",
+    no: "",
+    dateSearch: "",
+    category: "",
+    amount: "",
+    status: "",
+    note: "",
+  });
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedTxFilters({
+        search: searchQuery.trim(),
+        no: txColNo.trim(),
+        dateSearch: txColDate.trim(),
+        category: txColCategory.trim(),
+        amount: txColAmount.trim(),
+        status: txColStatus.trim(),
+        note: txColNote.trim(),
+      });
+    }, 250);
+    return () => clearTimeout(t);
+  }, [searchQuery, txColNo, txColDate, txColCategory, txColAmount, txColStatus, txColNote]);
+
   const reportTabs = [
     { id: "day_ledger", label: "Daily Day Book (Ledger)", tableTitle: "DAILY DAY BOOK & CASH DRAWER RECONCILIATION" },
     { id: "online_verification", label: "Online Verification (Recheck)", tableTitle: "ONLINE TRANSACTIONS VERIFICATION & BANK RECHECK" },
@@ -3296,100 +3380,164 @@ export function ReportExplorer({
     { id: "closes", label: "Daily closes and differences", tableTitle: "DAILY CASH CLOSINGS & DIFFERENCES" },
   ];
 
+  const PAGE_SIZE = 15;
+  const chunkRowSpan = 90; // 6 pages × 15 rows; fetch 100 rows (10 lookahead)
+  const chunkFetchLimit = 100;
+  const isTxTab = activeTab === "transactions";
+  const isChunkedTab = isTxTab || activeTab === "closes";
+  const serverOffset = isChunkedTab ? Math.floor(offset / chunkRowSpan) * chunkRowSpan : offset;
+
   // Map tab id to actual API endpoint
-  const apiPath = `reports/${activeTab}?from=${from}&to=${to}&offset=${offset}`;
-
-  const q = useQuery<Row[]>({
-    queryKey: ["report", activeTab, from, to, searchQuery, offset],
-    queryFn: async () => {
-      const res = await api<Row>(apiPath, rowSchema);
-      return arr(res.rows);
-    },
-    enabled: activeTab !== "stock_verification" && activeTab !== "day_ledger" && activeTab !== "online_verification",
-  });
-
-  const rawRows: Row[] = q.data ?? [];
-  const normalizedRows: Row[] = rawRows.map((r) => {
-    let status = str(r.status ?? "");
-    if (!status) {
-      if (r.kind === "bill" || r.type === "bill") {
-        const parts = [str(r.settlement ?? "Unpaid")];
-        if (r.returned) parts.push("returned");
-        if (r.reversed) parts.push("reversal");
-        status = parts.join(" / ");
-      } else {
-        status = r.reversed ? "Reversed" : "Posted";
-      }
+  const apiPath = useMemo(() => {
+    const params = new URLSearchParams({ from, to, offset: String(serverOffset) });
+    if (isChunkedTab) {
+      params.set("limit", String(chunkFetchLimit));
+      if (debouncedTxFilters.search) params.set("search", debouncedTxFilters.search);
     }
-    return {
-      ...(r.matches ? { ...r, matches: JSON.stringify(r.matches) } : r),
-      status,
-    };
-  });
-
-  // Client-side text filter for tabs whose reports endpoint doesn't accept a search query directly
-  const data: Row[] = normalizedRows.filter((r) => {
-    if (searchQuery.trim()) {
-      const qLower = searchQuery.toLowerCase().trim();
-      const matchesSearch = Object.values(r).some((v) =>
-        String(v ?? "").toLowerCase().includes(qLower),
-      );
-      if (!matchesSearch) return false;
+    if (isTxTab) {
+      if (debouncedTxFilters.no) params.set("no", debouncedTxFilters.no);
+      if (debouncedTxFilters.dateSearch) params.set("dateSearch", debouncedTxFilters.dateSearch);
+      if (txColType) params.set("type", txColType);
+      if (debouncedTxFilters.category) params.set("category", debouncedTxFilters.category);
+      if (debouncedTxFilters.amount) params.set("amount", debouncedTxFilters.amount);
+      if (debouncedTxFilters.status) params.set("status", debouncedTxFilters.status);
+      if (debouncedTxFilters.note) params.set("note", debouncedTxFilters.note);
     }
-    if (activeTab === "transactions") {
-      if (txColNo.trim()) {
-        const noVal = String(r.no ?? "").toLowerCase();
-        if (!noVal.includes(txColNo.toLowerCase().trim())) return false;
+    return `reports/${activeTab}?${params.toString()}`;
+  }, [activeTab, from, to, serverOffset, isChunkedTab, isTxTab, txColType, debouncedTxFilters]);
+
+    const q = useQuery<{ rows: Row[]; summary: Row | null }>({
+      queryKey: ["report", activeTab, from, to, serverOffset, isTxTab ? txColType : "", isChunkedTab ? debouncedTxFilters : searchQuery],
+      queryFn: async () => {
+        const res = await api<Row>(apiPath, rowSchema);
+        const sum = res.summary && typeof res.summary === "object" ? (res.summary as Row) : null;
+        return { rows: arr(res.rows), summary: sum };
+      },
+      enabled: activeTab !== "stock_verification" && activeTab !== "day_ledger" && activeTab !== "online_verification",
+      placeholderData: (prev) => prev,
+    });
+
+    const rawRows: Row[] = q.data?.rows ?? [];
+    const serverTxSummary = q.data?.summary ?? null;
+    const normalizedRows: Row[] = rawRows.map((r) => {
+      if (activeTab === "closes") {
+        return r;
       }
-      if (txColDate.trim()) {
-        const qDate = txColDate.toLowerCase().trim();
-        const dateVal = String(r.date ?? "").toLowerCase();
-        const formattedVal = dateLabel(r.date).toLowerCase();
-        const stampVal = timeOnlyLabel(r.created_at).toLowerCase();
-        if (!dateVal.includes(qDate) && !formattedVal.includes(qDate) && !stampVal.includes(qDate)) return false;
-      }
-      if (txColType) {
-        const typeVal = String(r.type ?? "").toLowerCase();
-        if (txColType === "foods_receipt") {
-          if (!typeVal.startsWith("foods_receipt")) return false;
-        } else if (typeVal !== txColType.toLowerCase()) {
-          return false;
+      let status = str(r.status ?? "");
+      if (!status) {
+        if (r.kind === "bill" || r.type === "bill") {
+          const parts = [str(r.settlement ?? "Unpaid")];
+          if (r.returned) parts.push("returned");
+          if (r.reversed) parts.push("reversal");
+          status = parts.join(" / ");
+        } else {
+          status = r.reversed ? "Reversed" : "Posted";
         }
       }
-      if (txColCategory.trim()) {
-        const qCat = txColCategory.toLowerCase().trim();
-        const catVal = String(r.category ?? "").toLowerCase();
-        const subVal = String(r.subtext ?? "").toLowerCase();
-        if (!catVal.includes(qCat) && !subVal.includes(qCat)) return false;
-      }
-      if (txColAmount.trim()) {
-        const amtVal = String(r.amount ?? "").toLowerCase();
-        if (!amtVal.includes(txColAmount.toLowerCase().trim())) return false;
-      }
-      if (txColStatus.trim()) {
-        const statusVal = String(r.status ?? "").toLowerCase();
-        if (!statusVal.includes(txColStatus.toLowerCase().trim())) return false;
-      }
-      if (txColNote.trim()) {
-        const noteVal = String(r.note ?? "").toLowerCase();
-        if (!noteVal.includes(txColNote.toLowerCase().trim())) return false;
-      }
-    }
-    return true;
-  });
+      return {
+        ...(r.matches ? { ...r, matches: JSON.stringify(r.matches) } : r),
+        status,
+      };
+    });
 
-  const PAGE_SIZE = 15;
-  const grandTotal = useMemo(() => {
-    let sum = D(0);
-    for (const r of data) {
-      sum = sum.plus(D(str(r.amount || "0")));
-    }
-    return sum;
-  }, [data]);
-  const totalPages = Math.max(1, Math.ceil(data.length / PAGE_SIZE));
-  const currentPage = Math.min(Math.floor(offset / PAGE_SIZE), totalPages - 1);
-  const pageOffset = Math.max(0, currentPage * PAGE_SIZE);
-  const displayedRows = activeTab === "transactions" ? data.slice(pageOffset, pageOffset + PAGE_SIZE) : data;
+    // Client-side text filter for tabs whose reports endpoint doesn't accept a search query directly
+    const data: Row[] = normalizedRows.filter((r) => {
+      if (searchQuery.trim()) {
+        const qLower = searchQuery.toLowerCase().trim();
+        const matchesSearch = Object.values(r).some((v) =>
+          String(v ?? "").toLowerCase().includes(qLower),
+        );
+        if (!matchesSearch) return false;
+      }
+      if (activeTab === "transactions") {
+        if (txColNo.trim()) {
+          const noVal = String(r.no ?? "").toLowerCase();
+          if (!noVal.includes(txColNo.toLowerCase().trim())) return false;
+        }
+        if (txColDate.trim()) {
+          const qDate = txColDate.toLowerCase().trim();
+          const dateVal = String(r.date ?? "").toLowerCase();
+          const formattedVal = dateLabel(r.date).toLowerCase();
+          const stampVal = timeOnlyLabel(r.created_at).toLowerCase();
+          if (!dateVal.includes(qDate) && !formattedVal.includes(qDate) && !stampVal.includes(qDate)) return false;
+        }
+        if (txColType) {
+          const typeVal = String(r.type ?? "").toLowerCase();
+          if (txColType === "foods_receipt") {
+            if (!typeVal.startsWith("foods_receipt")) return false;
+          } else if (typeVal !== txColType.toLowerCase()) {
+            return false;
+          }
+        }
+        if (txColCategory.trim()) {
+          const qCat = txColCategory.toLowerCase().trim();
+          const catVal = String(r.category ?? "").toLowerCase();
+          const subVal = String(r.subtext ?? "").toLowerCase();
+          if (!catVal.includes(qCat) && !subVal.includes(qCat)) return false;
+        }
+        if (txColAmount.trim()) {
+          const amtVal = String(r.amount ?? "").toLowerCase();
+          if (!amtVal.includes(txColAmount.toLowerCase().trim())) return false;
+        }
+        if (txColStatus.trim()) {
+          const statusVal = String(r.status ?? "").toLowerCase();
+          if (!statusVal.includes(txColStatus.toLowerCase().trim())) return false;
+        }
+        if (txColNote.trim()) {
+          const noteVal = String(r.note ?? "").toLowerCase();
+          if (!noteVal.includes(txColNote.toLowerCase().trim())) return false;
+        }
+      }
+      return true;
+    });
+
+    const summaryTotals = useMemo(() => {
+      if (activeTab === "transactions" && serverTxSummary) {
+        return {
+          totalCount: Number(serverTxSummary.total_count ?? 0),
+          billed: D(str(serverTxSummary.billed ?? "0")),
+          collections: D(str(serverTxSummary.collections ?? "0")),
+          outflows: D(str(serverTxSummary.outflows ?? "0")),
+          transfers: D(str(serverTxSummary.transfers ?? "0")),
+        };
+      }
+      let billed = D(0);
+      let collections = D(0);
+      let outflows = D(0);
+      let transfers = D(0);
+      for (const r of data) {
+        if (r.reversed) continue;
+        const t = str(r.type).toLowerCase();
+        const amt = D(str(r.amount || "0"));
+        if (t === "bill" || t === "sales_return") {
+          billed = t === "sales_return" ? billed.minus(amt) : billed.plus(amt);
+        } else if (
+          t === "receipt_cash" ||
+          t === "receipt_online" ||
+          t.startsWith("foods_receipt") ||
+          t.startsWith("sony_receipt") ||
+          t === "employee_receipt"
+        ) {
+          collections = collections.plus(amt);
+        } else if (
+          t === "expense" ||
+          t === "salary" ||
+          t === "staff" ||
+          t === "given" ||
+          t === "salesman_refund"
+        ) {
+          outflows = outflows.plus(amt);
+        } else if (t === "bank_deposit" || t === "cash_transfer" || t === "cash_handover") {
+          transfers = transfers.plus(amt);
+        }
+      }
+    return { totalCount: null as number | null, billed, collections, outflows, transfers };
+  }, [activeTab, serverTxSummary, data]);
+
+  const localOffset = isChunkedTab ? Math.max(0, offset - serverOffset) : 0;
+  const displayedRows = isChunkedTab ? data.slice(localOffset, localOffset + PAGE_SIZE) : data;
+  const hasMoreOnServer = isChunkedTab && rawRows.length === chunkFetchLimit;
+  const hasNextTxPage = isChunkedTab && (localOffset + PAGE_SIZE < data.length || (data.length > 0 && hasMoreOnServer));
 
   const currentTabObj = reportTabs.find((t) => t.id === activeTab) ?? reportTabs[0];
 
@@ -3437,6 +3585,17 @@ export function ReportExplorer({
         ["note", "NOTE"],
       ];
     }
+    if (activeTab === "closes") {
+      return [
+        ["date", "DATE"],
+        ["account", "ACCOUNT"],
+        ["expected", "EXPECTED", true],
+        ["counted", "COUNTED", true],
+        ["difference", "DIFFERENCE", true],
+        ["reason", "REASON"],
+        ["state", "STATE"],
+      ];
+    }
     return reportColumns(data);
   };
 
@@ -3462,7 +3621,7 @@ export function ReportExplorer({
             Trial balances, salesman dues registers, and auditable ledger summaries
           </p>
         </div>
-        {activeTab !== "stock_verification" && activeTab !== "day_ledger" && (
+        {activeTab !== "stock_verification" && activeTab !== "day_ledger" && activeTab !== "online_verification" && (
           <Button
             type="button"
             onClick={handleExport}
@@ -3581,9 +3740,12 @@ export function ReportExplorer({
                 <span>From:</span>
                 <input
                   type="date"
+                  max={today}
                   value={from}
                   onChange={(e) => {
-                    setFrom(e.target.value);
+                    const val = e.target.value;
+                    setFrom(val);
+                    if (val && to && val > to) setTo(val);
                     setOffset(0);
                   }}
                   style={{ padding: "4px 8px", fontSize: "0.85rem", borderRadius: 6, border: "1px solid #d6d3d1" }}
@@ -3593,9 +3755,12 @@ export function ReportExplorer({
                 <span>To / As of:</span>
                 <input
                   type="date"
+                  max={today}
                   value={to}
                   onChange={(e) => {
-                    setTo(e.target.value);
+                    const val = e.target.value;
+                    setTo(val);
+                    if (val && from && val < from) setFrom(val);
                     setOffset(0);
                   }}
                   style={{ padding: "4px 8px", fontSize: "0.85rem", borderRadius: 6, border: "1px solid #d6d3d1" }}
@@ -3632,13 +3797,33 @@ export function ReportExplorer({
                       background: "#f8fafc",
                       border: "1px solid #cbd5e1",
                       borderRadius: 8,
-                      padding: "6px 14px",
-                      fontSize: "0.85rem",
+                      padding: "6px 12px",
+                      fontSize: "0.82rem",
                       color: "#475569",
                     }}
                   >
-                    <span style={{ color: "#64748b" }}>Total Records:</span>
-                    <strong style={{ color: "#0f172a", fontWeight: 700 }}>{data.length}</strong>
+                    <span style={{ color: "#64748b" }}>Records:</span>
+                    <strong style={{ color: "#0f172a", fontWeight: 700 }}>
+                      {summaryTotals.totalCount !== null
+                        ? summaryTotals.totalCount
+                        : `${serverOffset + data.length}${hasMoreOnServer ? "+" : ""}`}
+                    </strong>
+                  </div>
+                  <div
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      background: "#eff6ff",
+                      border: "1px solid #bfdbfe",
+                      borderRadius: 8,
+                      padding: "6px 12px",
+                      fontSize: "0.82rem",
+                      color: "#1e40af",
+                    }}
+                  >
+                    <span>Billed:</span>
+                    <strong style={{ fontWeight: 750 }}>{rupees(summaryTotals.billed)}</strong>
                   </div>
                   <div
                     style={{
@@ -3648,15 +3833,45 @@ export function ReportExplorer({
                       background: "#f0fdf4",
                       border: "1px solid #86efac",
                       borderRadius: 8,
-                      padding: "6px 14px",
-                      fontSize: "0.85rem",
+                      padding: "6px 12px",
+                      fontSize: "0.82rem",
                       color: "#166534",
                     }}
                   >
-                    <span style={{ color: "#15803d" }}>Grand Total:</span>
-                    <strong style={{ color: "#14532d", fontWeight: 750, fontSize: "0.95rem" }}>
-                      {rupees(grandTotal)}
-                    </strong>
+                    <span>Collections:</span>
+                    <strong style={{ fontWeight: 750 }}>{rupees(summaryTotals.collections)}</strong>
+                  </div>
+                  <div
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      background: "#fef2f2",
+                      border: "1px solid #fecaca",
+                      borderRadius: 8,
+                      padding: "6px 12px",
+                      fontSize: "0.82rem",
+                      color: "#991b1b",
+                    }}
+                  >
+                    <span>Outflows:</span>
+                    <strong style={{ fontWeight: 750 }}>{rupees(summaryTotals.outflows)}</strong>
+                  </div>
+                  <div
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      background: "#fffbeb",
+                      border: "1px solid #fde68a",
+                      borderRadius: 8,
+                      padding: "6px 12px",
+                      fontSize: "0.82rem",
+                      color: "#92400e",
+                    }}
+                  >
+                    <span>Transfers:</span>
+                    <strong style={{ fontWeight: 750 }}>{rupees(summaryTotals.transfers)}</strong>
                   </div>
                 </div>
 
@@ -3776,12 +3991,19 @@ export function ReportExplorer({
                         <option value="foods_receipt_cash">Foods Receipt Cash</option>
                         <option value="foods_receipt_online">Foods Receipt Online</option>
                         <option value="foods_receipt">Foods Receipt (All)</option>
+                        <option value="sony_receipt_cash">Sony Receipt Cash</option>
+                        <option value="sony_receipt_online">Sony Receipt Online</option>
                         <option value="sales_return">Sales Return</option>
                         <option value="expense">Expense</option>
                         <option value="salary">Salary</option>
+                        <option value="staff">Staff Advance</option>
+                        <option value="given">Loan Given</option>
+                        <option value="borrowed">Loan Borrowed</option>
                         <option value="employee_receipt">Employee Receipt</option>
+                        <option value="cash_handover">Cash Handover</option>
                         <option value="bank_deposit">Bank Deposit</option>
                         <option value="cash_transfer">Cash Transfer</option>
+                        <option value="reversal">Reversal</option>
                       </select>
                     </th>
                     <th style={{ padding: "6px 8px" }}>
@@ -3997,7 +4219,7 @@ export function ReportExplorer({
             </div>
           ) : (
             <Table
-              rows={data.map((r) => ({
+              rows={displayedRows.map((r) => ({
                 ...r,
                 salesman_id:
                   arr(masters.salesmen).find((s) => s.id === r.salesman_id)?.name ??
@@ -4030,25 +4252,26 @@ export function ReportExplorer({
               borderTop: '1px solid #f5f5f4',
             }}
           >
-            {activeTab === "transactions" ? (
+            {isChunkedTab ? (
               <>
                 <span style={{ fontSize: '0.85rem', color: '#78716c' }}>
-                  Showing {data.length === 0 ? 0 : pageOffset + 1}–{Math.min(pageOffset + PAGE_SIZE, data.length)} of {data.length} records (Page {data.length === 0 ? 0 : currentPage + 1} of {totalPages})
+                  Records {displayedRows.length === 0 ? 0 : offset + 1}–{offset + displayedRows.length}
+                  {hasMoreOnServer ? "+" : ` of ${serverOffset + data.length}`}
                 </span>
                 <div className="pagination" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                   <Button
                     className="secondary"
-                    disabled={pageOffset === 0}
-                    onClick={() => setOffset(Math.max(0, pageOffset - PAGE_SIZE))}
+                    disabled={offset === 0 || q.isFetching}
+                    onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
                   >
                     Previous
                   </Button>
                   <Button
                     className="secondary"
-                    disabled={pageOffset + PAGE_SIZE >= data.length}
-                    onClick={() => setOffset(pageOffset + PAGE_SIZE)}
+                    disabled={!hasNextTxPage || q.isFetching}
+                    onClick={() => setOffset(offset + PAGE_SIZE)}
                   >
-                    Next
+                    {q.isFetching ? "Loading…" : "Next"}
                   </Button>
                 </div>
               </>
@@ -4095,7 +4318,13 @@ export function BookExplorer({
     [from, setFrom] = useState(date),
     [to, setTo] = useState(date),
     [offset, setOffset] = useState(0);
-  const selected = accountId || str(arr(masters.accounts)[0]?.id),
+  useEffect(() => {
+    setFrom(date);
+    setTo(date);
+    setOffset(0);
+  }, [date]);
+  const activeAccounts = arr(masters.accounts).filter((a) => a.active !== false);
+  const selected = accountId || str(activeAccounts[0]?.id ?? arr(masters.accounts)[0]?.id),
     q = useQuery({
       queryKey: ["book", selected, from, to, offset],
       queryFn: () =>
@@ -4114,7 +4343,7 @@ export function BookExplorer({
               setOffset(0);
             }}
           >
-            {arr(masters.accounts).map((a) => (
+            {activeAccounts.map((a) => (
               <option key={str(a.id)} value={str(a.id)}>
                 {str(a.name)} · {str(a.holder)}
               </option>
@@ -4126,7 +4355,9 @@ export function BookExplorer({
             type="date"
             value={from}
             onChange={(e) => {
-              setFrom(e.target.value);
+              const val = e.target.value;
+              setFrom(val);
+              if (val && to && val > to) setTo(val);
               setOffset(0);
             }}
           />
@@ -4136,7 +4367,9 @@ export function BookExplorer({
             type="date"
             value={to}
             onChange={(e) => {
-              setTo(e.target.value);
+              const val = e.target.value;
+              setTo(val);
+              if (val && from && val < from) setFrom(val);
               setOffset(0);
             }}
           />

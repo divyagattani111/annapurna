@@ -1,10 +1,9 @@
-import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Search, Star, X } from "lucide-react";
-import { documentListResponse, rowsSchema } from "@ledger/contracts";
+import React, { useState, useEffect, useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { rowsSchema } from "@ledger/contracts";
 import { api } from "../api";
-import { Button, Table, Field, Empty, DocLink, NoteTooltip, ActorBadge } from "./ui";
-import { type Row, str, arr, rupees, formatDateTime, dateLabel, timeOnlyLabel, resolveTransactionType, type TransactionTypeMeta } from "../utils/helpers";
+import { Button, NoteTooltip, ActorBadge } from "./ui";
+import { type Row, str, rupees, dateLabel, timeOnlyLabel, resolveTransactionType } from "../utils/helpers";
 
 export function Documents({
   onSelect,

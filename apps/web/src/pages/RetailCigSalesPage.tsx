@@ -2,7 +2,6 @@ import React, {
   useEffect,
   useRef,
   useState,
-  useCallback,
   useMemo,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -11,7 +10,6 @@ import Decimal from "decimal.js";
 import {
   AlertCircle,
   Banknote,
-  CheckCircle,
   CheckCircle2,
   CreditCard,
   ExternalLink,
@@ -21,34 +19,30 @@ import {
   Layers,
   Pencil,
   Plus,
-  Search,
   Trash2,
   Users,
-  X,
 } from "lucide-react";
 import {
-  rowsSchema, rowSchema, commandResult, commands, cleanMoney, cleanDecimal,
-  parseMultiAmounts, cleanIndianPhone, type CommandName,
-  encodeCsvRows,
+  rowsSchema, rowSchema, commandResult, cleanMoney,
+  parseMultiAmounts,
 } from "@ledger/contracts";
 import { api } from "../api";
-import { Button, Field, Empty, Metric } from "../components/ui";
+import { Button, Empty, Metric } from "../components/ui";
 import { DraftReviewModal } from "../components/DraftReviewModal";
 import { ProductScanDisambiguationModal } from "../components/ProductScanDisambiguationModal";
 import { Documents } from "../components/Documents";
 import { MasterForm } from "./MasterRecordsManager";
 import {
-  D, str, arr, rupees, formatCents, parseCents, parseMoneyNumber,
-  formatBilledCaption, dateLabel, timeOnlyLabel, formatDateTime, type Row,
+  D, str, arr, rupees,
+  formatBilledCaption, dateLabel, formatDateTime, type Row,
 } from "../utils/helpers";
 import {
-  getProductBarcodes, matchProductsByScanOrCode, matchProductByScanOrCode,
   useGlobalBarcodeScanner,
 } from "../utils/barcodeScanner";
 import {
-  CustomerSearchableSelect, ProductIdSearchableSelect, ProductSearchableSelect,
+  ProductIdSearchableSelect, ProductSearchableSelect,
   ConfectionerySearchableSelect, BarcodeScannerInput,
-  type ConfectioneryRowItem, type DraftConfectioneryItem,
+  type ConfectioneryRowItem,
 } from "../components/selectors";
 import {
   RETAIL_BILL_LOCAL_DRAFT_KEY,
@@ -806,7 +800,11 @@ export function RetailCigSalesPage({
         <Metric
           label="Customers Dues"
           value={retailStats.customerDues ?? "0.00"}
-          caption={`Overall billed: ${rupees(retailStats.totalBilled ?? "0.00")} · Received: ${rupees(retailStats.totalReceived ?? "0.00")}`}
+          caption={
+            !D(str(retailStats.totalOpening ?? "0")).isZero()
+              ? `Opening: ${rupees(retailStats.totalOpening ?? "0.00")} · Billed: ${rupees(retailStats.totalBilled ?? "0.00")}${D(str(retailStats.totalReturned ?? "0")).gt(0) ? ` · Returns: ${rupees(retailStats.totalReturned)}` : ""} · Received: ${rupees(retailStats.totalReceived ?? "0.00")}`
+              : `Overall billed: ${rupees(retailStats.totalBilled ?? "0.00")}${D(str(retailStats.totalReturned ?? "0")).gt(0) ? ` · Returns: ${rupees(retailStats.totalReturned)}` : ""} · Received: ${rupees(retailStats.totalReceived ?? "0.00")}`
+          }
           accent
         />
         <Metric
@@ -2235,10 +2233,10 @@ export function RetailCigSalesPage({
                               <span>{parsed.length} split online records:</span>
                               {parsed.map((p, i) => (
                                 <span key={i} style={{ background: "#e0f2fe", padding: "1px 6px", borderRadius: 4, fontWeight: 600 }}>
-                                  ₹{p}
+                                  {rupees(p)}
                                 </span>
                               ))}
-                              <strong style={{ color: "#0c4a6e" }}>(Total ₹{totalParsed})</strong>
+                              <strong style={{ color: "#0c4a6e" }}>(Total {rupees(totalParsed)})</strong>
                             </div>
                           );
                         }
@@ -2265,9 +2263,9 @@ export function RetailCigSalesPage({
                           justifyContent: "space-between",
                         }}
                       >
-                        <span>₹{billPayTotalVal.toFixed(2)}</span>
+                        <span>{rupees(billPayTotalVal.toFixed(2))}</span>
                         <span style={{ fontSize: 10, color: "#166534", fontWeight: 500 }}>
-                          {billPayCashVal.gt(0) || billPayOnlineVal.gt(0) ? `${billPayCashVal.toFixed(2)} + ${billPayOnlineVal.toFixed(2)}` : ""}
+                          {billPayCashVal.gt(0) || billPayOnlineVal.gt(0) ? `${rupees(billPayCashVal.toFixed(2))} + ${rupees(billPayOnlineVal.toFixed(2))}` : ""}
                         </span>
                       </div>
                     </div>
@@ -2587,10 +2585,10 @@ export function RetailCigSalesPage({
                         <span>{parsed.length} split online records:</span>
                         {parsed.map((p, i) => (
                           <span key={i} style={{ background: "#e0f2fe", padding: "1px 6px", borderRadius: 4, fontWeight: 600 }}>
-                            ₹{p}
+                            {rupees(p)}
                           </span>
                         ))}
-                        <strong style={{ color: "#0c4a6e" }}>(Total ₹{totalParsed})</strong>
+                        <strong style={{ color: "#0c4a6e" }}>(Total {rupees(totalParsed)})</strong>
                       </div>
                     );
                   }
@@ -2619,11 +2617,11 @@ export function RetailCigSalesPage({
                     <label style={{ fontSize: 13, fontWeight: 700, color: "#166534" }}>Total Received (₹)</label>
                   </div>
                   <div style={{ fontSize: 24, fontWeight: 800, color: "#15803d", padding: "6px 0" }}>
-                    ₹{receiveTotalVal.toFixed(2)}
+                    {rupees(receiveTotalVal.toFixed(2))}
                   </div>
                 </div>
                 <div style={{ fontSize: 11, color: "#166534", marginTop: 4 }}>
-                  Cash: ₹{receiveCashVal.toFixed(2)} + Online: ₹{receiveOnlineVal.toFixed(2)}
+                  Cash: {rupees(receiveCashVal.toFixed(2))} + Online: {rupees(receiveOnlineVal.toFixed(2))}
                 </div>
               </div>
             </div>

@@ -2,18 +2,12 @@ import React, {
   useEffect,
   useRef,
   useState,
-  useCallback,
-  useMemo,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { z } from "zod";
 import {
   MessageCircle,
   X,
   Printer,
-  Download,
-  Search,
-  Bluetooth,
   Usb,
   Zap,
   ChevronDown,
@@ -29,25 +23,15 @@ import {
   printViaSerial,
 } from "../utils/thermalPrinter";
 import {
-  rowsSchema, rowSchema, commandResult, commands, cleanMoney, cleanDecimal,
-  parseMultiAmounts, cleanIndianPhone, type CommandName,
-  encodeCsvRows,
+  rowsSchema, commandResult, cleanMoney,
+  cleanIndianPhone, type CommandName,
 } from "@ledger/contracts";
 import { api } from "../api";
-import { Button, Table, DocLink, Empty, Field, ActorBadge } from "../components/ui";
+import { Button, Table, DocLink, ActorBadge } from "../components/ui";
 import {
-  D, str, arr, rupees, formatCents, parseCents, parseMoneyNumber,
-  formatBilledCaption, dateLabel, timeOnlyLabel, formatDateTime, type Row,
+  D, str, arr, rupees,
+  dateLabel, type Row,
 } from "../utils/helpers";
-import {
-  getProductBarcodes, matchProductsByScanOrCode, matchProductByScanOrCode,
-  useGlobalBarcodeScanner,
-} from "../utils/barcodeScanner";
-import {
-  CustomerSearchableSelect, ProductIdSearchableSelect, ProductSearchableSelect,
-  ConfectionerySearchableSelect, BarcodeScannerInput,
-  type ConfectioneryRowItem, type DraftConfectioneryItem,
-} from "../components/selectors";
 
 
 function buildWhatsAppMessage(d: Row, businessName: string): string {

@@ -4,7 +4,7 @@
  */
 import React, { useEffect, useRef, useState } from "react";
 import { Barcode, Store, Search, ScanBarcode, CheckCircle2, X } from "lucide-react";
-import { matchProductsByScanOrCode, matchProductByScanOrCode, getProductBarcodes } from "../utils/barcodeScanner";
+import { matchProductsByScanOrCode, getProductBarcodes } from "../utils/barcodeScanner";
 import { str, rupees, type Row } from "../utils/helpers";
 import { Button } from "./ui";
 

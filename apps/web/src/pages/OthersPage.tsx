@@ -10,14 +10,9 @@ import {
   Printer,
   ChevronDown,
   ChevronUp,
-  Clock,
-  CheckCircle2,
-  AlertCircle,
   Building2,
   Wallet,
   ArrowRight,
-  PlusCircle,
-  Sparkles,
   Users,
 } from "lucide-react";
 import {
@@ -27,18 +22,51 @@ import {
   parseMultiAmounts,
 } from "@ledger/contracts";
 import { api } from "../api";
-import { Button, Field, Empty } from "../components/ui";
+import { Button, Field } from "../components/ui";
 import { Documents, SignaturePad } from "../components/Documents";
 import {
   D,
   str,
   arr,
   rupees,
-  parseMoneyNumber,
-  formatDateTime,
-  dateLabel,
   type Row,
 } from "../utils/helpers";
+
+function isMudhasirAccount(a: Row): boolean {
+  const n = str(a.name).toLowerCase();
+  const h = str(a.holder).toLowerCase();
+  return n.includes("mudhasir") || n.includes("mubashir") || h.includes("mudhasir") || h.includes("mubashir");
+}
+
+function pickManagerAccounts(accounts: Row[]) {
+  const activeCashAccounts = accounts.filter(
+    (a) => a.type === "cash" && a.active !== false && !isMudhasirAccount(a),
+  );
+  const activeBankAccounts = accounts.filter(
+    (a) => a.type === "bank" && a.active !== false && !isMudhasirAccount(a),
+  );
+  const fallbackCash = accounts.filter((a) => a.type === "cash" && a.active !== false);
+  const fallbackBank = accounts.filter((a) => a.type === "bank" && a.active !== false);
+
+  const cashAccounts = activeCashAccounts.length > 0 ? activeCashAccounts : fallbackCash;
+  const bankAccounts = activeBankAccounts.length > 0 ? activeBankAccounts : fallbackBank;
+
+  const managerCashAcc =
+    cashAccounts.find((a) => str(a.name).toLowerCase().includes("manager")) ?? cashAccounts[0];
+  const managerBankAcc =
+    bankAccounts.find(
+      (a) =>
+        str(a.name).toLowerCase().includes("receiving") ||
+        str(a.name).toLowerCase().includes("manager"),
+    ) ?? bankAccounts[0];
+
+  return {
+    cashAccounts,
+    bankAccounts,
+    defaultCash: str(managerCashAcc?.id ?? ""),
+    defaultBank: str(managerBankAcc?.id ?? ""),
+  };
+}
 
 interface OthersPageProps {
   date: string;
@@ -210,10 +238,7 @@ function FoodsCollectionTab({
   const [showOptionalDetails, setShowOptionalDetails] = useState(false);
 
   const accounts = arr(masters.accounts);
-  const cashAccounts = accounts.filter((a) => a.type === "cash");
-  const bankAccounts = accounts.filter((a) => a.type === "bank");
-  const defaultCash = str(cashAccounts[0]?.id ?? "");
-  const defaultBank = str(bankAccounts[0]?.id ?? "");
+  const { defaultCash, defaultBank } = pickManagerAccounts(accounts);
 
   // Load foods salesmen
   const foodsSalesmenQuery = useQuery({
@@ -234,6 +259,9 @@ function FoodsCollectionTab({
   // Form states
   const [selectedSalesman, setSelectedSalesman] = useState("");
   const [collectionDate, setCollectionDate] = useState(date);
+  useEffect(() => {
+    setCollectionDate(date);
+  }, [date]);
   const [billNo, setBillNo] = useState("");
   const [foodItems, setFoodItems] = useState("");
   const [cashAmount, setCashAmount] = useState("");
@@ -253,14 +281,16 @@ function FoodsCollectionTab({
     queryFn: async () => {
       const params = new URLSearchParams();
       params.set("kind", "foods_receipt");
-      params.set("limit", "100");
+      params.set("from", date);
+      params.set("to", date);
+      params.set("limit", "200");
       return (await api(`documents?${params.toString()}`, rowsSchema)) as Row[];
     },
   });
 
   const allReceipts = todayReceiptsQuery.data ?? [];
   const todayReceipts = allReceipts.filter(
-    (r) => str(r.business_date) === date || str(r.date) === date
+    (r) => !r.reversed && (str(r.business_date) === date || str(r.date) === date)
   );
 
   const todayCashTotal = todayReceipts.reduce((acc, r) => {
@@ -359,24 +389,37 @@ function FoodsCollectionTab({
       return;
     }
 
-    const cashNum = cashVal.toNumber();
-    const bankNum = totalBankParsed.toNumber();
+    const rawCashTrim = cashAmount.trim();
+    if (rawCashTrim && (!cleanCash || D(cleanCash).lt(0))) {
+      setError("Cash amount must be a valid non-negative amount.");
+      return;
+    }
+    const rawBankTrim = bankAmount.trim();
+    if (rawBankTrim && parsedBankAmounts.length === 0 && cleanMoney(rawBankTrim) !== "0.00") {
+      setError("Online amount must contain valid positive amount(s) (e.g. 500 or 500 + 1,200).");
+      return;
+    }
 
-    if (cashNum <= 0 && bankNum <= 0) {
+    const hasCash = cashVal.gt(0);
+    const hasBank = parsedBankAmounts.length > 0;
+
+    if (!hasCash && !hasBank) {
       setError("Please enter at least one amount (cash or bank/online).");
       return;
     }
 
     setBusy(true);
-    try {
-      const salesmanObj = foodsSalesmen.find(
-        (f) => f.name === selectedSalesman || f.id === selectedSalesman
-      );
-      const foodsSalesmanId = salesmanObj?.id;
-      const foodsDisplayName = salesmanObj?.name || selectedSalesman;
-      const messages: string[] = [];
+    const salesmanObj = foodsSalesmen.find(
+      (f) => f.name === selectedSalesman || f.id === selectedSalesman
+    );
+    const foodsSalesmanId = salesmanObj?.id;
+    const foodsDisplayName = salesmanObj?.name || selectedSalesman;
+    const messages: string[] = [];
+    let cashPosted = false;
+    let postedOnlineCount = 0;
 
-      if (cashNum > 0) {
+    try {
+      if (hasCash) {
         await api(
           "commands/foodsReceipt",
           commandResult,
@@ -395,34 +438,42 @@ function FoodsCollectionTab({
           "POST",
           crypto.randomUUID()
         );
+        cashPosted = true;
         messages.push(`Cash ₹${cleanCash} posted to Cash Drawer`);
       }
 
-      if (bankNum > 0) {
-        await api(
-          "commands/foodsReceipt",
-          commandResult,
-          {
-            date: collectionDate,
-            foodsSalesman: foodsDisplayName,
-            foodsSalesmanId,
-            billNo: billNo.trim(),
-            foodItems: foodItems.trim(),
-            method: "online",
-            cashAmount: "0.00",
-            bankAmount: totalBankParsed.toFixed(2),
-            bankAmounts:
-              parsedBankAmounts.length > 0 ? parsedBankAmounts : undefined,
-            bankAccountId: bankAccountId || defaultBank || undefined,
-            verified: false,
-            note: notes.trim(),
-          },
-          "POST",
-          crypto.randomUUID()
-        );
+      if (hasBank) {
+        for (let idx = 0; idx < parsedBankAmounts.length; idx++) {
+          const amt = parsedBankAmounts[idx];
+          const suffix = parsedBankAmounts.length > 1 ? ` (${idx + 1}/${parsedBankAmounts.length})` : "";
+          const splitNote = notes.trim()
+            ? `${notes.trim()}${suffix}`
+            : (parsedBankAmounts.length > 1 ? `Split online entry${suffix}` : "");
+          await api(
+            "commands/foodsReceipt",
+            commandResult,
+            {
+              date: collectionDate,
+              foodsSalesman: foodsDisplayName,
+              foodsSalesmanId,
+              billNo: billNo.trim(),
+              foodItems: foodItems.trim(),
+              method: "online",
+              cashAmount: "0.00",
+              bankAmount: amt,
+              bankAmounts: [amt],
+              bankAccountId: bankAccountId || defaultBank || undefined,
+              verified: false,
+              note: splitNote,
+            },
+            "POST",
+            crypto.randomUUID()
+          );
+          postedOnlineCount++;
+        }
         messages.push(
           `Online ₹${totalBankParsed.toFixed(2)}${parsedBankAmounts.length > 1
-            ? ` (${parsedBankAmounts.length} split items)`
+            ? ` (${parsedBankAmounts.length} separate entries)`
             : ""
           } queued for verification`
         );
@@ -438,7 +489,19 @@ function FoodsCollectionTab({
       setShowOptionalDetails(false);
       await qc.invalidateQueries();
     } catch (err) {
-      setError((err as Error).message);
+      if (cashPosted || postedOnlineCount > 0) {
+        if (cashPosted) setCashAmount("");
+        if (postedOnlineCount > 0) {
+          const remaining = parsedBankAmounts.slice(postedOnlineCount);
+          setBankAmount(remaining.join(" + "));
+        }
+        await qc.invalidateQueries();
+        setError(
+          `Partially saved (${messages.join(", ")}${postedOnlineCount > 0 ? `, ${postedOnlineCount} online entry posted` : ""}), but remaining entry failed: ${(err as Error).message}`
+        );
+      } else {
+        setError((err as Error).message);
+      }
     } finally {
       setBusy(false);
     }
@@ -870,6 +933,7 @@ function FoodsCollectionTab({
                 <input
                   type="date"
                   value={collectionDate}
+                  max={date}
                   onChange={(e) => setCollectionDate(e.target.value)}
                   required
                 />
@@ -971,7 +1035,7 @@ function FoodsCollectionTab({
                         fontWeight: 600,
                       }}
                     >
-                      ₹{amt}
+                      {rupees(amt)}
                     </span>
                   ))}
                 </div>
@@ -996,7 +1060,7 @@ function FoodsCollectionTab({
               >
                 <span>Total Received</span>
                 <span style={{ fontSize: 18, fontWeight: 800 }}>
-                  ₹{currentTotal.toFixed(2)}
+                  {rupees(currentTotal.toFixed(2))}
                 </span>
               </div>
             </div>
@@ -1096,10 +1160,12 @@ function SonyCollectionTab({
 }) {
   const qc = useQueryClient();
   const accounts = arr(masters.accounts);
-  const defaultCash = str(accounts.find((a) => a.type === "cash")?.id ?? "");
-  const defaultBank = str(accounts.find((a) => a.type === "bank")?.id ?? "");
+  const { defaultCash, defaultBank } = pickManagerAccounts(accounts);
 
   const [collectionDate, setCollectionDate] = useState(date);
+  useEffect(() => {
+    setCollectionDate(date);
+  }, [date]);
   const [area, setArea] = useState("");
   const [cashAmount, setCashAmount] = useState("");
   const [bankAmount, setBankAmount] = useState("");
@@ -1116,18 +1182,20 @@ function SonyCollectionTab({
   const [createdDocId, setCreatedDocId] = useState<string | null>(null);
 
   const sonyReceiptsQuery = useQuery({
-    queryKey: ["documents", "sony_receipt"],
+    queryKey: ["documents", "sony_receipt", date],
     queryFn: async () => {
       const params = new URLSearchParams();
       params.set("kind", "sony_receipt");
-      params.set("limit", "100");
+      params.set("from", date);
+      params.set("to", date);
+      params.set("limit", "200");
       return (await api(`documents?${params.toString()}`, rowsSchema)) as Row[];
     },
   });
 
   const allReceipts = sonyReceiptsQuery.data ?? [];
   const todayReceipts = allReceipts.filter(
-    (r) => str(r.business_date) === date || str(r.date) === date
+    (r) => !r.reversed && (str(r.business_date) === date || str(r.date) === date)
   );
 
   const todayCashTotal = todayReceipts.reduce((acc, r) => {
@@ -1142,23 +1210,36 @@ function SonyCollectionTab({
 
   const todayGrandTotal = todayCashTotal.plus(todayBankTotal);
 
+  const parsedBankAmounts = parseMultiAmounts(bankAmount);
+  const totalBankParsed = parsedBankAmounts.reduce(
+    (acc, curr) => acc.plus(D(curr)),
+    D(0)
+  );
+  const cleanCash = cleanMoney(cashAmount);
+  const cashVal = cleanCash && !isNaN(Number(cleanCash)) && D(cleanCash).gt(0) ? D(cleanCash) : D(0);
+  const currentTotal = cashVal.plus(totalBankParsed);
+
   const handleSonySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     setSuccess("");
     setCreatedDocId(null);
 
-    const cleanCash = cleanMoney(cashAmount);
-    const parsedBankAmounts = parseMultiAmounts(bankAmount);
-    const totalBankParsed = parsedBankAmounts.reduce(
-      (acc, curr) => acc.plus(D(curr)),
-      D(0)
-    );
+    const rawCashTrim = cashAmount.trim();
+    if (rawCashTrim && (!cleanCash || D(cleanCash).lt(0))) {
+      setError("Cash amount must be a valid non-negative amount.");
+      return;
+    }
+    const rawBankTrim = bankAmount.trim();
+    if (rawBankTrim && parsedBankAmounts.length === 0 && cleanMoney(rawBankTrim) !== "0.00") {
+      setError("Online amount must contain valid positive amount(s) (e.g. 1500 or 1500 + 500).");
+      return;
+    }
 
-    const cashNum = cleanCash ? parseMoneyNumber(cleanCash) : 0;
-    const bankNum = totalBankParsed.toNumber();
+    const hasCash = cashVal.gt(0);
+    const hasBank = parsedBankAmounts.length > 0;
 
-    if (cashNum <= 0 && bankNum <= 0) {
+    if (!hasCash && !hasBank) {
       setError("Please enter at least one collection amount (Cash or Online).");
       return;
     }
@@ -1168,11 +1249,13 @@ function SonyCollectionTab({
     }
 
     setBusy(true);
-    try {
-      const messages: string[] = [];
-      let lastId: string | null = null;
+    const messages: string[] = [];
+    let lastId: string | null = null;
+    let cashPosted = false;
+    let postedOnlineCount = 0;
 
-      if (cashNum > 0) {
+    try {
+      if (hasCash) {
         const res = await api(
           "commands/sonyReceipt",
           commandResult,
@@ -1189,31 +1272,40 @@ function SonyCollectionTab({
           crypto.randomUUID()
         );
         if (res?.id) lastId = res.id;
+        cashPosted = true;
         messages.push(`Cash ₹${cleanCash} deposited to Cash Drawer`);
       }
 
-      if (bankNum > 0) {
-        const res = await api(
-          "commands/sonyReceipt",
-          commandResult,
-          {
-            date: collectionDate,
-            area: area.trim(),
-            method: "online",
-            cashAmount: "0.00",
-            bankAmount: totalBankParsed.toFixed(2),
-            bankAmounts: parsedBankAmounts.length > 0 ? parsedBankAmounts : undefined,
-            bankAccountId: defaultBank || undefined,
-            verified: false,
-            note: notes.trim(),
-          },
-          "POST",
-          crypto.randomUUID()
-        );
-        if (res?.id) lastId = res.id;
+      if (hasBank) {
+        for (let idx = 0; idx < parsedBankAmounts.length; idx++) {
+          const amt = parsedBankAmounts[idx];
+          const suffix = parsedBankAmounts.length > 1 ? ` (${idx + 1}/${parsedBankAmounts.length})` : "";
+          const splitNote = notes.trim()
+            ? `${notes.trim()}${suffix}`
+            : (parsedBankAmounts.length > 1 ? `Split online entry${suffix}` : "");
+          const res = await api(
+            "commands/sonyReceipt",
+            commandResult,
+            {
+              date: collectionDate,
+              area: area.trim(),
+              method: "online",
+              cashAmount: "0.00",
+              bankAmount: amt,
+              bankAmounts: [amt],
+              bankAccountId: defaultBank || undefined,
+              verified: false,
+              note: splitNote,
+            },
+            "POST",
+            crypto.randomUUID()
+          );
+          if (res?.id) lastId = res.id;
+          postedOnlineCount++;
+        }
         messages.push(
           `Online ₹${totalBankParsed.toFixed(2)}${parsedBankAmounts.length > 1
-            ? ` (${parsedBankAmounts.length} split items)`
+            ? ` (${parsedBankAmounts.length} separate entries)`
             : ""
           } queued for bank verification`
         );
@@ -1227,7 +1319,19 @@ function SonyCollectionTab({
       setNotes("");
       await qc.invalidateQueries();
     } catch (err) {
-      setError((err as Error).message);
+      if (cashPosted || postedOnlineCount > 0) {
+        if (cashPosted) setCashAmount("");
+        if (postedOnlineCount > 0) {
+          const remaining = parsedBankAmounts.slice(postedOnlineCount);
+          setBankAmount(remaining.join(" + "));
+        }
+        await qc.invalidateQueries();
+        setError(
+          `Partially saved (${messages.join(", ")}${postedOnlineCount > 0 ? `, ${postedOnlineCount} online entry posted` : ""}), but remaining entry failed: ${(err as Error).message}`
+        );
+      } else {
+        setError((err as Error).message);
+      }
     } finally {
       setBusy(false);
     }
@@ -1339,6 +1443,7 @@ function SonyCollectionTab({
               <input
                 type="date"
                 value={collectionDate}
+                max={date}
                 onChange={(e) => setCollectionDate(e.target.value)}
                 required
               />
@@ -1410,6 +1515,62 @@ function SonyCollectionTab({
             </div>
           </div>
 
+          {/* Split info pill + Online & Cash+Online totals */}
+          {parsedBankAmounts.length > 1 && (
+            <div
+              style={{
+                fontSize: 11,
+                color: "#0369a1",
+                display: "flex",
+                flexWrap: "wrap",
+                gap: 4,
+                alignItems: "center",
+                marginBottom: 8,
+              }}
+            >
+              <span>Split online entries ({parsedBankAmounts.length}):</span>
+              {parsedBankAmounts.map((amt, idx) => (
+                <span
+                  key={idx}
+                  style={{
+                    background: "#e0f2fe",
+                    padding: "1px 6px",
+                    borderRadius: 4,
+                    fontWeight: 600,
+                  }}
+                >
+                  {rupees(amt)}
+                </span>
+              ))}
+              <strong style={{ color: "#0c4a6e" }}>(Online Total {rupees(totalBankParsed.toFixed(2))})</strong>
+            </div>
+          )}
+
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: 8,
+              padding: "8px 12px",
+              borderRadius: 6,
+              marginTop: 4,
+              background: currentTotal.gt(0) ? "#faf5ff" : "#f5f5f4",
+              border: currentTotal.gt(0) ? "1.5px solid #c4b5fd" : "1px solid #e7e5e4",
+              color: currentTotal.gt(0) ? "#6b21a8" : "#78716c",
+              fontWeight: 700,
+              fontSize: 14,
+            }}
+          >
+            <span>
+              Cash: {rupees(cashVal.toFixed(2))} + Online: {rupees(totalBankParsed.toFixed(2))}
+            </span>
+            <span style={{ fontSize: 17, fontWeight: 800 }}>
+              Total: {rupees(currentTotal.toFixed(2))}
+            </span>
+          </div>
+
           {error && <p role="alert" className="error" style={{ marginTop: 12 }}>{error}</p>}
           {success && (
             <div
@@ -1441,124 +1602,11 @@ function SonyCollectionTab({
       </section>
 
       {/* Sony Collection Register Table below */}
-      <section className="panel" style={{ paddingBottom: 16 }}>
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            marginBottom: 14,
-            borderBottom: "1px solid #f5f5f4",
-            paddingBottom: 8,
-          }}
-        >
-          <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: "#292524" }}>
-            Sony Collections Register
-          </h3>
-          <span style={{ fontSize: 12, color: "#78716c" }}>
-            Total entries: <strong>{allReceipts.length}</strong>
-          </span>
-        </div>
-
-        {allReceipts.length === 0 ? (
-          <Empty text="No Sony collections recorded yet." />
-        ) : (
-          <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-              <thead>
-                <tr style={{ background: "#fafaf9", borderBottom: "2px solid #e7e5e4", textAlign: "left" }}>
-                  <th style={{ padding: "8px 12px", color: "#57534e", fontWeight: 600 }}>Date</th>
-                  <th style={{ padding: "8px 12px", color: "#57534e", fontWeight: 600 }}>Voucher #</th>
-                  <th style={{ padding: "8px 12px", color: "#57534e", fontWeight: 600 }}>Area</th>
-                  <th style={{ padding: "8px 12px", color: "#57534e", fontWeight: 600 }}>Method</th>
-                  <th style={{ padding: "8px 12px", color: "#57534e", fontWeight: 600, textAlign: "right" }}>Cash (₹)</th>
-                  <th style={{ padding: "8px 12px", color: "#57534e", fontWeight: 600, textAlign: "right" }}>Online (₹)</th>
-                  <th style={{ padding: "8px 12px", color: "#57534e", fontWeight: 600, textAlign: "right" }}>Total</th>
-                  <th style={{ padding: "8px 12px", color: "#57534e", fontWeight: 600 }}>Notes</th>
-                  <th style={{ padding: "8px 12px", color: "#57534e", fontWeight: 600, textAlign: "center" }}>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {allReceipts.map((r) => {
-                  const dataObj = (r.data as Row) || {};
-                  const isReversed = !!r.reverses || !!r.reversed_by;
-                  const isOnline = dataObj.method === "online";
-                  const cashVal = str(dataObj.cashAmount ?? (isOnline ? "0.00" : r.amount ?? "0"));
-                  const bankVal = str(dataObj.bankAmount ?? (isOnline ? r.amount ?? "0" : "0.00"));
-                  return (
-                    <tr
-                      key={str(r.id)}
-                      style={{
-                        borderBottom: "1px solid #f5f5f4",
-                        textDecoration: isReversed ? "line-through" : "none",
-                        opacity: isReversed ? 0.6 : 1,
-                      }}
-                    >
-                      <td style={{ padding: "8px 12px", color: "#44403c" }}>
-                        {r.business_date || r.date ? dateLabel(r.business_date ?? r.date) : "—"}
-                      </td>
-                      <td style={{ padding: "8px 12px", fontWeight: 600, color: "#0c4a6e" }}>
-                        {str(r.number ?? "—")}
-                      </td>
-                      <td style={{ padding: "8px 12px", color: "#292524", fontWeight: 600 }}>
-                        <span
-                          style={{
-                            background: "#faf5ff",
-                            color: "#7c3aed",
-                            padding: "2px 8px",
-                            borderRadius: 4,
-                            fontSize: 12,
-                            fontWeight: 600,
-                          }}
-                        >
-                          {str(dataObj.area ?? "—")}
-                        </span>
-                      </td>
-                      <td style={{ padding: "8px 12px" }}>
-                        <span
-                          style={{
-                            background: isOnline ? "#f0f9ff" : "#f0fdf4",
-                            color: isOnline ? "#0284c7" : "#15803d",
-                            border: isOnline ? "1px solid #bae6fd" : "1px solid #bbf7d0",
-                            padding: "2px 8px",
-                            borderRadius: 12,
-                            fontSize: 11,
-                            fontWeight: 600,
-                          }}
-                        >
-                          {isOnline ? "Online (UPI)" : "Physical Cash"}
-                        </span>
-                      </td>
-                      <td style={{ padding: "8px 12px", textAlign: "right", color: "#44403c" }}>
-                        {parseMoneyNumber(cashVal) > 0 ? rupees(cashVal) : "—"}
-                      </td>
-                      <td style={{ padding: "8px 12px", textAlign: "right", color: "#0284c7" }}>
-                        {parseMoneyNumber(bankVal) > 0 ? rupees(bankVal) : "—"}
-                      </td>
-                      <td style={{ padding: "8px 12px", textAlign: "right", fontWeight: 700, color: "#15803d" }}>
-                        {rupees(str(r.amount ?? "0"))}
-                      </td>
-                      <td style={{ padding: "8px 12px", color: "#78716c", maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                        {str(dataObj.note ?? r.note ?? "—")}
-                      </td>
-                      <td style={{ padding: "8px 12px", textAlign: "center" }}>
-                        <Button
-                          type="button"
-                          className="secondary"
-                          style={{ fontSize: 11, padding: "3px 8px" }}
-                          onClick={() => onSelect(str(r.id))}
-                        >
-                          <Printer size={13} style={{ marginRight: 4 }} /> View
-                        </Button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      <Documents
+        onSelect={onSelect}
+        kind="sony_receipt"
+        title="Sony Collections Register"
+      />
     </div>
   );
 }
@@ -1591,7 +1639,7 @@ function ExpensesAndSalaryTab({
   const [createdDocId, setCreatedDocId] = useState<string | null>(null);
 
   const accounts = arr(masters.accounts);
-  const defaultCash = str(accounts.find((a) => a.type === "cash")?.id ?? "");
+  const { defaultCash } = pickManagerAccounts(accounts);
 
   // Employees query
   const employeesQuery = useQuery({
@@ -1672,6 +1720,9 @@ function ExpensesAndSalaryTab({
   const [salaryPeriod, setSalaryPeriod] = useState("");
   const [notes, setNotes] = useState("");
   const [payoutDate, setPayoutDate] = useState(date);
+  useEffect(() => {
+    setPayoutDate(date);
+  }, [date]);
   const [signatureBlob, setSignatureBlob] = useState<Blob | null>(null);
 
   const payoutAccount = defaultCash;
@@ -1687,8 +1738,8 @@ function ExpensesAndSalaryTab({
     setCreatedDocId(null);
 
     const cleanAmt = cleanMoney(amount);
-    if (!cleanAmt || parseMoneyNumber(cleanAmt) <= 0) {
-      setError("Please enter a valid amount.");
+    if (!cleanAmt || D(cleanAmt).lte(0)) {
+      setError("Please enter a valid positive amount.");
       return;
     }
     if (!payoutAccount) {
@@ -1797,6 +1848,7 @@ function ExpensesAndSalaryTab({
         setPayee("");
       }
 
+      let sigWarning = "";
       if (docResult?.id && signatureBlob) {
         try {
           const sigFile = new File([signatureBlob], "employee-signature.png", {
@@ -1804,13 +1856,26 @@ function ExpensesAndSalaryTab({
           });
           const form = new FormData();
           form.set("file", sigFile);
-          await fetch("/api/v1/attachments/" + docResult.id, {
+          const upRes = await fetch("/api/v1/attachments/" + docResult.id, {
             method: "POST",
             body: form,
           });
-        } catch (uploadErr) {
-          console.error("Signature upload failed", uploadErr);
+          if (!upRes.ok) {
+            sigWarning = " (Note: Voucher saved, but signature attachment upload failed.)";
+          }
+        } catch {
+          sigWarning = " (Note: Voucher saved, but signature attachment upload failed.)";
         }
+      }
+
+      if (isStaffAdvance && !owner) {
+        setSuccess(
+          (docResult?.number
+            ? `Staff advance request submitted as #${docResult.number}.`
+            : "Staff advance request submitted.") + sigWarning
+        );
+      } else if (sigWarning) {
+        setSuccess((prev) => prev + sigWarning);
       }
 
       setStaffMember("");
@@ -1870,6 +1935,10 @@ function ExpensesAndSalaryTab({
                 value={category}
                 onChange={(e) => {
                   setCategory(e.target.value);
+                  setNotes("");
+                  setPayee("");
+                  setStaffMember("");
+                  setSalaryPeriod("");
                   setError("");
                   setSuccess("");
                 }}
@@ -1937,6 +2006,7 @@ function ExpensesAndSalaryTab({
               <input
                 type="date"
                 value={payoutDate}
+                max={date}
                 onChange={(e) => setPayoutDate(e.target.value)}
                 required
               />
@@ -2092,13 +2162,15 @@ function CashToBankTransferTab({
   }, [success]);
 
   const accounts = arr(masters.accounts);
-  const defaultCash = str(accounts.find((a) => a.type === "cash")?.id ?? "");
-  const defaultBank = str(accounts.find((a) => a.type === "bank")?.id ?? "");
+  const { cashAccounts, bankAccounts, defaultCash, defaultBank } = pickManagerAccounts(accounts);
 
   const [transferFrom, setTransferFrom] = useState<string>(defaultCash);
   const [transferTo, setTransferTo] = useState<string>(defaultBank);
   const [transferAmount, setTransferAmount] = useState("");
   const [transferDate, setTransferDate] = useState(date);
+  useEffect(() => {
+    setTransferDate(date);
+  }, [date]);
   const [transferNotes, setTransferNotes] = useState("");
 
   useEffect(() => {
@@ -2114,8 +2186,12 @@ function CashToBankTransferTab({
     setError("");
     setSuccess("");
     const cleanAmt = cleanMoney(transferAmount);
-    if (!cleanAmt || parseMoneyNumber(cleanAmt) <= 0) {
-      setError("Please enter a valid transfer amount.");
+    if (!cleanAmt || D(cleanAmt).lte(0)) {
+      setError("Please enter a valid positive transfer amount.");
+      return;
+    }
+    if (!transferFrom || !transferTo) {
+      setError("Please select both source cash and destination bank accounts.");
       return;
     }
     if (transferFrom === transferTo) {
@@ -2174,6 +2250,7 @@ function CashToBankTransferTab({
             <input
               type="date"
               value={transferDate}
+              max={date}
               onChange={(e) => setTransferDate(e.target.value)}
               required
               style={{
@@ -2216,9 +2293,21 @@ function CashToBankTransferTab({
                 <div style={{ fontSize: 11, fontWeight: 600, color: "#0369a1", textTransform: "uppercase" }}>
                   From (Source)
                 </div>
-                <div style={{ fontSize: 15, fontWeight: 700, color: "#0c4a6e", marginTop: 2 }}>
-                  {sourceAccount ? str(sourceAccount.name) : "Demo manager cash"}
-                </div>
+                {cashAccounts.length > 1 ? (
+                  <select
+                    value={transferFrom}
+                    onChange={(e) => setTransferFrom(e.target.value)}
+                    style={{ fontSize: 14, fontWeight: 700, color: "#0c4a6e", marginTop: 2, padding: "2px 6px", borderRadius: 6, border: "1px solid #bae6fd", background: "#fff" }}
+                  >
+                    {cashAccounts.map((a) => (
+                      <option key={str(a.id)} value={str(a.id)}>{str(a.name)}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <div style={{ fontSize: 15, fontWeight: 700, color: "#0c4a6e", marginTop: 2 }}>
+                    {sourceAccount ? str(sourceAccount.name) : "Demo manager cash"}
+                  </div>
+                )}
               </div>
 
               <div
@@ -2241,9 +2330,21 @@ function CashToBankTransferTab({
                 <div style={{ fontSize: 11, fontWeight: 600, color: "#0369a1", textTransform: "uppercase" }}>
                   To (Destination)
                 </div>
-                <div style={{ fontSize: 15, fontWeight: 700, color: "#0c4a6e", marginTop: 2 }}>
-                  {destAccount ? str(destAccount.name) : "Demo receiving bank"}
-                </div>
+                {bankAccounts.length > 1 ? (
+                  <select
+                    value={transferTo}
+                    onChange={(e) => setTransferTo(e.target.value)}
+                    style={{ fontSize: 14, fontWeight: 700, color: "#0c4a6e", marginTop: 2, padding: "2px 6px", borderRadius: 6, border: "1px solid #bae6fd", background: "#fff" }}
+                  >
+                    {bankAccounts.map((a) => (
+                      <option key={str(a.id)} value={str(a.id)}>{str(a.name)}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <div style={{ fontSize: 15, fontWeight: 700, color: "#0c4a6e", marginTop: 2 }}>
+                    {destAccount ? str(destAccount.name) : "Demo receiving bank"}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -2373,27 +2474,7 @@ function ReceiveFromStaffTab({
   const [createdDocId, setCreatedDocId] = useState<string | null>(null);
 
   const accounts = arr(masters.accounts);
-  const managerCashAcc = accounts.find(
-    (a) =>
-      a.type === "cash" &&
-      a.active !== false &&
-      (str(a.name).toLowerCase().includes("manager") ||
-        (!str(a.name).toLowerCase().includes("mudhasir") &&
-          !str(a.name).toLowerCase().includes("mubashir"))),
-  ) ?? accounts.find((a) => a.type === "cash" && a.active !== false) ?? accounts.find((a) => a.type === "cash");
-
-  const managerBankAcc = accounts.find(
-    (a) =>
-      a.type === "bank" &&
-      a.active !== false &&
-      (str(a.name).toLowerCase().includes("receiving") ||
-        str(a.name).toLowerCase().includes("manager") ||
-        (!str(a.name).toLowerCase().includes("mudhasir") &&
-          !str(a.name).toLowerCase().includes("mubashir"))),
-  ) ?? accounts.find((a) => a.type === "bank" && a.active !== false) ?? accounts.find((a) => a.type === "bank");
-
-  const cashAccountId = str(managerCashAcc?.id ?? "");
-  const bankAccountId = str(managerBankAcc?.id ?? "");
+  const { defaultCash: cashAccountId, defaultBank: bankAccountId } = pickManagerAccounts(accounts);
 
   const RECEIVE_FROM_OPTIONS = [
     "Humali online",
@@ -2410,6 +2491,9 @@ function ReceiveFromStaffTab({
   const [empAmount, setEmpAmount] = useState("");
   const [empAccount, setEmpAccount] = useState<string>(bankAccountId || cashAccountId);
   const [empDate, setEmpDate] = useState(date);
+  useEffect(() => {
+    setEmpDate(date);
+  }, [date]);
   const [empNotes, setEmpNotes] = useState("");
   const [signatureBlob, setSignatureBlob] = useState<Blob | null>(null);
 
@@ -2435,8 +2519,8 @@ function ReceiveFromStaffTab({
       return;
     }
     const cleanAmt = cleanMoney(empAmount);
-    if (!cleanAmt || parseMoneyNumber(cleanAmt) <= 0) {
-      setError("Please enter a valid amount.");
+    if (!cleanAmt || D(cleanAmt).lte(0)) {
+      setError("Please enter a valid positive amount.");
       return;
     }
     if (!empAccount) {
@@ -2460,6 +2544,7 @@ function ReceiveFromStaffTab({
         crypto.randomUUID()
       )) as { id?: string; number?: string; amount?: string };
 
+      let sigWarning = "";
       if (docResult?.id && signatureBlob) {
         try {
           const sigFile = new File([signatureBlob], "employee-signature.png", {
@@ -2467,19 +2552,22 @@ function ReceiveFromStaffTab({
           });
           const form = new FormData();
           form.set("file", sigFile);
-          await fetch("/api/v1/attachments/" + docResult.id, {
+          const upRes = await fetch("/api/v1/attachments/" + docResult.id, {
             method: "POST",
             body: form,
           });
-        } catch (uploadErr) {
-          console.error("Signature upload failed", uploadErr);
+          if (!upRes.ok) {
+            sigWarning = " (Note: Receipt saved, but signature attachment upload failed.)";
+          }
+        } catch {
+          sigWarning = " (Note: Receipt saved, but signature attachment upload failed.)";
         }
       }
 
       if (docResult?.id) {
         setCreatedDocId(docResult.id);
         setSuccess(
-          `Money received recorded successfully as #${docResult.number ?? ""}. Added to account!`
+          `Money received recorded successfully as #${docResult.number ?? ""}. Added to account!${sigWarning}`
         );
       }
 
@@ -2568,10 +2656,11 @@ function ReceiveFromStaffTab({
               >
                 <button
                   type="button"
+                  disabled={!cashAccountId}
                   onClick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    setEmpAccount(cashAccountId);
+                    if (cashAccountId) setEmpAccount(cashAccountId);
                   }}
                   style={{
                     flex: 1,
@@ -2597,10 +2686,11 @@ function ReceiveFromStaffTab({
 
                 <button
                   type="button"
+                  disabled={!bankAccountId}
                   onClick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    setEmpAccount(bankAccountId);
+                    if (bankAccountId) setEmpAccount(bankAccountId);
                   }}
                   style={{
                     flex: 1,
@@ -2651,6 +2741,7 @@ function ReceiveFromStaffTab({
               <input
                 type="date"
                 value={empDate}
+                max={date}
                 onChange={(e) => setEmpDate(e.target.value)}
                 required
               />

@@ -4,48 +4,35 @@ import React, {
   useState,
   useId,
   useCallback,
-  useMemo,
   createContext,
   useContext,
 } from "react";
-import Decimal from "decimal.js";
 import { createRoot } from "react-dom/client";
-import { getProductBarcodes, matchProductsByScanOrCode, matchProductByScanOrCode, useGlobalBarcodeScanner } from "./utils/barcodeScanner";
 import { RetailCigSalesPage } from "./pages/RetailCigSalesPage";
 import { DirectCigSalesPage } from "./pages/DirectCigSalesPage";
 import { OthersPage } from "./pages/OthersPage";
-import { DocumentDetail, WhatsAppShareModal } from "./pages/DocumentDetail";
+import { DocumentDetail } from "./pages/DocumentDetail";
 import { MasterRecordsManager, MasterForm } from "./pages/MasterRecordsManager";
 import { api, client } from "./api";
-import { usePackPcsSynced, getPackPcsMap, savePackPcsMap, saveProductPackPcs, getProductPackPcs } from "./utils/packPcs";
-import { Button, selectKeys, Field, Empty, Table, NoteTooltip, DocLink, Metric } from "./components/ui";
-import { Documents, SignaturePad } from "./components/Documents";
-import { DraftReviewModal } from "./components/DraftReviewModal";
-import { StockVerificationReport, ReportExplorer, BookExplorer, ItcExportPage, PublicDocumentView } from "./pages/ReportsPage";
-import { CustomerSearchableSelect, ProductIdSearchableSelect, ProductSearchableSelect, ConfectionerySearchableSelect, BarcodeScannerInput, type ConfectioneryRowItem, type DraftConfectioneryItem } from "./components/selectors";
+import { usePackPcsSynced } from "./utils/packPcs";
+import { Button, Field, Empty, Table, Metric } from "./components/ui";
+import { Documents } from "./components/Documents";
+import { ReportExplorer, BookExplorer, ItcExportPage, PublicDocumentView } from "./pages/ReportsPage";
+import { ProductIdSearchableSelect, ProductSearchableSelect } from "./components/selectors";
 import {
-  QueryClient,
   QueryClientProvider,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import { z } from "zod";
 import {
-  encodeCsvRows,
-  dashboardResponse,
-  documentResponse,
-  documentListResponse,
-  statementResponse,
   previewResponse,
-  bookResponse,
   rowSchema,
   rowsSchema,
   commandResult,
   commands,
   cleanMoney,
-  cleanDecimal,
   parseMultiAmounts,
-  cleanIndianPhone,
   type CommandName,
 } from "@ledger/contracts";
 import {
@@ -59,42 +46,24 @@ import {
   Plus,
   LogOut,
   Check,
-  Clock,
   Printer,
-  RefreshCw,
   IndianRupee,
   TrendingDown,
   LockKeyhole,
   Unlock,
   Wallet,
-  CreditCard,
   CalendarDays,
   Download,
   Layers,
   Store,
-  Search,
-  CheckCircle2,
   Trash2,
-  Pencil,
-  Star,
-  Receipt,
-  Banknote,
   Calendar,
   X,
   PanelLeftClose,
   PanelLeftOpen,
-  Barcode,
-  ScanBarcode,
-  ExternalLink,
-  Package,
-  Copy,
-  AlertTriangle,
-  Eye,
-  Utensils,
-  MessageCircle,
 } from "lucide-react";
 import "./style.css";
-import { D, type Row, str, arr, parseCents, parseMoneyNumber, formatCents, rupees, formatBilledCaption, dateLabel, timeOnlyLabel, formatDateTime } from "./utils/helpers";
+import { D, type Row, str, arr, parseCents, parseMoneyNumber, formatCents, rupees, dateLabel } from "./utils/helpers";
 function Login() {
   const qc = useQueryClient(),
     [email, setEmail] = useState(""),
@@ -615,7 +584,7 @@ function App() {
                         Previous day ({unclosedCheck.data.unclosed_date}) had transactions but was not closed.
                       </strong>
                       <p style={{ margin: "2px 0 0", fontSize: 13, color: "#b45309" }}>
-                        Expected cash in drawer: <strong>₹{unclosedCheck.data.expected_cash}</strong> ({unclosedCheck.data.doc_count} transactions recorded)
+                        Expected cash in drawer: <strong>{rupees(unclosedCheck.data.expected_cash)}</strong> ({unclosedCheck.data.doc_count} transactions recorded)
                       </p>
                     </div>
                   </div>
@@ -1665,14 +1634,16 @@ function Dashboard({
                             fontWeight: 600,
                             borderColor:
                               parseMoneyNumber(pendingCashAmt) > 0 &&
-                              parseMoneyNumber(settleCashAmount) > parseMoneyNumber(pendingCashAmt)
+                                parseMoneyNumber(settleCashAmount) > parseMoneyNumber(pendingCashAmt)
                                 ? "#dc2626"
                                 : undefined,
                           }}
                         />
                         {parseMoneyNumber(pendingCashAmt) > 0 && (
-                          <small style={{ fontSize: 11, marginTop: 3, display: "block",
-                            color: parseMoneyNumber(settleCashAmount) > parseMoneyNumber(pendingCashAmt) ? "#dc2626" : "#64748b" }}>
+                          <small style={{
+                            fontSize: 11, marginTop: 3, display: "block",
+                            color: parseMoneyNumber(settleCashAmount) > parseMoneyNumber(pendingCashAmt) ? "#dc2626" : "#64748b"
+                          }}>
                             Available cash in account: <b>{rupees(pendingCashAmt)}</b>
                             {parseMoneyNumber(settleCashAmount) > parseMoneyNumber(pendingCashAmt) && (
                               <span style={{ color: "#dc2626", marginLeft: 4, fontWeight: 600 }}>
@@ -1702,14 +1673,16 @@ function Dashboard({
                             fontWeight: 600,
                             borderColor:
                               parseMoneyNumber(pendingOnlineAmt) > 0 &&
-                              parseMoneyNumber(settleOnlineAmount) > parseMoneyNumber(pendingOnlineAmt)
+                                parseMoneyNumber(settleOnlineAmount) > parseMoneyNumber(pendingOnlineAmt)
                                 ? "#dc2626"
                                 : undefined,
                           }}
                         />
                         {parseMoneyNumber(pendingOnlineAmt) > 0 && (
-                          <small style={{ fontSize: 11, marginTop: 3, display: "block",
-                            color: parseMoneyNumber(settleOnlineAmount) > parseMoneyNumber(pendingOnlineAmt) ? "#dc2626" : "#64748b" }}>
+                          <small style={{
+                            fontSize: 11, marginTop: 3, display: "block",
+                            color: parseMoneyNumber(settleOnlineAmount) > parseMoneyNumber(pendingOnlineAmt) ? "#dc2626" : "#64748b"
+                          }}>
                             Available online in account: <b>{rupees(pendingOnlineAmt)}</b>
                             {parseMoneyNumber(settleOnlineAmount) > parseMoneyNumber(pendingOnlineAmt) && (
                               <span style={{ color: "#dc2626", marginLeft: 4, fontWeight: 600 }}>
@@ -3097,7 +3070,8 @@ function CommandPage({
         }));
     }
     if (name === "opening") {
-      if (!p.batchId) p.batchId = `opening-manual-${date || new Date().toISOString().slice(0, 10)}`;
+      const istToday = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+      if (!p.batchId) p.batchId = `opening-manual-${date || istToday}`;
       if (!p.rowId) p.rowId = `row-${p.targetId || "entry"}-${crypto.randomUUID().slice(0, 8)}`;
     }
     if (name === "reopen") delete p.note;
@@ -4630,7 +4604,7 @@ function CustomerStatementPage({
             <div>
               <h3 style={{ margin: 0, fontSize: 16, color: "#0f172a" }}>Transaction History</h3>
               <p className="muted" style={{ margin: "2px 0 0", fontSize: 12 }}>
-                {selectedDate ? `Filtered for ${dateLabel(selectedDate)}` : `All records up to ${dateLabel(date || new Date().toISOString().slice(0, 10))}`}
+                {selectedDate ? `Filtered for ${dateLabel(selectedDate)}` : `All records up to ${dateLabel(date || new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date()))}`}
               </p>
             </div>
 

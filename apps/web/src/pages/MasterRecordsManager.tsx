@@ -1,9 +1,6 @@
-import React, {
+import {
   useEffect,
-  useRef,
   useState,
-  useCallback,
-  useMemo,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
@@ -11,29 +8,19 @@ import {
   Download,
   Pencil,
   Plus,
-  Search,
   Star,
   X,
   Trash2,
 } from "lucide-react";
 import {
-  rowsSchema, rowSchema, commandResult, commands, cleanMoney, cleanDecimal,
-  parseMultiAmounts, cleanIndianPhone, type CommandName,
-  encodeCsvRows,
+  rowsSchema, rowSchema, cleanDecimal,
+  type CommandName,
 } from "@ledger/contracts";
 import { api } from "../api";
-import { Button, Field, Table } from "../components/ui";
-import { D, str, arr, rupees, formatCents, parseCents, parseMoneyNumber,
-  formatBilledCaption, dateLabel, timeOnlyLabel, formatDateTime, type Row,
+import { Button, Field } from "../components/ui";
+import { D, str, arr,
+  dateLabel, type Row,
 } from "../utils/helpers";
-import { getProductBarcodes, matchProductsByScanOrCode, matchProductByScanOrCode,
-  useGlobalBarcodeScanner,
-} from "../utils/barcodeScanner";
-import {
-  CustomerSearchableSelect, ProductIdSearchableSelect, ProductSearchableSelect,
-  ConfectionerySearchableSelect, BarcodeScannerInput,
-  type ConfectioneryRowItem, type DraftConfectioneryItem,
-} from "../components/selectors";
 
 
 export function MasterRecordsManager({
@@ -51,6 +38,16 @@ export function MasterRecordsManager({
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingItem, setEditingItem] = useState<{ type: string; id: string } | null>(null);
   const [status, setStatus] = useState("");
+  const [statusIsError, setStatusIsError] = useState(false);
+
+  const showSuccess = (msg: string) => {
+    setStatusIsError(false);
+    setStatus(msg);
+  };
+  const showError = (err: unknown) => {
+    setStatusIsError(true);
+    setStatus(err instanceof Error ? err.message : String(err));
+  };
 
   useEffect(() => {
     if (!status) return;
@@ -69,6 +66,7 @@ export function MasterRecordsManager({
     queryKey: ["employees"],
     queryFn: async () => {
       const r = await fetch("/api/v1/employees");
+      if (!r.ok) throw new Error(`Failed to load employees (${r.status})`);
       return (await r.json()) as Array<{ id: string; name: string; role: string; phone?: string; active: boolean }>;
     },
   });
@@ -79,6 +77,7 @@ export function MasterRecordsManager({
     queryKey: ["foods-salesmen"],
     queryFn: async () => {
       const r = await fetch("/api/v1/foods-salesmen");
+      if (!r.ok) throw new Error(`Failed to load foods salesmen (${r.status})`);
       return (await r.json()) as Array<{ id: string; name: string; territory?: string; phone?: string; active: boolean }>;
     },
   });
@@ -89,6 +88,7 @@ export function MasterRecordsManager({
     queryKey: ["itc-customers"],
     queryFn: async () => {
       const r = await fetch("/api/v1/itc/customers");
+      if (!r.ok) throw new Error(`Failed to load customers (${r.status})`);
       return (await r.json()) as Array<{
         id: string;
         customer_id: string;
@@ -130,14 +130,14 @@ export function MasterRecordsManager({
         { isFocusBrand: !currentIsFocus },
         "PATCH"
       );
-      setStatus(
+      showSuccess(
         currentIsFocus
           ? "Removed from Focus Brands."
           : "Marked as Focus Brand (prioritized to CDM first)."
       );
       await qc.invalidateQueries();
     } catch (e) {
-      setStatus((e as Error).message);
+      showError(e);
     }
   };
 
@@ -147,47 +147,33 @@ export function MasterRecordsManager({
       if (type === "employees") {
         await api("employees/" + id, z.any(), { active: !currentActive }, "PATCH");
         await qc.invalidateQueries({ queryKey: ["employees"] });
-        setStatus("Employee status updated.");
+        showSuccess("Employee status updated.");
         return;
       }
       if (type === "foods_salesmen") {
         await api("foods-salesmen/" + id, z.any(), { active: !currentActive }, "PATCH");
         await qc.invalidateQueries({ queryKey: ["foods-salesmen"] });
-        setStatus("Foods salesman status updated.");
+        showSuccess("Foods salesman status updated.");
         return;
       }
       if (type === "customers") {
-        await fetch(`/api/v1/itc/customers/${id}`, {
+        const res = await fetch(`/api/v1/itc/customers/${id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ active: !currentActive }),
         });
+        if (!res.ok) throw new Error(`Failed to update customer status (${res.status})`);
         await qc.invalidateQueries({ queryKey: ["itc-customers"] });
         await qc.invalidateQueries({ queryKey: ["salesman-customers"] });
         await qc.invalidateQueries({ queryKey: ["direct-cig-summary"] });
-        setStatus("Customer status updated.");
+        showSuccess("Customer status updated.");
         return;
       }
-      if (type === "salesmen") {
-        const item = salesmen.find((s) => s.id === id);
-        await api(
-          "salesmen/" + id,
-          rowSchema,
-          {
-            name: item?.name,
-            creditLimit: item?.credit_limit,
-            active: !currentActive,
-            details: (item?.details as Row) ?? {},
-          },
-          "PATCH"
-        );
-      } else {
-        await api("masters/" + type + "/" + id, rowSchema, { active: !currentActive }, "PATCH");
-      }
-      setStatus("Status updated; historical records preserved.");
+      await api("masters/" + type + "/" + id, rowSchema, { active: !currentActive }, "PATCH");
+      showSuccess("Status updated; historical records preserved.");
       await qc.invalidateQueries();
     } catch (e) {
-      setStatus((e as Error).message);
+      showError(e);
     }
   };
 
@@ -225,7 +211,8 @@ export function MasterRecordsManager({
               const url = URL.createObjectURL(blob);
               const a = document.createElement("a");
               a.href = url;
-              a.download = `master_records_${new Date().toISOString().slice(0, 10)}.json`;
+              const istToday = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+              a.download = `master_records_${istToday}.json`;
               document.body.appendChild(a);
               a.click();
               document.body.removeChild(a);
@@ -270,6 +257,16 @@ export function MasterRecordsManager({
                   setShowAddForm(false);
                   setEditingItem(null);
                   setStatus("");
+                  setStatusIsError(false);
+                  setNewConfCode("");
+                  setNewConfName("");
+                  setNewConfRate("");
+                  setNewEmpName("");
+                  setNewEmpRole("");
+                  setNewEmpPhone("");
+                  setNewFoodsName("");
+                  setNewFoodsTerritory("");
+                  setNewFoodsPhone("");
                 }}
                 style={{
                   background: "none",
@@ -318,7 +315,7 @@ export function MasterRecordsManager({
       </div>
 
       {status && (
-        <p className="notice success" role="status" style={{ marginBottom: 16 }}>
+        <p className={statusIsError ? "notice error" : "notice success"} role="status" style={{ marginBottom: 16 }}>
           {status}
         </p>
       )}
@@ -336,9 +333,29 @@ export function MasterRecordsManager({
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!newConfName.trim()) return;
+                const cleanedRate = cleanDecimal(newConfRate);
+                if (!cleanedRate || D(cleanedRate).lte(0)) {
+                  showError("Please enter a valid positive selling rate (₹ > 0).");
+                  return;
+                }
                 setConfBusy(true);
                 try {
-                  const code = newConfCode.trim().toUpperCase() || `CONF-${String(confectioneryProducts.length + 1).padStart(2, "0")}`;
+                  const existingCodes = new Set(products.map((p) => str(p.code).trim().toUpperCase()));
+                  let code = newConfCode.trim().toUpperCase();
+                  if (!code) {
+                    let nextNum = confectioneryProducts.reduce((max, p) => {
+                      const m = /^CONF-(\d+)$/i.exec(str(p.code).trim());
+                      return m ? Math.max(max, Number(m[1])) : max;
+                    }, 0) + 1;
+                    while (existingCodes.has(`CONF-${String(nextNum).padStart(2, "0")}`)) {
+                      nextNum++;
+                    }
+                    code = `CONF-${String(nextNum).padStart(2, "0")}`;
+                  } else if (existingCodes.has(code)) {
+                    showError(`Product code "${code}" already exists. Use Edit to update it.`);
+                    setConfBusy(false);
+                    return;
+                  }
                   await api("products", rowSchema, {
                     code,
                     name: newConfName.trim(),
@@ -347,7 +364,7 @@ export function MasterRecordsManager({
                     baseUnit: "piece",
                     conversion: "1",
                     basis: "1",
-                    rate: cleanDecimal(newConfRate) || "1.00",
+                    rate: cleanedRate,
                     effectiveDate: date,
                     fractional: false,
                     confirmed: true,
@@ -357,9 +374,9 @@ export function MasterRecordsManager({
                   setNewConfName("");
                   setNewConfRate("");
                   setShowAddForm(false);
-                  setStatus(`Added new confectionery item ${code} (${newConfName.trim()}).`);
+                  showSuccess(`Added new confectionery item ${code} (${newConfName.trim()}).`);
                 } catch (err) {
-                  setStatus((err as Error).message);
+                  showError(err);
                 } finally {
                   setConfBusy(false);
                 }
@@ -421,9 +438,9 @@ export function MasterRecordsManager({
                   setNewEmpRole("");
                   setNewEmpPhone("");
                   setShowAddForm(false);
-                  setStatus("New employee saved to database.");
+                  showSuccess("New employee saved to database.");
                 } catch (err) {
-                  setStatus((err as Error).message);
+                  showError(err);
                 }
               }}
             >
@@ -481,9 +498,9 @@ export function MasterRecordsManager({
                   setNewFoodsTerritory("");
                   setNewFoodsPhone("");
                   setShowAddForm(false);
-                  setStatus("New foods salesman saved to database.");
+                  showSuccess("New foods salesman saved to database.");
                 } catch (err) {
-                  setStatus((err as Error).message);
+                  showError(err);
                 }
               }}
             >
@@ -524,6 +541,7 @@ export function MasterRecordsManager({
             <MasterForm
               kind={activeTab}
               date={date}
+              owner={owner}
               onDone={() => {
                 setShowAddForm(false);
               }}
@@ -892,6 +910,7 @@ export function MasterRecordsManager({
                   <div style={{ marginTop: 14, paddingTop: 14, borderTop: "1px dashed #e7e5e4" }}>
                     <SalesmanPolicyEditor
                       salesman={s}
+                      owner={owner}
                       onDone={() => setEditingItem(null)}
                     />
                   </div>
@@ -972,15 +991,15 @@ export function MasterRecordsManager({
                             {
                               name: updated.name,
                               role: updated.role,
-                              phone: updated.phone || undefined,
+                              phone: updated.phone ?? "",
                             },
                             "PATCH"
                           );
                           await qc.invalidateQueries({ queryKey: ["employees"] });
                           setEditingItem(null);
-                          setStatus(`Employee "${updated.name}" updated successfully.`);
+                          showSuccess(`Employee "${updated.name}" updated successfully.`);
                         } catch (err) {
-                          setStatus((err as Error).message);
+                          showError(err);
                         }
                       }}
                       onCancel={() => setEditingItem(null)}
@@ -1065,15 +1084,15 @@ export function MasterRecordsManager({
                             {
                               name: updated.name,
                               territory: updated.territory || undefined,
-                              phone: updated.phone || undefined,
+                              phone: updated.phone ?? "",
                             },
                             "PATCH"
                           );
                           await qc.invalidateQueries({ queryKey: ["foods-salesmen"] });
                           setEditingItem(null);
-                          setStatus(`Foods salesman "${updated.name}" updated successfully.`);
+                          showSuccess(`Foods salesman "${updated.name}" updated successfully.`);
                         } catch (err) {
-                          setStatus((err as Error).message);
+                          showError(err);
                         }
                       }}
                       onCancel={() => setEditingItem(null)}
@@ -1258,6 +1277,13 @@ export function ProductRateEditor({
         setBusy(true);
         setError("");
         try {
+          const cleanedRate = cleanDecimal(rate);
+          if (!cleanedRate || D(cleanedRate).lte(0)) {
+            throw new Error("Please enter a valid positive rate (₹ > 0).");
+          }
+          if (!confirmed) {
+            throw new Error("Please confirm unit and effective rate before saving.");
+          }
           await api("products", rowSchema, {
             id: str(product.id),
             code: code.trim(),
@@ -1272,7 +1298,7 @@ export function ProductRateEditor({
             baseUnit: isConf ? "piece" : "m",
             conversion: "1",
             basis: "1",
-            rate: cleanDecimal(rate),
+            rate: cleanedRate,
             effectiveDate,
             fractional,
             confirmed,
@@ -1505,9 +1531,11 @@ export function ProductRateEditor({
 
 export function SalesmanPolicyEditor({
   salesman,
+  owner = true,
   onDone,
 }: {
   salesman: Row;
+  owner?: boolean;
   onDone: () => void;
 }) {
   const qc = useQueryClient();
@@ -1605,9 +1633,10 @@ export function SalesmanPolicyEditor({
 
   const handleAddCustomer = () => {
     if (!newCustId.trim() || !newCustName.trim()) {
-      alert("Please enter both Customer ID and Customer Name.");
+      setError("Please enter both Customer ID and Customer Name.");
       return;
     }
+    setError("");
     const newIdx = addedCustomers.length;
     setAddedCustomers((prev) => [
       ...prev,
@@ -1654,16 +1683,20 @@ export function SalesmanPolicyEditor({
           }
 
           const parsedLimit = cleanDecimal(limit);
+          const effectiveLimit = owner
+            ? (enabled && parsedLimit) || null
+            : (salesman.credit_limit ?? null);
           await api(
             "salesmen/" + salesman.id,
             rowSchema,
             {
               name,
-              creditLimit: (enabled && parsedLimit) || null,
+              phone: phone.trim(),
+              creditLimit: effectiveLimit,
               active,
               details: {
                 ...(salesman.details as Row),
-                phone,
+                phone: phone.trim(),
                 route,
                 itc_id: itcId,
                 itc_name: name,
@@ -1676,7 +1709,8 @@ export function SalesmanPolicyEditor({
 
           // Handle deleted customers
           for (const delId of deletedCustIds) {
-            await fetch(`/api/v1/itc/customers/${delId}`, { method: "DELETE" });
+            const delRes = await fetch(`/api/v1/itc/customers/${delId}`, { method: "DELETE" });
+            if (!delRes.ok) throw new Error(`Failed to delete customer (${delRes.status})`);
           }
           if (deletedCustIds.size > 0) changes.push(`Removed ${deletedCustIds.size} customer(s)`);
 
@@ -1785,13 +1819,14 @@ export function SalesmanPolicyEditor({
       </div>
 
       <div style={{ margin: "14px 0" }}>
-        <label className="checkbox">
+        <label className="checkbox" style={{ opacity: owner ? 1 : 0.7 }}>
           <input
             type="checkbox"
             checked={enabled}
+            disabled={!owner}
             onChange={(e) => setEnabled(e.target.checked)}
           />{" "}
-          Enforce Maximum Outstanding Credit Policy (₹)
+          Enforce Maximum Outstanding Credit Policy (₹){!owner ? " (Owner only)" : ""}
         </label>
         <label className="checkbox" style={{ marginLeft: 20 }}>
           <input
@@ -1804,10 +1839,11 @@ export function SalesmanPolicyEditor({
       </div>
 
       {enabled && (
-        <Field label="Maximum Outstanding Balance Limit (₹)">
+        <Field label={`Maximum Outstanding Balance Limit (₹)${!owner ? " (Owner only)" : ""}`}>
           <input
             inputMode="decimal"
             value={limit}
+            disabled={!owner}
             onChange={(e) => setLimit(e.target.value)}
             placeholder="e.g. 50000.00"
           />
@@ -2126,10 +2162,12 @@ export function SalesmanPolicyEditor({
 export function MasterForm({
   kind,
   date,
+  owner = true,
   onDone,
 }: {
   kind: "products" | "salesmen" | "accounts";
   date: string;
+  owner?: boolean;
   onDone: () => void;
 }) {
   const [form, setForm] = useState<Record<string, string>>({
@@ -2161,6 +2199,13 @@ export function MasterForm({
         setError("");
         try {
           if (kind === "products") {
+            const cleanedRate = cleanDecimal(form.rate);
+            if (!cleanedRate || D(cleanedRate).lte(0)) {
+              throw new Error("Please enter a valid positive rate (₹ > 0).");
+            }
+            if (form.confirmed !== "true") {
+              throw new Error("Please confirm unit and rate before saving.");
+            }
             await api(kind, rowSchema, {
               code: form.code?.trim(),
               name: form.name?.trim(),
@@ -2171,7 +2216,7 @@ export function MasterForm({
               baseUnit: "m",
               conversion: "1",
               basis: "1",
-              rate: form.rate?.trim(),
+              rate: cleanedRate,
               effectiveDate: form.effectiveDate,
               fractional: form.fractional === "true",
               confirmed: true,
@@ -2179,7 +2224,7 @@ export function MasterForm({
               isFocusBrand: form.isFocusBrand === "true",
             });
           } else if (kind === "salesmen") {
-            const limit = form.creditLimit?.trim();
+            const limit = owner ? form.creditLimit?.trim() : "";
             await api(kind, rowSchema, {
               code: form.code?.trim(),
               name: form.name?.trim(),
@@ -2210,7 +2255,7 @@ export function MasterForm({
     >
       <div className="form-grid">
         {(kind === "salesmen"
-          ? ["code", "name", "phone", "route", "creditLimit"]
+          ? (owner ? ["code", "name", "phone", "route", "creditLimit"] : ["code", "name", "phone", "route"])
           : kind === "accounts"
             ? ["name", "type", "holder"]
             : ["code", "name", "barcode", "rate", "effectiveDate"]
@@ -2247,18 +2292,28 @@ export function MasterForm({
                 onChange={(e) => setForm({ ...form, [f]: e.target.value })}
                 placeholder={
                   f === "code"
-                    ? "e.g. S01"
+                    ? kind === "products"
+                      ? "e.g. 3531"
+                      : "e.g. S01"
                     : f === "name"
-                      ? "e.g. Rahul Sharma"
-                      : f === "barcode"
-                        ? "e.g. 8901725123456 8901725123457 or 8901725123456, 8901725123457"
-                        : f === "creditLimit"
-                          ? "e.g. 50000 (leave blank for none)"
-                          : f === "phone"
-                            ? "e.g. 9876543210"
-                            : f === "route"
-                              ? "e.g. North Market"
-                              : undefined
+                      ? kind === "products"
+                        ? "e.g. Goldflake SLK"
+                        : kind === "accounts"
+                          ? "e.g. Main Cash Drawer"
+                          : "e.g. Rahul Sharma"
+                      : f === "holder"
+                        ? "e.g. Manager / SBI"
+                        : f === "rate"
+                          ? "e.g. 1500.00"
+                          : f === "barcode"
+                            ? "e.g. 8901725123456 8901725123457 or 8901725123456, 8901725123457"
+                            : f === "creditLimit"
+                              ? "e.g. 50000 (leave blank for none)"
+                              : f === "phone"
+                                ? "e.g. 9876543210"
+                                : f === "route"
+                                  ? "e.g. North Market"
+                                  : undefined
                 }
                 required={f !== "creditLimit" && f !== "phone" && f !== "route" && f !== "barcode"}
               />

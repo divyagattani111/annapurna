@@ -7,7 +7,6 @@ import {
   rowsSchema,
   cleanMoney,
 } from "@ledger/contracts";
-import type { z } from "zod";
 
 Decimal.set({ precision: 60, rounding: Decimal.ROUND_HALF_UP });
 export const D = (v: Decimal.Value) => new Decimal(v);
