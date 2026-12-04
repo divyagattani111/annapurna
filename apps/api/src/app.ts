@@ -76,7 +76,20 @@ app.onError((e, c) => {
       },
       422,
     );
-  console.error("API error", e.name, code ?? "internal", (e as Error).message, (e as Error).stack);
+  const causeMsg =
+    e.cause instanceof Error
+      ? e.cause.message
+      : (e as { cause?: unknown }).cause
+        ? String((e as { cause?: unknown }).cause)
+        : "";
+  console.error(
+    "API error",
+    e.name,
+    code ?? "internal",
+    (e as Error).message,
+    causeMsg,
+    (e as Error).stack,
+  );
   return c.json(
     {
       code: "INTERNAL",

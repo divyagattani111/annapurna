@@ -82,7 +82,7 @@ Real-domain TLS, the user's physical printer, live opening data and external bac
 1. Review source/lockfile/migration diff and run typecheck, lint, Bun/PostgreSQL and browser tests in staging.
 2. Record release image digests, current version and approved migration plan. Create and verify a private off-server backup.
 3. Pause financial entry during the maintenance window; do not hide posting failures behind optimistic success.
-4. Apply reviewed additive migrations with `APPROVED_MIGRATION=yes`, deploy the approved images, check readiness and run non-destructive verification.
+4. Apply reviewed additive migrations with `APPROVED_MIGRATION=yes` (and re-apply `/opt/ledger/grant-runtime.sql` when new tables are added), deploy the approved images, check readiness and run non-destructive verification.
 5. If app rollback is needed, use the previous compatible image. Do not automatically reverse SQL migrations, delete volumes or reset data. Data restoration is a separately authorized incident procedure, preferably into a new database first.
 
 Stop containers with `docker compose ... stop`. Never use `down -v`, schema push or a demo reset on live volumes. Rotate credentials using a reviewed plan and keep restore-required secrets separately backed up.
