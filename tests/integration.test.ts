@@ -2341,5 +2341,363 @@ test("Transactions report summary excludes reversed rows across full range and d
   expect(dlData.collections_summary.total_online).toBe("450.00");
 });
 
+test("day_ledger notebook-style Rojmel (Left - Right = Closing Cash) reconciles bills, dues, old dues, online, foods, expenses, and deposits", async () => {
+  const f = await fixture();
+  const cookie = await authCookie(f, "owner");
+
+  // Prior day (2026-10-31): Opening cash ₹2000, opening S2 due ₹500
+  const priorDate = "2026-10-31";
+  await f.run("opening", {
+    date: priorDate,
+    target: "money",
+    targetId: f.cash,
+    amount: "2000.00",
+    batchId: "ROJ-BOOK-OPEN",
+    rowId: "c1",
+  });
+  await f.run("opening", {
+    date: priorDate,
+    target: "trade",
+    targetId: f.s2,
+    amount: "500.00",
+    batchId: "ROJ-BOOK-OPEN",
+    rowId: "s2-1",
+  });
+
+  // S1: Bill ₹1000, Return ₹200 (net bill ₹800), paid ₹300 cash + ₹400 online -> Due S1 = ₹100
+  const b1 = await f.bill("10", f.s1);
+  await ret(f, b1, "2");
+  await f.receipt("300.00", "cash", f.s1);
+  await f.receipt("400.00", "online", f.s1);
+
+  // S2: Bill ₹500 + Old Due ₹500 -> paid ₹600 cash + ₹250 online (total ₹850 -> Old Due Collected = ₹350)
+  await f.bill("5", f.s2);
+  await f.receipt("600.00", "cash", f.s2);
+  await f.receipt("250.00", "online", f.s2);
+
+  // Foods split receipt: ₹600 cash + ₹350 online (Left: ₹950 Foods, Right: ₹350 Online)
+  await f.run("foodsReceipt", {
+    date,
+    foodsSalesman: "Kanagal",
+    cashAmount: "600.00",
+    bankAmount: "350.00",
+    cashAccountId: f.cash,
+    bankAccountId: f.bank,
+    verified: true,
+  });
+
+  // Cash expense ₹150 + Bank expense ₹250 + Deposit in transit ₹500
+  await f.run("expense", {
+    date,
+    category: "diesel",
+    legs: [{ accountId: f.cash, amount: "150.00" }],
+    amount: "150.00",
+    payee: "Fuel",
+  });
+  await f.run("expense", {
+    date,
+    category: "electricity",
+    legs: [{ accountId: f.bank, amount: "250.00" }],
+    amount: "250.00",
+    payee: "TSSPDCL",
+  });
+  await f.run("deposit", {
+    date,
+    sourceId: f.cash,
+    destinationId: f.bank,
+    amount: "500.00",
+  });
+
+  const dlRes = await request(cookie, `reports/day_ledger?date=${date}`);
+  expect(dlRes.status).toBe(200);
+  const dl = (await dlRes.json()) as {
+    cash_summary: { opening: string; expected: string };
+    rojmel_left: Array<{ id: string; time: string; created_at?: string; party: string; label: string; amount: string; docId?: string }>;
+    rojmel_right: Array<{ id: string; time: string; created_at?: string; party: string; category: string; amount: string }>;
+    rojmel_summary: { left_total: string; right_total: string; expected_cash: string; matches_cash_drawer: boolean };
+    outflows_summary: { total_bank_outflows: string };
+    salesmen_ledger: Array<{ salesman_id: string; closing_due: string; other_adjustments: string }>;
+  };
+
+  // Expected cash = 2000 + (300 + 600 + 600) - (150 + 500) = 2850.00
+  expect(dl.cash_summary.opening).toBe("2000.00");
+  expect(dl.cash_summary.expected).toBe("2850.00");
+
+  // Notebook Left = 2000 (Open) + 1000 (S1 Bill) + 500 (S2 Bill) + 350 (S2 Old Due) + 950 (Foods) = 4800.00
+  expect(dl.rojmel_summary.left_total).toBe("4800.00");
+  // Notebook Right = 400 (S1 Online) + 100 (S1 Due) + 200 (S1 Return) + 250 (S2 Online) + 350 (Foods Online) + 150 (Diesel) + 500 (Deposit) = 1950.00
+  expect(dl.rojmel_summary.right_total).toBe("1950.00");
+  // Left - Right = 4800.00 - 1950.00 = 2850.00
+  expect(dl.rojmel_summary.expected_cash).toBe("2850.00");
+  expect(dl.rojmel_summary.matches_cash_drawer).toBe(true);
+
+  expect(dl.rojmel_left[0]?.id).toBe("opening-cash");
+  const leftTimed = dl.rojmel_left.slice(1);
+  expect(leftTimed.length).toBeGreaterThan(0);
+  for (let i = 0; i < leftTimed.length; i += 1) {
+    expect(leftTimed[i].time).toMatch(/^\d{2}:\d{2}$/);
+    expect(leftTimed[i].created_at).toBeTruthy();
+    if (i > 0) {
+      expect(leftTimed[i - 1].created_at! <= leftTimed[i].created_at!).toBe(true);
+    }
+  }
+  expect(dl.rojmel_right.length).toBeGreaterThan(0);
+  for (let i = 0; i < dl.rojmel_right.length; i += 1) {
+    expect(dl.rojmel_right[i].time).toMatch(/^\d{2}:\d{2}$/);
+    expect(dl.rojmel_right[i].created_at).toBeTruthy();
+    if (i > 0) {
+      expect(dl.rojmel_right[i - 1].created_at! <= dl.rojmel_right[i].created_at!).toBe(true);
+    }
+  }
+
+  expect(dl.rojmel_left.some((l) => l.label === "Today Bill" && l.docId === b1.id)).toBe(true);
+  expect(dl.rojmel_left.some((l) => l.label === "Old Due Collected" && l.amount === "350.00")).toBe(true);
+  expect(dl.rojmel_right.some((r) => r.category === "due" && r.amount === "100.00")).toBe(true);
+  expect(dl.rojmel_right.some((r) => r.category === "return" && r.amount === "200.00")).toBe(true);
+  expect(dl.outflows_summary.total_bank_outflows).toBe("250.00");
+
+  const s1Row = dl.salesmen_ledger.find((r) => r.salesman_id === f.s1)!;
+  expect(s1Row.closing_due).toBe("100.00");
+  const s2Row = dl.salesmen_ledger.find((r) => r.salesman_id === f.s2)!;
+  expect(s2Row.closing_due).toBe("150.00");
+});
+
+test("day_ledger preserves prior-day history on cross-day reversals, lists zero-balance pending-claim salesmen, and explains bank deposits in bank_other_inflows", async () => {
+  const f = await fixture();
+  const cookie = await authCookie(f, "owner");
+
+  const day1 = "2026-11-01";
+  await db.execute(
+    sql`insert into product_configurations(org,product_id,effective_date,unit,base_unit,conversion,basis,rate,confirmed) values(${f.org},${f.product},${day1},'unit','unit','1','1','100',true)`,
+  );
+  await f.run("opening", {
+    date: day1,
+    target: "money",
+    targetId: f.cash,
+    amount: "1000.00",
+    batchId: "EDGE-OPEN",
+    rowId: "c1",
+  });
+  const day1Bill = await f.run("bill", {
+    date: day1,
+    salesmanId: f.s1,
+    lines: [{ productId: f.product, quantity: "5" }],
+    receipts: [
+      { amount: "200.00", accountId: f.bank, method: "online", actualDate: day1, reference: "UPI-D1" },
+    ],
+  });
+
+  const dep = await f.run("deposit", {
+    date: day1,
+    sourceId: f.cash,
+    destinationId: f.bank,
+    amount: "400.00",
+  });
+
+  // Day 2: reverse Day 1 bill, credit deposit ₹400 into bank, add ₹0-balance salesman S3 with pending claim
+  const revDay1 = await request(cookie, "commands/reverse", {
+    date,
+    documentId: day1Bill.id,
+    reason: "Cross-day bill reversal",
+  });
+  expect(revDay1.status).toBe(201);
+
+  await f.run("resolveDeposit", {
+    date,
+    depositId: dep.id,
+    accountId: f.bank,
+    amount: "400.00",
+    resolution: "credit",
+    bankIdentity: "DEP-EDGE-400",
+  });
+
+  const s3Id = crypto.randomUUID();
+  await db.execute(
+    sql`insert into salesmen(id, org, code, name, active) values(${s3Id}, ${f.org}, 'S3', 'Zero Bal Claim', true)`,
+  );
+  await db.execute(
+    sql`insert into receipt_claims(org, salesman_id, amount, account_id, actual_date, reference, state, actor)
+        values(${f.org}, ${s3Id}, '333.00', ${f.bank}, ${date}, 'UTR-ZERO-333', 'pending', ${f.owner.id})`,
+  );
+
+  // Day 1 ledger still keeps Day 1 bill & online receipt historically
+  const dlDay1 = (await (await request(cookie, `reports/day_ledger?date=${day1}`)).json()) as {
+    sales_summary: { gross_billed: string };
+    rojmel_summary: { matches_cash_drawer: boolean };
+    salesmen_ledger: Array<{ salesman_id: string; billed_today: string; online_collected: string; closing_due: string }>;
+  };
+  expect(dlDay1.sales_summary.gross_billed).toBe("500.00");
+  expect(dlDay1.rojmel_summary.matches_cash_drawer).toBe(true);
+  const d1S1 = dlDay1.salesmen_ledger.find((r) => r.salesman_id === f.s1)!;
+  expect(d1S1.billed_today).toBe("500.00");
+  expect(d1S1.online_collected).toBe("200.00");
+  expect(d1S1.closing_due).toBe("300.00");
+
+  // Day 2 ledger shows S1 reversal in other_adjustments, S3 pending_online=333.00, and deposit_credit=400.00
+  const dlDay2 = (await (await request(cookie, `reports/day_ledger?date=${date}`)).json()) as {
+    bank_summary: { inflows: string };
+    bank_other_inflows: Array<{ kind: string; amount: string }>;
+    rojmel_summary: { matches_cash_drawer: boolean };
+    salesmen_ledger: Array<{
+      salesman_id: string;
+      opening_due: string;
+      other_adjustments: string;
+      closing_due: string;
+      pending_online: string;
+    }>;
+  };
+  expect(dlDay2.rojmel_summary.matches_cash_drawer).toBe(true);
+  expect(dlDay2.bank_summary.inflows).toBe("400.00");
+  expect(dlDay2.bank_other_inflows.some((b) => b.kind === "deposit_credit" && b.amount === "400.00")).toBe(true);
+
+  const d2S1 = dlDay2.salesmen_ledger.find((r) => r.salesman_id === f.s1)!;
+  expect(d2S1.opening_due).toBe("300.00");
+  expect(d2S1.other_adjustments).toBe("-500.00");
+  expect(d2S1.closing_due).toBe("-200.00");
+
+  const d2S3 = dlDay2.salesmen_ledger.find((r) => r.salesman_id === s3Id)!;
+  expect(d2S3).toBeDefined();
+  expect(d2S3.closing_due).toBe("0.00");
+  expect(d2S3.pending_online).toBe("333.00");
+});
+
+test("day_ledger Manager-only excludes direct-route (Mudashir) customer bills & route receipts, but includes cash/online handovers into Manager accounts", async () => {
+  const f = await fixture();
+  const cookie = await authCookie(f, "owner");
+
+  const mudId = crypto.randomUUID();
+  const mudCashId = crypto.randomUUID();
+  const mudBankId = crypto.randomUUID();
+  await db.execute(
+    sql`insert into salesmen(id,org,code,name,details) values(${mudId},${f.org},'MUD','Mudashir Salesman',${JSON.stringify({ isDirectRoute: true })})`,
+  );
+  await db.execute(
+    sql`insert into money_accounts(id,org,name,type,holder) values(${mudCashId},${f.org},'Mudhasir cash account','cash','Mudhasir')`,
+  );
+  await db.execute(
+    sql`insert into money_accounts(id,org,name,type,holder) values(${mudBankId},${f.org},'Mudhasir online account','bank','Mudhasir')`,
+  );
+
+  // Mudashir customer bill ₹500 + ₹300 route cash + ₹200 route online
+  await f.run("bill", {
+    date,
+    salesmanId: mudId,
+    lines: [{ productId: f.product, quantity: "5" }],
+    receipts: [
+      { amount: "300.00", accountId: mudCashId, method: "cash", actualDate: date },
+      { amount: "200.00", accountId: mudBankId, method: "online", actualDate: date, reference: "MUD-UPI-1" },
+    ],
+  });
+
+  // Before handover: Manager Day Book excludes Mudashir's bill, route cash, and route online;
+  // pending_route_balances surfaces unhanded route balances.
+  const dlBefore = (await (await request(cookie, `reports/day_ledger?date=${date}`)).json()) as {
+    sales_summary: { gross_billed: string };
+    cash_summary: { inflows: string; expected: string };
+    collections_summary: { total_online: string };
+    rojmel_left: Array<{ party: string; label: string; amount: string }>;
+    rojmel_summary: { matches_cash_drawer: boolean };
+    salesmen_ledger: Array<{ salesman_id: string }>;
+    unsettled_summary: { pending_route_balances: Array<{ account_id: string; balance: string }> };
+  };
+  expect(dlBefore.sales_summary.gross_billed).toBe("0.00");
+  expect(dlBefore.cash_summary.inflows).toBe("0.00");
+  expect(dlBefore.collections_summary.total_online).toBe("0.00");
+  expect(dlBefore.salesmen_ledger.some((s) => s.salesman_id === mudId)).toBe(false);
+  expect(dlBefore.rojmel_left.some((l) => l.party.includes("Mudashir"))).toBe(false);
+  expect(dlBefore.rojmel_summary.matches_cash_drawer).toBe(true);
+  expect(dlBefore.unsettled_summary.pending_route_balances.length).toBe(2);
+
+  // Now Mudashir hands over ₹300 cash to Manager's till and ₹200 online to Manager's bank
+  const hcRes = await request(cookie, "commands/confirmCashHandover", {
+    salesmanId: mudId,
+    acceptedAmount: "300.00",
+    accountId: f.cash,
+    sourceAccountId: mudCashId,
+    method: "cash",
+    date,
+    managerNote: "Evening cash handover",
+  });
+  expect(hcRes.status).toBe(201);
+
+  const hoRes = await request(cookie, "commands/confirmCashHandover", {
+    salesmanId: mudId,
+    acceptedAmount: "200.00",
+    accountId: f.bank,
+    sourceAccountId: mudBankId,
+    method: "online",
+    date,
+    managerNote: "Online route transfer",
+  });
+  expect(hoRes.status).toBe(201);
+
+  // After handover: ₹300 Cash Handover appears on Manager's rojmel_left & cash_summary,
+  // ₹200 Online Handover appears in cigarettes_online, total_online, Rojmel contra pair, and bank_other_inflows,
+  // while Expected Closing Cash remains ₹300.00 and route holding balances clear to 0.
+  const dlAfter = (await (await request(cookie, `reports/day_ledger?date=${date}`)).json()) as {
+    cash_summary: { inflows: string; expected: string };
+    bank_summary: { inflows: string };
+    bank_other_inflows: Array<{ kind: string; amount: string }>;
+    collections_summary: { cigarettes_cash: string; cigarettes_online: string; total_online: string };
+    rojmel_left: Array<{ label: string; amount: string }>;
+    rojmel_right: Array<{ label: string; category: string; amount: string }>;
+    rojmel_summary: { expected_cash: string; matches_cash_drawer: boolean };
+    unsettled_summary: { pending_route_balances: Array<{ account_id: string; balance: string }> };
+  };
+  expect(dlAfter.cash_summary.inflows).toBe("300.00");
+  expect(dlAfter.cash_summary.expected).toBe("300.00");
+  expect(dlAfter.collections_summary.cigarettes_cash).toBe("300.00");
+  expect(dlAfter.collections_summary.cigarettes_online).toBe("200.00");
+  expect(dlAfter.collections_summary.total_online).toBe("200.00");
+  expect(dlAfter.rojmel_summary.expected_cash).toBe("300.00");
+  expect(dlAfter.rojmel_summary.matches_cash_drawer).toBe(true);
+  expect(dlAfter.rojmel_left.some((l) => l.label === "Cash Handover" && l.amount === "300.00")).toBe(true);
+  expect(dlAfter.rojmel_left.some((l) => l.label === "Online Handover" && l.amount === "200.00")).toBe(true);
+  expect(dlAfter.rojmel_right.some((r) => r.label === "UPI (Handover)" && r.amount === "200.00")).toBe(true);
+  expect(dlAfter.bank_summary.inflows).toBe("200.00");
+  expect(dlAfter.bank_other_inflows.some((b) => b.kind === "transfer" && b.amount === "200.00")).toBe(true);
+  expect(dlAfter.unsettled_summary.pending_route_balances.length).toBe(0);
+
+  // Split identify across Retail (₹150) & Mudashir (₹50) + bank loan repayment (₹100):
+  // day_ledger counts only ₹150 Retail in cigarettes_online and ₹100 in others_online without breaking expected cash.
+  const uId = await f.run("unidentified", {
+    date,
+    accountId: f.bank,
+    amount: "200.00",
+    bankIdentity: "UTR-SPLIT-ID",
+  });
+  await f.run("identify", {
+    date,
+    receiptId: uId.id,
+    assignments: [
+      { salesmanId: f.s1, amount: "150.00" },
+      { salesmanId: mudId, amount: "50.00" },
+    ],
+  });
+  const staffLoan = await f.run("loan", {
+    date,
+    direction: "staff",
+    counterparty: "Ravi Staff",
+    accountId: f.cash,
+    amount: "100.00",
+  });
+  await f.run("repay", {
+    date,
+    loanId: staffLoan.id,
+    accountId: f.bank,
+    amount: "100.00",
+  });
+
+  const dlExtra = (await (await request(cookie, `reports/day_ledger?date=${date}`)).json()) as {
+    collections_summary: { cigarettes_online: string; others_online: string; total_online: string };
+    rojmel_summary: { expected_cash: string; matches_cash_drawer: boolean };
+  };
+  expect(dlExtra.collections_summary.cigarettes_online).toBe("350.00");
+  expect(dlExtra.collections_summary.others_online).toBe("100.00");
+  expect(dlExtra.collections_summary.total_online).toBe("450.00");
+  expect(dlExtra.rojmel_summary.expected_cash).toBe("200.00");
+  expect(dlExtra.rojmel_summary.matches_cash_drawer).toBe(true);
+});
+
 
 

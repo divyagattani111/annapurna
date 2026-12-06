@@ -18,6 +18,7 @@ import { usePackPcsSynced } from "./utils/packPcs";
 import { Button, Field, Empty, Table, Metric } from "./components/ui";
 import { Documents } from "./components/Documents";
 import { ReportExplorer, BookExplorer, ItcExportPage, PublicDocumentView } from "./pages/ReportsPage";
+import { NoteDenominationCounter, emptyDenominationCounts, type DenominationCounts } from "./components/NoteDenominationCounter";
 import { ProductIdSearchableSelect, ProductSearchableSelect } from "./components/selectors";
 import {
   QueryClientProvider,
@@ -952,6 +953,8 @@ function Dashboard({
   const [isClosingOpen, setIsClosingOpen] = useState(false);
   const [counts, setCounts] = useState<Record<string, string>>({});
   const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [denomOpenByAccount, setDenomOpenByAccount] = useState<Record<string, boolean>>({});
+  const [denomByAccount, setDenomByAccount] = useState<Record<string, DenominationCounts>>({});
   const [reopenReason, setReopenReason] = useState("");
   const [isReopenOpen, setIsReopenOpen] = useState(false);
   const [closeBusy, setCloseBusy] = useState(false);
@@ -1415,10 +1418,35 @@ function Dashboard({
                             marginBottom: 8,
                           }}
                         >
-                          <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4, fontSize: 13 }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4, fontSize: 13 }}>
                             <span><b>{str(a.name)}</b> ({str(a.holder) || "Drawer"})</span>
-                            <span>Expected: <b>{rupees(a.balance)}</b></span>
+                            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                              <button
+                                type="button"
+                                className="text-link"
+                                style={{ fontSize: 11 }}
+                                onClick={() =>
+                                  setDenomOpenByAccount((prev) => ({ ...prev, [id]: !prev[id] }))
+                                }
+                              >
+                                {denomOpenByAccount[id] ? "Hide note counter" : "Count by notes (₹500–₹10)"}
+                              </button>
+                              <span>Expected: <b>{rupees(a.balance)}</b></span>
+                            </div>
                           </div>
+                          {denomOpenByAccount[id] && (
+                            <div style={{ marginBottom: 8 }}>
+                              <NoteDenominationCounter
+                                compact
+                                value={denomByAccount[id] ?? emptyDenominationCounts()}
+                                expected={formatCents(expectedCents)}
+                                onChange={(nextDenom, totalFormatted) => {
+                                  setDenomByAccount((prev) => ({ ...prev, [id]: nextDenom }));
+                                  setCounts((prev) => ({ ...prev, [id]: totalFormatted }));
+                                }}
+                              />
+                            </div>
+                          )}
                           <div className="form-grid" style={{ gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                             <Field label="Physically Counted Cash (₹) *">
                               <input

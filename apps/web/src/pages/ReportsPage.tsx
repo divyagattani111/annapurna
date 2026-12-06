@@ -8,7 +8,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import Decimal from "decimal.js";
 import {
-  AlertCircle,
   ArrowLeft,
   ArrowRight,
   Calendar,
@@ -32,6 +31,14 @@ import {
 } from "@ledger/contracts";
 import { api } from "../api";
 import { Button, Field, Empty, Table, DocLink, NoteTooltip, ActorBadge } from "../components/ui";
+import {
+  NoteDenominationCounter,
+  emptyDenominationCounts,
+  hasAnyDenominationInput,
+  computeDenominationTotalCents,
+  type DenominationCounts,
+} from "../components/NoteDenominationCounter";
+import { RojmelSettlementSheet } from "../components/RojmelSettlementSheet";
 import {
   D, str, arr, rupees, formatCents, parseCents,
   dateLabel, timeOnlyLabel, resolveTransactionType, type Row,
@@ -1295,19 +1302,6 @@ export function StockVerificationReport({
   );
 }
 
-interface DayLedgerItem {
-  id: string;
-  no: string;
-  time: string;
-  created_at?: string;
-  division?: "Cigarettes" | "Foods" | "Sony" | "Others";
-  category?: "expense" | "salary" | "deposit" | "refund" | "other";
-  method?: "cash" | "online";
-  party: string;
-  amount: string;
-  note: string;
-}
-
 export function DailyDayLedgerReport({
   masters,
   onSelect,
@@ -1319,6 +1313,9 @@ export function DailyDayLedgerReport({
 }) {
   const qc = useQueryClient();
   const [selectedDate, setSelectedDate] = useState(defaultDate);
+  const [denomCounts, setDenomCounts] = useState<DenominationCounts>(emptyDenominationCounts);
+  const [extraModalDenoms, setExtraModalDenoms] = useState<Record<string, DenominationCounts>>({});
+  const [modalDenomOpen, setModalDenomOpen] = useState<Record<string, boolean>>({});
   const [copyFeedback, setCopyFeedback] = useState(false);
   const [isClosingOpen, setIsClosingOpen] = useState(false);
   const [closeCounts, setCloseCounts] = useState<Record<string, string>>({});
@@ -1326,10 +1323,6 @@ export function DailyDayLedgerReport({
   const [closeBusy, setCloseBusy] = useState(false);
   const [closeError, setCloseError] = useState("");
   const [closeSuccess, setCloseSuccess] = useState("");
-  const [showInflowItems, setShowInflowItems] = useState(true);
-  const [showOutflowItems, setShowOutflowItems] = useState(true);
-  const [inflowSortOrder, setInflowSortOrder] = useState<"asc" | "desc">("asc");
-  const [outflowSortOrder, setOutflowSortOrder] = useState<"asc" | "desc">("asc");
 
   const today = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata",
@@ -1348,6 +1341,9 @@ export function DailyDayLedgerReport({
   useEffect(() => {
     setCloseSuccess("");
     setCloseError("");
+    setDenomCounts(emptyDenominationCounts());
+    setExtraModalDenoms({});
+    setModalDenomOpen({});
   }, [selectedDate]);
 
   const q = useQuery<any>({
@@ -1359,24 +1355,6 @@ export function DailyDayLedgerReport({
   });
 
   const d = q.data;
-
-  const sortedInflowItems = useMemo(() => {
-    if (!d?.inflow_items) return [];
-    return [...d.inflow_items].sort((a: DayLedgerItem, b: DayLedgerItem) => {
-      const tA = a.created_at || a.time || "";
-      const tB = b.created_at || b.time || "";
-      return inflowSortOrder === "asc" ? tA.localeCompare(tB) : tB.localeCompare(tA);
-    });
-  }, [d?.inflow_items, inflowSortOrder]);
-
-  const sortedOutflowItems = useMemo(() => {
-    if (!d?.outflow_items) return [];
-    return [...d.outflow_items].sort((a: DayLedgerItem, b: DayLedgerItem) => {
-      const tA = a.created_at || a.time || "";
-      const tB = b.created_at || b.time || "";
-      return outflowSortOrder === "asc" ? tA.localeCompare(tB) : tB.localeCompare(tA);
-    });
-  }, [d?.outflow_items, outflowSortOrder]);
 
   const stepDate = (currentDateStr: string, days: number) => {
     const [y, m, day] = currentDateStr.split("-").map(Number);
@@ -1404,12 +1382,20 @@ export function DailyDayLedgerReport({
       expected: d?.cash_summary?.expected ?? "0.00",
     }));
 
-  const handleOpenCloseModal = () => {
+  const handleOpenCloseModal = (overrideTotal?: string) => {
     setCloseError("");
     setCloseSuccess("");
     const initialCounts: Record<string, string> = {};
-    for (const acc of accountsToClose) {
-      initialCounts[acc.account_id] = acc.expected;
+    const denomTotal = hasAnyDenominationInput(denomCounts)
+      ? formatCents(computeDenominationTotalCents(denomCounts))
+      : null;
+    for (let idx = 0; idx < accountsToClose.length; idx++) {
+      const acc = accountsToClose[idx];
+      if (idx === 0 && (overrideTotal || denomTotal)) {
+        initialCounts[acc.account_id] = overrideTotal || denomTotal!;
+      } else {
+        initialCounts[acc.account_id] = acc.expected;
+      }
     }
     setCloseCounts(initialCounts);
     setCloseReasons({});
@@ -1466,15 +1452,19 @@ export function DailyDayLedgerReport({
 
   const handleCopyWhatsApp = () => {
     if (!d) return;
+    const pendingClaimsTotal = str(d.unsettled_summary?.pending_claims_total ?? "0.00");
+    const pendingClaimsCount = Number(d.unsettled_summary?.pending_claims_count ?? 0);
+    const transitTotal = str(d.unsettled_summary?.deposits_in_transit ?? "0.00");
+    const routeHoldings: Array<{ account_name: string; balance: string }> = d.unsettled_summary?.pending_route_balances ?? [];
+    const salesmenList: Array<{ salesman_name: string; billed_today: string; cash_collected: string; online_collected: string; closing_due: string }> = d.salesmen_ledger ?? [];
+
     const lines = [
-      `📊 *ANNAPURNA DAY BOOK — ${dateLabel(d.date)}*`,
+      `📊 *ANNAPURNA ROJMEL & DAY BOOK — ${dateLabel(d.date)}*`,
       `───────────────────────────`,
-      `💵 *CASH DRAWER RECONCILIATION:*`,
-      `  • Opening Cash: ₹${d.cash_summary?.opening ?? "0.00"}`,
-      `  • (+) Cash Collected: ₹${d.cash_summary?.inflows ?? "0.00"}`,
-      `  • (-) Cash Outflows: ₹${d.cash_summary?.outflows ?? "0.00"}`,
-      `  • (-) Cash to Bank: ₹${d.cash_summary?.bank_deposits ?? "0.00"}`,
-      `  • (=) Expected Cash: ₹${d.cash_summary?.expected ?? "0.00"}`,
+      `📒 *ROJMEL EQUATION (LEFT − RIGHT):*`,
+      `  • Total Left (Opening + Bills + Collections): ₹${d.rojmel_summary?.left_total ?? "0.00"}`,
+      `  • (−) Total Right (Online + Dues + Exp + Bank): ₹${d.rojmel_summary?.right_total ?? "0.00"}`,
+      `  • (=) Expected Cash in Drawer: ₹${d.cash_summary?.expected ?? "0.00"}`,
       `  • Status: ${d.is_closed ? `✅ CLOSED (Counted: ₹${d.cash_summary?.counted ?? d.cash_summary?.expected}${d.cash_summary?.difference && d.cash_summary?.difference !== "0.00" ? `, Diff: ₹${d.cash_summary?.difference}` : ""})` : "🟡 OPEN"}`,
       ``,
       `📦 *COLLECTIONS BREAKDOWN:*`,
@@ -1485,6 +1475,9 @@ export function DailyDayLedgerReport({
       `  ─────────────────────────`,
       `  💰 *Total Cash In:* ₹${d.collections_summary?.total_cash ?? "0.00"}`,
       `  📱 *Total UPI In:* ₹${d.collections_summary?.total_online ?? "0.00"}`,
+      ...(d.bank_summary
+        ? [`  🏦 *Total Bank In:* ₹${d.bank_summary.inflows ?? "0.00"} | *Closing Bank:* ₹${d.bank_summary.closing ?? "0.00"}`]
+        : []),
       ``,
       `📉 *OUTFLOWS:*`,
       `  • Expenses: ₹${d.outflows_summary?.expenses_cash ?? "0.00"}${d.outflows_summary?.expenses_bank && d.outflows_summary.expenses_bank !== "0.00" ? ` (Bank: ₹${d.outflows_summary.expenses_bank})` : ""}`,
@@ -1496,9 +1489,33 @@ export function DailyDayLedgerReport({
       `  • Gross Billed: ₹${d.sales_summary?.gross_billed ?? "0.00"}`,
       `  • Returns: ₹${d.sales_summary?.returns ?? "0.00"}`,
       `  • Net Sales: ₹${d.sales_summary?.net_sales ?? "0.00"}`,
-      `───────────────────────────`,
-      d.integrity?.balanced ? `🟢 Double-Entry Integrity: 100% Verified (${d.integrity?.doc_count ?? 0} docs)` : `⚠️ Integrity Alert: Review daily transactions`,
     ];
+
+    if (salesmenList.length > 0) {
+      lines.push(``);
+      lines.push(`🚚 *SALESMAN LOAD & CLOSING DUES:*`);
+      for (const s of salesmenList) {
+        const paid = D(str(s.cash_collected ?? "0")).plus(D(str(s.online_collected ?? "0"))).toFixed(2);
+        lines.push(`  • ${s.salesman_name}: Bill ₹${s.billed_today} | Paid ₹${paid} | Due ₹${s.closing_due}`);
+      }
+    }
+
+    if (pendingClaimsCount > 0 || D(transitTotal).gt(0) || routeHoldings.length > 0) {
+      lines.push(``);
+      lines.push(`⏳ *UNSETTLED / PENDING:*`);
+      if (pendingClaimsCount > 0) lines.push(`  • Pending UPI Claims: ₹${pendingClaimsTotal} (${pendingClaimsCount})`);
+      if (D(transitTotal).gt(0)) lines.push(`  • Deposits in Transit: ₹${transitTotal}`);
+      for (const rh of routeHoldings) {
+        lines.push(`  • Route Holding (${rh.account_name}): ₹${rh.balance}`);
+      }
+    }
+
+    lines.push(`───────────────────────────`);
+    lines.push(
+      d.integrity?.balanced
+        ? `🟢 Double-Entry Integrity: 100% Verified (${d.integrity?.doc_count ?? 0} docs)`
+        : `⚠️ Integrity Alert: Review daily transactions`,
+    );
     navigator.clipboard.writeText(lines.join("\n"));
     setCopyFeedback(true);
     setTimeout(() => setCopyFeedback(false), 3000);
@@ -1594,13 +1611,13 @@ export function DailyDayLedgerReport({
             style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, padding: "7px 14px" }}
           >
             <Printer size={16} />
-            <span>Print Day Sheet</span>
+            <span>Print Rojmel Sheet</span>
           </Button>
 
           {d && !d.is_closed && selectedDate <= today && (
             <Button
               className="primary"
-              onClick={handleOpenCloseModal}
+              onClick={() => handleOpenCloseModal()}
               style={{
                 display: "flex",
                 alignItems: "center",
@@ -1660,616 +1677,14 @@ export function DailyDayLedgerReport({
       ) : q.isError ? (
         <p role="alert" className="error" style={{ margin: "20px 0" }}>{str(q.error?.message)}</p>
       ) : d ? (
-        <div className="day-ledger-printable">
-          {/* Printable Header */}
-          <div className="print-only" style={{ marginBottom: 16 }}>
-            <h1 style={{ fontSize: 20, margin: 0 }}>ANNAPURNA TRADING — DAILY DAY BOOK & CLOSING LEDGER</h1>
-            <p style={{ margin: "4px 0 0", fontSize: 13, color: "#64748b" }}>Business Date: {dateLabel(selectedDate)}</p>
-          </div>
-
-          {/* Top Cash Formula Banner */}
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
-              gap: 12,
-              marginBottom: 20,
-            }}
-          >
-            <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: "12px 14px" }}>
-              <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: 0.5 }}>Opening Cash</div>
-              <div style={{ fontSize: 20, fontWeight: 800, color: "#0f172a", marginTop: 4 }}>{rupees(d.cash_summary?.opening ?? "0.00")}</div>
-              <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 2 }}>Morning till balance</div>
-            </div>
-
-            <div style={{ background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 10, padding: "12px 14px" }}>
-              <div style={{ fontSize: 11, fontWeight: 700, color: "#166534", textTransform: "uppercase", letterSpacing: 0.5 }}>(+) Cash Inflows</div>
-              <div style={{ fontSize: 20, fontWeight: 800, color: "#15803d", marginTop: 4 }}>+{rupees(d.cash_summary?.inflows ?? "0.00")}</div>
-              <div style={{ fontSize: 11, color: "#16a34a", marginTop: 2 }}>Collections received</div>
-            </div>
-
-            <div style={{ background: "#fef2f2", border: "1px solid #fecaca", borderRadius: 10, padding: "12px 14px" }}>
-              <div style={{ fontSize: 11, fontWeight: 700, color: "#991b1b", textTransform: "uppercase", letterSpacing: 0.5 }}>(-) Cash Outflows</div>
-              <div style={{ fontSize: 20, fontWeight: 800, color: "#b91c1c", marginTop: 4 }}>-{rupees(d.cash_summary?.outflows ?? "0.00")}</div>
-              <div style={{ fontSize: 11, color: "#dc2626", marginTop: 2 }}>Expenses & salaries</div>
-            </div>
-
-            <div style={{ background: "#fff7ed", border: "1px solid #fed7aa", borderRadius: 10, padding: "12px 14px" }}>
-              <div style={{ fontSize: 11, fontWeight: 700, color: "#9a3412", textTransform: "uppercase", letterSpacing: 0.5 }}>(-) Bank Deposits</div>
-              <div style={{ fontSize: 20, fontWeight: 800, color: "#c2410c", marginTop: 4 }}>-{rupees(d.cash_summary?.bank_deposits ?? "0.00")}</div>
-              <div style={{ fontSize: 11, color: "#ea580c", marginTop: 2 }}>Cash sent to bank</div>
-            </div>
-
-            <div style={{ background: "#f0fdfa", border: "2px solid #0d9488", borderRadius: 10, padding: "12px 14px" }}>
-              <div style={{ fontSize: 11, fontWeight: 800, color: "#0f766e", textTransform: "uppercase", letterSpacing: 0.5 }}>(=) Expected Cash</div>
-              <div style={{ fontSize: 22, fontWeight: 900, color: "#0f766e", marginTop: 4 }}>{rupees(d.cash_summary?.expected ?? "0.00")}</div>
-              <div style={{ fontSize: 11, color: "#0d9488", marginTop: 2 }}>Drawer closing balance</div>
-            </div>
-
-            <div
-              style={{
-                background: d.is_closed ? "#ecfdf5" : "#fffbeb",
-                border: `1px solid ${d.is_closed ? "#a7f3d0" : "#fde68a"}`,
-                borderRadius: 10,
-                padding: "12px 14px",
-                display: "flex",
-                flexDirection: "column",
-                justifyContent: "center",
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <span
-                  style={{
-                    display: "inline-block",
-                    width: 8,
-                    height: 8,
-                    borderRadius: "50%",
-                    background: d.is_closed ? "#10b981" : "#f59e0b",
-                  }}
-                />
-                <strong style={{ fontSize: 12, color: d.is_closed ? "#065f46" : "#92400e", textTransform: "uppercase" }}>
-                  {d.is_closed ? "DAY CLOSED" : "DAY OPEN"}
-                </strong>
-              </div>
-              {d.is_closed ? (
-                <div style={{ fontSize: 12, color: "#047857", marginTop: 4 }}>
-                  Counted: <b>{rupees(d.cash_summary?.counted ?? d.cash_summary?.expected)}</b>
-                  {d.cash_summary?.difference && d.cash_summary?.difference !== "0.00" && (
-                    <span style={{ color: "#b91c1c", marginLeft: 4 }}>
-                      (Diff: {rupees(d.cash_summary.difference)})
-                    </span>
-                  )}
-                </div>
-              ) : (
-                <div style={{ fontSize: 12, color: "#b45309", marginTop: 4 }}>
-                  Physical note count pending
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Double-Entry Integrity Strip */}
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              flexWrap: "wrap",
-              gap: 12,
-              padding: "10px 16px",
-              background: d.integrity?.balanced ? "#f8fafc" : "#fef2f2",
-              border: `1px solid ${d.integrity?.balanced ? "#e2e8f0" : "#fecaca"}`,
-              borderRadius: 8,
-              marginBottom: 20,
-              fontSize: 13,
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              {d.integrity?.balanced ? (
-                <ShieldCheck size={18} style={{ color: "#10b981" }} />
-              ) : (
-                <AlertCircle size={18} style={{ color: "#ef4444" }} />
-              )}
-              <span style={{ fontWeight: 600, color: d.integrity?.balanced ? "#334155" : "#b91c1c" }}>
-                {d.integrity?.balanced
-                  ? `Double-Entry Ledger Integrity: 100% Balanced (${d.integrity?.doc_count ?? 0} transactions on this date)`
-                  : `Ledger Discrepancy Alert: Debits do not equal Credits on ${dateLabel(selectedDate)}`}
-              </span>
-            </div>
-            <div style={{ fontSize: 12, color: "#64748b" }}>
-              Total Debits: <b>{rupees(d.integrity?.total_debits ?? "0.00")}</b> · Total Credits: <b>{rupees(d.integrity?.total_credits ?? "0.00")}</b>
-            </div>
-          </div>
-
-          {/* Revenue & Sales Headline Mini-Bar */}
-          <div
-            style={{
-              display: "flex",
-              gap: 16,
-              flexWrap: "wrap",
-              padding: "12px 18px",
-              background: "#ffffff",
-              border: "1px solid #e2e8f0",
-              borderRadius: 10,
-              marginBottom: 24,
-              alignItems: "center",
-              justifyContent: "space-between",
-            }}
-          >
-            <div style={{ display: "flex", gap: 24, flexWrap: "wrap" }}>
-              <div>
-                <span style={{ fontSize: 12, color: "#64748b" }}>Gross Billed Sales: </span>
-                <strong style={{ fontSize: 14, color: "#1e293b" }}>{rupees(d.sales_summary?.gross_billed ?? "0.00")}</strong>
-              </div>
-              <div>
-                <span style={{ fontSize: 12, color: "#64748b" }}>Sales Returns: </span>
-                <strong style={{ fontSize: 14, color: "#b91c1c" }}>-{rupees(d.sales_summary?.returns ?? "0.00")}</strong>
-              </div>
-              <div>
-                <span style={{ fontSize: 12, color: "#64748b" }}>Net Daily Sales: </span>
-                <strong style={{ fontSize: 15, color: "#0f766e" }}>{rupees(d.sales_summary?.net_sales ?? "0.00")}</strong>
-              </div>
-            </div>
-
-            <div style={{ fontSize: 12, color: "#64748b" }}>
-              Digital / UPI Collections Today: <strong style={{ color: "#2563eb" }}>{rupees(d.collections_summary?.total_online ?? "0.00")}</strong> (in bank accounts)
-            </div>
-          </div>
-
-          {/* TWO-COLUMN INFLOWS VS OUTFLOWS LEDGER */}
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))",
-              gap: 20,
-              alignItems: "start",
-              marginBottom: 30,
-            }}
-          >
-            {/* LEFT COLUMN: INFLOWS & COLLECTIONS */}
-            <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 12, overflow: "hidden" }}>
-              <div
-                style={{
-                  background: "#f0fdf4",
-                  padding: "14px 18px",
-                  borderBottom: "1px solid #bbf7d0",
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                }}
-              >
-                <div>
-                  <h3 style={{ margin: 0, fontSize: 15, color: "#166534", display: "flex", alignItems: "center", gap: 8 }}>
-                    🟢 MONEY IN (COLLECTIONS & RECEIPTS)
-                  </h3>
-                  <small style={{ color: "#15803d", fontSize: 12 }}>Cash & Online collections across divisions</small>
-                </div>
-                <div style={{ textAlign: "right" }}>
-                  <div style={{ fontSize: 16, fontWeight: 800, color: "#15803d" }}>
-                    {rupees(new Decimal(d.collections_summary?.total_cash ?? "0").plus(new Decimal(d.collections_summary?.total_online ?? "0")).toFixed(2))}
-                  </div>
-                  <small style={{ fontSize: 11, color: "#166534" }}>
-                    Cash: {rupees(d.collections_summary?.total_cash ?? "0")} · UPI: {rupees(d.collections_summary?.total_online ?? "0")}
-                  </small>
-                </div>
-              </div>
-
-              {/* Divisional Summary Cards */}
-              <div style={{ padding: "14px 18px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, background: "#fafaf9", borderBottom: "1px solid #f5f5f4" }}>
-                <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>🚬 Cigarettes (Retail & Mudashir)</div>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: "#1c1917", marginTop: 2 }}>
-                    Cash: {rupees(d.collections_summary?.cigarettes_cash ?? "0.00")}
-                  </div>
-                  <div style={{ fontSize: 11, color: "#78716c" }}>UPI: {rupees(d.collections_summary?.cigarettes_online ?? "0.00")}</div>
-                </div>
-
-                <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>🍬 Foods Division</div>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: "#1c1917", marginTop: 2 }}>
-                    Cash: {rupees(d.collections_summary?.foods_cash ?? "0.00")}
-                  </div>
-                  <div style={{ fontSize: 11, color: "#78716c" }}>UPI: {rupees(d.collections_summary?.foods_online ?? "0.00")}</div>
-                </div>
-
-                <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>📺 Sony Division</div>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: "#1c1917", marginTop: 2 }}>
-                    Cash: {rupees(d.collections_summary?.sony_cash ?? "0.00")}
-                  </div>
-                  <div style={{ fontSize: 11, color: "#78716c" }}>UPI: {rupees(d.collections_summary?.sony_online ?? "0.00")}</div>
-                </div>
-
-                <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>💼 Others & Recoveries</div>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: "#1c1917", marginTop: 2 }}>
-                    Cash: {rupees(d.collections_summary?.others_cash ?? "0.00")}
-                  </div>
-                  <div style={{ fontSize: 11, color: "#78716c" }}>UPI: {rupees(d.collections_summary?.others_online ?? "0.00")}</div>
-                </div>
-              </div>
-
-              {/* Itemized Inflow List */}
-              <div style={{ padding: "12px 18px" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, flexWrap: "wrap", gap: 6 }}>
-                  <span style={{ fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
-                    Itemized Inflow Vouchers ({sortedInflowItems.length})
-                  </span>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <button
-                      type="button"
-                      onClick={() => setInflowSortOrder((prev) => (prev === "asc" ? "desc" : "asc"))}
-                      style={{
-                        background: "#f1f5f9",
-                        border: "1px solid #cbd5e1",
-                        borderRadius: 6,
-                        color: "#334155",
-                        fontSize: 11,
-                        padding: "2px 8px",
-                        cursor: "pointer",
-                        fontWeight: 600,
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 4,
-                      }}
-                      title="Click to toggle sorting based on time"
-                    >
-                      <span>Time: {inflowSortOrder === "asc" ? "Morning first (AM → PM) ↑" : "Latest first (PM → AM) ↓"}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowInflowItems(!showInflowItems)}
-                      style={{ background: "none", border: "none", color: "#0f766e", fontSize: 12, cursor: "pointer", fontWeight: 600 }}
-                    >
-                      {showInflowItems ? "Hide list" : "Show list"}
-                    </button>
-                  </div>
-                </div>
-
-                {showInflowItems && (
-                  <div style={{ maxHeight: 360, overflowY: "auto", border: "1px solid #e2e8f0", borderRadius: 8 }}>
-                    {sortedInflowItems.length > 0 ? (
-                      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
-                        <thead>
-                          <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0", color: "#64748b" }}>
-                            <th
-                              style={{ padding: "6px 8px", textAlign: "left", cursor: "pointer", userSelect: "none" }}
-                              onClick={() => setInflowSortOrder((prev) => (prev === "asc" ? "desc" : "asc"))}
-                              title="Click to sort based on time"
-                            >
-                              Doc # & Time {inflowSortOrder === "asc" ? "↑" : "↓"}
-                            </th>
-                            <th style={{ padding: "6px 8px", textAlign: "left" }}>Party / Route</th>
-                            <th style={{ padding: "6px 8px", textAlign: "center" }}>Type</th>
-                            <th style={{ padding: "6px 8px", textAlign: "right" }}>Amount</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {sortedInflowItems.map((item: DayLedgerItem) => (
-                            <tr key={item.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
-                              <td style={{ padding: "6px 8px" }}>
-                                {onSelect ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => onSelect(item.id)}
-                                    style={{ background: "none", border: "none", padding: 0, color: "#0284c7", fontWeight: 600, cursor: "pointer", fontSize: 12 }}
-                                  >
-                                    {item.no}
-                                  </button>
-                                ) : (
-                                  <span style={{ fontWeight: 600 }}>{item.no}</span>
-                                )}
-                                <div style={{ fontSize: 10, color: "#94a3b8" }}>{item.time}</div>
-                              </td>
-                              <td style={{ padding: "6px 8px" }}>
-                                <div style={{ fontWeight: 600, color: "#1e293b" }}>{item.party}</div>
-                                {item.note && <div style={{ fontSize: 11, color: "#64748b" }}>{item.note}</div>}
-                              </td>
-                              <td style={{ padding: "6px 8px", textAlign: "center" }}>
-                                <span
-                                  style={{
-                                    display: "inline-block",
-                                    padding: "2px 6px",
-                                    borderRadius: 4,
-                                    fontSize: 10,
-                                    fontWeight: 700,
-                                    background: item.method === "cash" ? "#ecfdf5" : "#eff6ff",
-                                    color: item.method === "cash" ? "#065f46" : "#1d4ed8",
-                                  }}
-                                >
-                                  {item.method === "cash" ? "CASH" : "ONLINE"}
-                                </span>
-                              </td>
-                              <td style={{ padding: "6px 8px", textAlign: "right", fontWeight: 700, color: "#166534" }}>
-                                {rupees(item.amount)}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    ) : (
-                      <p style={{ padding: 16, textAlign: "center", color: "#94a3b8", fontSize: 12 }}>No collections recorded on this date.</p>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* RIGHT COLUMN: OUTFLOWS & DISBURSEMENTS */}
-            <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 12, overflow: "hidden" }}>
-              <div
-                style={{
-                  background: "#fef2f2",
-                  padding: "14px 18px",
-                  borderBottom: "1px solid #fecaca",
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                }}
-              >
-                <div>
-                  <h3 style={{ margin: 0, fontSize: 15, color: "#991b1b", display: "flex", alignItems: "center", gap: 8 }}>
-                    🔴 MONEY OUT (DISBURSEMENTS & BANKING)
-                  </h3>
-                  <small style={{ color: "#b91c1c", fontSize: 12 }}>Expenses, staff payouts & cash deposited to bank</small>
-                </div>
-                <div style={{ textAlign: "right" }}>
-                  <div style={{ fontSize: 16, fontWeight: 800, color: "#b91c1c" }}>
-                    {rupees(d.outflows_summary?.total_cash_outflows ?? "0.00")}
-                  </div>
-                  <small style={{ fontSize: 11, color: "#991b1b" }}>Total physical cash spent/deposited</small>
-                </div>
-              </div>
-
-              {/* Outflow Category Cards */}
-              <div style={{ padding: "14px 18px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, background: "#fafaf9", borderBottom: "1px solid #f5f5f4" }}>
-                <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>⛽ Operating Expenses</div>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: "#b91c1c", marginTop: 2 }}>
-                    {rupees(new Decimal(d.outflows_summary?.expenses_cash ?? "0").plus(new Decimal(d.outflows_summary?.expenses_bank ?? "0")).toFixed(2))}
-                  </div>
-                  <div style={{ fontSize: 11, color: "#78716c" }}>
-                    Cash: {rupees(d.outflows_summary?.expenses_cash ?? "0.00")}
-                    {d.outflows_summary?.expenses_bank && d.outflows_summary.expenses_bank !== "0.00" ? ` · Bank: ${rupees(d.outflows_summary.expenses_bank)}` : ""}
-                  </div>
-                </div>
-
-                <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>👥 Staff Wages & Advances</div>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: "#b91c1c", marginTop: 2 }}>
-                    {rupees(new Decimal(d.outflows_summary?.salaries_cash ?? "0").plus(new Decimal(d.outflows_summary?.salaries_bank ?? "0")).toFixed(2))}
-                  </div>
-                  <div style={{ fontSize: 11, color: "#78716c" }}>
-                    Cash: {rupees(d.outflows_summary?.salaries_cash ?? "0.00")}
-                    {d.outflows_summary?.salaries_bank && d.outflows_summary.salaries_bank !== "0.00" ? ` · Bank: ${rupees(d.outflows_summary.salaries_bank)}` : ""}
-                  </div>
-                </div>
-
-                <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>🏦 Cash Deposited to Bank</div>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: "#c2410c", marginTop: 2 }}>
-                    {rupees(d.outflows_summary?.deposits_cash ?? "0.00")}
-                  </div>
-                  <div style={{ fontSize: 11, color: "#78716c" }}>Cash deposited into bank accounts</div>
-                </div>
-
-                <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: 8, border: "1px solid #e7e5e4" }}>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#44403c" }}>↩️ Returns & Refunds</div>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: "#b91c1c", marginTop: 2 }}>
-                    {rupees(d.outflows_summary?.refunds_cash ?? "0.00")}
-                  </div>
-                  <div style={{ fontSize: 11, color: "#78716c" }}>Customer cash refunds</div>
-                </div>
-              </div>
-
-              {/* Itemized Outflow List */}
-              <div style={{ padding: "12px 18px" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, flexWrap: "wrap", gap: 6 }}>
-                  <span style={{ fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
-                    Itemized Outflow Vouchers ({sortedOutflowItems.length})
-                  </span>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <button
-                      type="button"
-                      onClick={() => setOutflowSortOrder((prev) => (prev === "asc" ? "desc" : "asc"))}
-                      style={{
-                        background: "#f1f5f9",
-                        border: "1px solid #cbd5e1",
-                        borderRadius: 6,
-                        color: "#334155",
-                        fontSize: 11,
-                        padding: "2px 8px",
-                        cursor: "pointer",
-                        fontWeight: 600,
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 4,
-                      }}
-                      title="Click to toggle sorting based on time"
-                    >
-                      <span>Time: {outflowSortOrder === "asc" ? "Morning first (AM → PM) ↑" : "Latest first (PM → AM) ↓"}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowOutflowItems(!showOutflowItems)}
-                      style={{ background: "none", border: "none", color: "#0f766e", fontSize: 12, cursor: "pointer", fontWeight: 600 }}
-                    >
-                      {showOutflowItems ? "Hide list" : "Show list"}
-                    </button>
-                  </div>
-                </div>
-
-                {showOutflowItems && (
-                  <div style={{ maxHeight: 360, overflowY: "auto", border: "1px solid #e2e8f0", borderRadius: 8 }}>
-                    {sortedOutflowItems.length > 0 ? (
-                      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
-                        <thead>
-                          <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0", color: "#64748b" }}>
-                            <th
-                              style={{ padding: "6px 8px", textAlign: "left", cursor: "pointer", userSelect: "none" }}
-                              onClick={() => setOutflowSortOrder((prev) => (prev === "asc" ? "desc" : "asc"))}
-                              title="Click to sort based on time"
-                            >
-                              Doc # & Time {outflowSortOrder === "asc" ? "↑" : "↓"}
-                            </th>
-                            <th style={{ padding: "6px 8px", textAlign: "left" }}>Payee / Purpose</th>
-                            <th style={{ padding: "6px 8px", textAlign: "center" }}>Category</th>
-                            <th style={{ padding: "6px 8px", textAlign: "right" }}>Amount</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {sortedOutflowItems.map((item: DayLedgerItem) => (
-                            <tr key={item.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
-                              <td style={{ padding: "6px 8px" }}>
-                                {onSelect ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => onSelect(item.id)}
-                                    style={{ background: "none", border: "none", padding: 0, color: "#0284c7", fontWeight: 600, cursor: "pointer", fontSize: 12 }}
-                                  >
-                                    {item.no}
-                                  </button>
-                                ) : (
-                                  <span style={{ fontWeight: 600 }}>{item.no}</span>
-                                )}
-                                <div style={{ fontSize: 10, color: "#94a3b8" }}>{item.time}</div>
-                              </td>
-                              <td style={{ padding: "6px 8px" }}>
-                                <div style={{ fontWeight: 600, color: "#1e293b" }}>{item.party}</div>
-                                {item.note && <div style={{ fontSize: 11, color: "#64748b" }}>{item.note}</div>}
-                              </td>
-                              <td style={{ padding: "6px 8px", textAlign: "center" }}>
-                                <span
-                                  style={{
-                                    display: "inline-block",
-                                    padding: "2px 6px",
-                                    borderRadius: 4,
-                                    fontSize: 10,
-                                    fontWeight: 700,
-                                    background:
-                                      item.category === "deposit"
-                                        ? "#eff6ff"
-                                        : item.category === "salary"
-                                          ? "#faf5ff"
-                                          : "#fee2e2",
-                                    color:
-                                      item.category === "deposit"
-                                        ? "#1d4ed8"
-                                        : item.category === "salary"
-                                          ? "#7e22ce"
-                                          : "#991b1b",
-                                    textTransform: "uppercase",
-                                  }}
-                                >
-                                  {item.category === "deposit"
-                                    ? "BANK DEPOSIT"
-                                    : item.category === "salary"
-                                      ? "STAFF PAYOUT"
-                                      : item.category?.toUpperCase() || "EXPENSE"}
-                                </span>
-                              </td>
-                              <td style={{ padding: "6px 8px", textAlign: "right", fontWeight: 700, color: "#b91c1c" }}>
-                                {rupees(item.amount)}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    ) : (
-                      <p style={{ padding: 16, textAlign: "center", color: "#94a3b8", fontSize: 12 }}>No disbursements recorded on this date.</p>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* SALESMAN DAILY ACCOUNTABILITY MATRIX */}
-          <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 12, overflow: "hidden", marginBottom: 20 }}>
-            <div style={{ padding: "14px 18px", borderBottom: "1px solid #e2e8f0", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <div>
-                <h3 style={{ margin: 0, fontSize: 15, color: "#0f172a" }}>
-                  📋 SALESMAN DAILY ACCOUNTABILITY & DEBT TALLY
-                </h3>
-                <small style={{ color: "#64748b", fontSize: 12 }}>
-                  Daily billing, returns, cash & online handovers per salesman / beat
-                </small>
-              </div>
-            </div>
-
-            <div style={{ overflowX: "auto" }}>
-              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-                <thead>
-                  <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0", color: "#475569" }}>
-                    <th style={{ padding: "10px 14px", textAlign: "left" }}>Salesman</th>
-                    <th style={{ padding: "10px 14px", textAlign: "right" }}>Opening Due</th>
-                    <th style={{ padding: "10px 14px", textAlign: "right" }}>Billed (+)</th>
-                    <th style={{ padding: "10px 14px", textAlign: "right" }}>Returns (-)</th>
-                    <th style={{ padding: "10px 14px", textAlign: "right" }}>Cash Paid (-)</th>
-                    <th style={{ padding: "10px 14px", textAlign: "right" }}>Online Paid (-)</th>
-                    <th style={{ padding: "10px 14px", textAlign: "right" }}>Net Change</th>
-                    <th style={{ padding: "10px 14px", textAlign: "right" }}>Closing Due</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {d.salesmen_ledger && d.salesmen_ledger.length > 0 ? (
-                    d.salesmen_ledger.map((s: any) => {
-                      const netDelta = new Decimal(s.billed_today)
-                        .minus(new Decimal(s.returned_today))
-                        .minus(new Decimal(s.cash_collected))
-                        .minus(new Decimal(s.online_collected));
-                      const netDeltaStr = netDelta.toFixed(2);
-                      const isUp = netDelta.gt(0);
-                      const isDown = netDelta.lt(0);
-
-                      return (
-                        <tr key={s.salesman_id} style={{ borderBottom: "1px solid #f1f5f9" }}>
-                          <td style={{ padding: "10px 14px", fontWeight: 700, color: "#0f172a" }}>
-                            {s.salesman_name} <span style={{ fontSize: 11, color: "#94a3b8", fontWeight: 400 }}>({s.salesman_code})</span>
-                          </td>
-                          <td style={{ padding: "10px 14px", textAlign: "right", color: "#64748b" }}>
-                            {rupees(s.opening_due)}
-                          </td>
-                          <td style={{ padding: "10px 14px", textAlign: "right", fontWeight: 600, color: "#1e293b" }}>
-                            {s.billed_today !== "0.00" ? `+${rupees(s.billed_today)}` : "—"}
-                          </td>
-                          <td style={{ padding: "10px 14px", textAlign: "right", color: "#b91c1c" }}>
-                            {s.returned_today !== "0.00" ? `-${rupees(s.returned_today)}` : "—"}
-                          </td>
-                          <td style={{ padding: "10px 14px", textAlign: "right", fontWeight: 600, color: "#166534" }}>
-                            {s.cash_collected !== "0.00" ? `-${rupees(s.cash_collected)}` : "—"}
-                          </td>
-                          <td style={{ padding: "10px 14px", textAlign: "right", fontWeight: 600, color: "#2563eb" }}>
-                            {s.online_collected !== "0.00" ? `-${rupees(s.online_collected)}` : "—"}
-                          </td>
-                          <td
-                            style={{
-                              padding: "10px 14px",
-                              textAlign: "right",
-                              fontWeight: 700,
-                              color: isUp ? "#b91c1c" : isDown ? "#166534" : "#64748b",
-                            }}
-                          >
-                            {isUp ? `+${rupees(netDeltaStr)}` : isDown ? `-${rupees(netDelta.abs().toFixed(2))}` : "₹0.00"}
-                          </td>
-                          <td style={{ padding: "10px 14px", textAlign: "right", fontWeight: 800, color: "#0f172a" }}>
-                            {rupees(s.closing_due)}
-                          </td>
-                        </tr>
-                      );
-                    })
-                  ) : (
-                    <tr>
-                      <td colSpan={8} style={{ padding: 24, textAlign: "center", color: "#94a3b8" }}>
-                        No salesman activity or outstanding balances on this date.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
+        <RojmelSettlementSheet
+          d={d}
+          selectedDate={selectedDate}
+          onSelect={onSelect}
+          denomCounts={denomCounts}
+          onDenomChange={(next) => setDenomCounts(next)}
+          onApplyDenomToClose={(totalFormatted) => handleOpenCloseModal(totalFormatted)}
+        />
       ) : null}
 
       {/* CLOSE CASH DAY MODAL OVERLAY */}
@@ -2294,9 +1709,10 @@ export function DailyDayLedgerReport({
               background: "#ffffff",
               borderRadius: 14,
               boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.2)",
-              maxWidth: 500,
+              maxWidth: 560,
               width: "100%",
-              overflow: "hidden",
+              maxHeight: "90vh",
+              overflowY: "auto",
             }}
           >
             <div style={{ background: "#0f766e", padding: "16px 20px", color: "#ffffff", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -2321,7 +1737,7 @@ export function DailyDayLedgerReport({
                 </div>
               )}
 
-              {accountsToClose.map((a: any) => {
+              {accountsToClose.map((a: any, idx: number) => {
                 const id = a.account_id;
                 const expected = a.expected;
                 const expectedCents = parseCents(expected);
@@ -2330,6 +1746,7 @@ export function DailyDayLedgerReport({
                 const countedCents = isCountValid ? parseCents(countedStr) : 0n;
                 const diffCents = countedStr && isCountValid ? countedCents - expectedCents : 0n;
                 const diffFormatted = formatCents(diffCents);
+                const activeDenomValue = idx === 0 ? denomCounts : (extraModalDenoms[id] ?? emptyDenominationCounts());
 
                 return (
                   <div
@@ -2342,10 +1759,37 @@ export function DailyDayLedgerReport({
                       marginBottom: 16,
                     }}
                   >
-                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8, fontSize: 13 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, fontSize: 13 }}>
                       <span><b>{a.account_name}</b> ({a.holder || "Drawer"})</span>
-                      <span>Expected: <b style={{ color: "#0f766e" }}>{rupees(expected)}</b></span>
+                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                        <button
+                          type="button"
+                          className="text-link"
+                          style={{ fontSize: 11.5 }}
+                          onClick={() =>
+                            setModalDenomOpen((prev) => ({ ...prev, [id]: !prev[id] }))
+                          }
+                        >
+                          {modalDenomOpen[id] ? "Hide note counter" : "Count by notes (₹500–₹10)"}
+                        </button>
+                        <span>Expected: <b style={{ color: "#0f766e" }}>{rupees(expected)}</b></span>
+                      </div>
                     </div>
+
+                    {modalDenomOpen[id] && (
+                      <div style={{ marginBottom: 10 }}>
+                        <NoteDenominationCounter
+                          compact
+                          value={activeDenomValue}
+                          expected={expected}
+                          onChange={(nextDenom, totalFormatted) => {
+                            if (idx === 0) setDenomCounts(nextDenom);
+                            else setExtraModalDenoms((prev) => ({ ...prev, [id]: nextDenom }));
+                            setCloseCounts((prev) => ({ ...prev, [id]: totalFormatted }));
+                          }}
+                        />
+                      </div>
+                    )}
 
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 8 }}>
                       <Field label="Physical Counted Cash (₹) *">

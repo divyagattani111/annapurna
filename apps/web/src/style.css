@@ -1072,6 +1072,10 @@ footer {
   display: none !important;
 }
 
+.rojmel-screen-hidden {
+  display: none;
+}
+
 @media print {
   @page {
     size: A4 portrait;
@@ -3663,5 +3667,27 @@ main.workflow-main {
   .print-template-loading-sheet small,
   .print-template-loading-sheet span {
     font-size: 7pt !important;
+  }
+
+  /* 7. Rojmel (Book Format) Two-Sided Print Layout */
+  .rojmel-sheet .rojmel-two-col {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr !important;
+    gap: 8px !important;
+  }
+
+  .rojmel-sheet .rojmel-scroll-box {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+
+  .rojmel-sheet th,
+  .rojmel-sheet td {
+    padding: 2px 4px !important;
+    font-size: 7pt !important;
+  }
+
+  .rojmel-sheet .rojmel-screen-hidden {
+    display: table-row !important;
   }
 }
