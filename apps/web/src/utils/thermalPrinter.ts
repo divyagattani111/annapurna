@@ -56,7 +56,7 @@ function formatMoneyPlain(v: unknown): string {
     ? prefix.replace(/\B(?=(\d{2})+(?!\d))/g, ",") + "," + last
     : last;
   const isNeg = str(v || "0").startsWith("-");
-  return `${isNeg ? "-" : ""}Rs.${grouped}.${paise.replace(/0+$/, "").padEnd(2, "0")}`;
+  return `${isNeg ? "-" : ""}${grouped}.${paise.replace(/0+$/, "").padEnd(2, "0")}`;
 }
 
 // ─── ESC/POS Byte Buffer Builder ─────────────────────────────────────────────
@@ -154,7 +154,7 @@ export function buildBillEscPos(d: Row, data: Row | undefined, billLines: Row[])
   builder.bold(false);
   if (address) builder.line(address.slice(0, LINE_WIDTH));
   if (phone) builder.line(`Ph: ${phone}`.slice(0, LINE_WIDTH));
-  builder.bold(true).line("* CASH / CREDIT MEMO *").bold(false);
+  builder.bold(true).line("* ORDER BOOK *").bold(false);
   builder.line(divider("-"));
 
   // Metadata

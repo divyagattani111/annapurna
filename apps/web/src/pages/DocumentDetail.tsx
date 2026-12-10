@@ -842,7 +842,7 @@ function BillThermalView({
         <div style={{ fontSize: "8.5pt", fontWeight: 800, textTransform: "uppercase" }}>{businessName}</div>
         {address && <div style={{ fontSize: "6.2pt" }}>{address}</div>}
         {phone && <div style={{ fontSize: "6.2pt" }}>Ph: {phone}</div>}
-        <div style={{ fontSize: "6.8pt", fontWeight: 700, margin: "1px 0" }}>* CASH / CREDIT MEMO *</div>
+        <div style={{ fontSize: "6.8pt", fontWeight: 700, margin: "1px 0" }}>* ORDER BOOK *</div>
       </div>
 
       <div className="dotted-line" />
@@ -1319,7 +1319,18 @@ function DocumentRecordDetail({
   const [thermalStatus, setThermalStatus] = useState<string | null>(null);
   const [isThermalBusy, setIsThermalBusy] = useState(false);
   const [showPrintMenu, setShowPrintMenu] = useState(false);
+  const [pendingPrintCss, setPendingPrintCss] = useState<string | null>(null);
   const printMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!pendingPrintCss) return;
+    const css = pendingPrintCss;
+    setPendingPrintCss(null);
+    const rafId = requestAnimationFrame(() => {
+      triggerPrintWithPageStyle(css);
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [pendingPrintCss]);
 
   useEffect(() => {
     if (!showPrintMenu) return;
@@ -1558,7 +1569,7 @@ function DocumentRecordDetail({
                       onClick={() => {
                         setBillPrintFormat("a5_vertical");
                         setShowPrintMenu(false);
-                        triggerPrintWithPageStyle("size: A5 portrait; margin: 5mm 6mm;");
+                        setPendingPrintCss("size: A5 portrait; margin: 5mm 6mm;");
                       }}
                       style={{
                         display: "flex",
@@ -1590,7 +1601,7 @@ function DocumentRecordDetail({
                       onClick={() => {
                         setBillPrintFormat("a4_dual");
                         setShowPrintMenu(false);
-                        triggerPrintWithPageStyle("size: A4 landscape; margin: 6mm 6mm;");
+                        setPendingPrintCss("size: A4 landscape; margin: 6mm 6mm;");
                       }}
                       style={{
                         display: "flex",
@@ -1700,7 +1711,7 @@ function DocumentRecordDetail({
                       onClick={() => {
                         setReceiptPrintFormat("a5_vertical");
                         setShowPrintMenu(false);
-                        triggerPrintWithPageStyle("size: A5 portrait; margin: 5mm 6mm;");
+                        setPendingPrintCss("size: A5 portrait; margin: 5mm 6mm;");
                       }}
                       style={{
                         display: "flex",
@@ -1732,7 +1743,7 @@ function DocumentRecordDetail({
                       onClick={() => {
                         setReceiptPrintFormat("a4_dual");
                         setShowPrintMenu(false);
-                        triggerPrintWithPageStyle("size: A4 landscape; margin: 6mm 6mm;");
+                        setPendingPrintCss("size: A4 landscape; margin: 6mm 6mm;");
                       }}
                       style={{
                         display: "flex",
@@ -1842,7 +1853,7 @@ function DocumentRecordDetail({
                       onClick={() => {
                         setVoucherPrintFormat("h_a5");
                         setShowPrintMenu(false);
-                        triggerPrintWithPageStyle("size: A5 landscape; margin: 5mm 8mm;");
+                        setPendingPrintCss("size: A5 landscape; margin: 5mm 8mm;");
                       }}
                       style={{
                         display: "flex",
@@ -1874,7 +1885,7 @@ function DocumentRecordDetail({
                       onClick={() => {
                         setVoucherPrintFormat("dual_a4");
                         setShowPrintMenu(false);
-                        triggerPrintWithPageStyle("size: A4 portrait; margin: 6mm 8mm;");
+                        setPendingPrintCss("size: A4 portrait; margin: 6mm 8mm;");
                       }}
                       style={{
                         display: "flex",
@@ -1908,7 +1919,7 @@ function DocumentRecordDetail({
                     type="button"
                     onClick={() => {
                       setShowPrintMenu(false);
-                      triggerPrintWithPageStyle("size: A4 portrait; margin: 6mm 8mm;");
+                      setPendingPrintCss("size: A4 portrait; margin: 6mm 8mm;");
                     }}
                     style={{
                       display: "flex",
