@@ -56,11 +56,6 @@ export function MasterRecordsManager({
   }, [status]);
   const qc = useQueryClient();
 
-  const [newConfCode, setNewConfCode] = useState("");
-  const [newConfName, setNewConfName] = useState("");
-  const [newConfRate, setNewConfRate] = useState("");
-  const [confBusy, setConfBusy] = useState(false);
-
   // Load and manage employees from API
   const employeesQuery = useQuery({
     queryKey: ["employees"],
@@ -258,9 +253,6 @@ export function MasterRecordsManager({
                   setEditingItem(null);
                   setStatus("");
                   setStatusIsError(false);
-                  setNewConfCode("");
-                  setNewConfName("");
-                  setNewConfRate("");
                   setNewEmpName("");
                   setNewEmpRole("");
                   setNewEmpPhone("");
@@ -329,94 +321,16 @@ export function MasterRecordsManager({
             </strong>
           </div>
           {activeTab === "confectionery" ? (
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (!newConfName.trim()) return;
-                const cleanedRate = cleanDecimal(newConfRate);
-                if (!cleanedRate || D(cleanedRate).lte(0)) {
-                  showError("Please enter a valid positive selling rate (₹ > 0).");
-                  return;
-                }
-                setConfBusy(true);
-                try {
-                  const existingCodes = new Set(products.map((p) => str(p.code).trim().toUpperCase()));
-                  let code = newConfCode.trim().toUpperCase();
-                  if (!code) {
-                    let nextNum = confectioneryProducts.reduce((max, p) => {
-                      const m = /^CONF-(\d+)$/i.exec(str(p.code).trim());
-                      return m ? Math.max(max, Number(m[1])) : max;
-                    }, 0) + 1;
-                    while (existingCodes.has(`CONF-${String(nextNum).padStart(2, "0")}`)) {
-                      nextNum++;
-                    }
-                    code = `CONF-${String(nextNum).padStart(2, "0")}`;
-                  } else if (existingCodes.has(code)) {
-                    showError(`Product code "${code}" already exists. Use Edit to update it.`);
-                    setConfBusy(false);
-                    return;
-                  }
-                  await api("products", rowSchema, {
-                    code,
-                    name: newConfName.trim(),
-                    category: "CF-05 CONFECTIONERY",
-                    unit: "piece",
-                    baseUnit: "piece",
-                    conversion: "1",
-                    basis: "1",
-                    rate: cleanedRate,
-                    effectiveDate: date,
-                    fractional: false,
-                    confirmed: true,
-                  });
-                  await qc.invalidateQueries();
-                  setNewConfCode("");
-                  setNewConfName("");
-                  setNewConfRate("");
-                  setShowAddForm(false);
-                  showSuccess(`Added new confectionery item ${code} (${newConfName.trim()}).`);
-                } catch (err) {
-                  showError(err);
-                } finally {
-                  setConfBusy(false);
-                }
+            <ProductRateEditor
+              date={date}
+              defaultCategory="CF-05 CONFECTIONERY"
+              existingProducts={products}
+              onDone={() => {
+                setShowAddForm(false);
+                showSuccess("New confectionery item saved to database.");
               }}
-            >
-              <div className="form-grid">
-                <Field label="Item Code / ID (optional, e.g. CONF-03)">
-                  <input
-                    value={newConfCode}
-                    onChange={(e) => setNewConfCode(e.target.value)}
-                    placeholder={`Auto: CONF-${String(confectioneryProducts.length + 1).padStart(2, "0")}`}
-                  />
-                </Field>
-                <Field label="Confectionery Product Name *">
-                  <input
-                    value={newConfName}
-                    onChange={(e) => setNewConfName(e.target.value)}
-                    placeholder="e.g. Dairy Milk 10g, Halls Candy, TicTac Mint"
-                    required
-                  />
-                </Field>
-                <Field label="Default Selling Rate per Piece (₹) *">
-                  <input
-                    inputMode="decimal"
-                    value={newConfRate}
-                    onChange={(e) => setNewConfRate(e.target.value)}
-                    placeholder="e.g. 10.00"
-                    required
-                  />
-                </Field>
-              </div>
-              <div style={{ marginTop: 12, display: "flex", gap: 8 }}>
-                <Button type="submit" className="primary" disabled={confBusy} style={{ fontSize: "0.85rem", padding: "6px 14px" }}>
-                  {confBusy ? "Adding..." : "Add Confectionery Item"}
-                </Button>
-                <Button className="secondary" onClick={() => setShowAddForm(false)} style={{ fontSize: "0.85rem", padding: "6px 14px" }}>
-                  Cancel
-                </Button>
-              </div>
-            </form>
+              onCancel={() => setShowAddForm(false)}
+            />
           ) : activeTab === "employees" ? (
             <form
               onSubmit={async (e) => {
@@ -537,6 +451,17 @@ export function MasterRecordsManager({
                 </Button>
               </div>
             </form>
+          ) : activeTab === "products" ? (
+            <ProductRateEditor
+              date={date}
+              defaultCategory="CG-01 CIGARETTE"
+              existingProducts={products}
+              onDone={() => {
+                setShowAddForm(false);
+                showSuccess("New cigarette product saved to database.");
+              }}
+              onCancel={() => setShowAddForm(false)}
+            />
           ) : (
             <MasterForm
               kind={activeTab}
@@ -1239,34 +1164,43 @@ export function FoodsSalesmanEditor({
 export function ProductRateEditor({
   product,
   date,
+  defaultCategory = "CG-01 CIGARETTE",
+  existingProducts = [],
   onDone,
+  onCancel,
 }: {
-  product: Row;
+  product?: Row;
   date: string;
+  defaultCategory?: "CG-01 CIGARETTE" | "CF-05 CONFECTIONERY";
+  existingProducts?: Row[];
   onDone: () => void;
+  onCancel?: () => void;
 }) {
   const qc = useQueryClient();
-  const [code, setCode] = useState(str(product.code ?? ""));
-  const [name, setName] = useState(str(product.name ?? ""));
-  const rawCat = str(product.category);
+  const isEdit = Boolean(product?.id);
+  const [code, setCode] = useState(str(product?.code ?? ""));
+  const [name, setName] = useState(str(product?.name ?? ""));
+  const rawCat = str(product?.category);
   const category = rawCat === "confectionery" || rawCat === "CF-05 CONFECTIONERY"
     ? "CF-05 CONFECTIONERY"
-    : (rawCat || "CG-01 CIGARETTE");
+    : (rawCat || defaultCategory);
   const isConf = category === "CF-05 CONFECTIONERY";
-  const [rate, setRate] = useState(str(product.rate ?? ""));
-  const [barcode, setBarcode] = useState(str(product.barcode ?? ""));
+  const [rate, setRate] = useState(str(product?.rate ?? ""));
+  const [barcode, setBarcode] = useState(str(product?.barcode ?? ""));
   const [effectiveDate, setEffectiveDate] = useState(date);
-  const [fractional, setFractional] = useState(product.fractional === true);
+  const [fractional, setFractional] = useState(
+    product ? product.fractional === true : !isConf,
+  );
   const [confirmed, setConfirmed] = useState(true);
-  const defaultMultiple = product.itc_multiple
+  const defaultMultiple = product?.itc_multiple
     ? Number(product.itc_multiple).toFixed(2)
-    : str(product.code) === "3531"
+    : str(product?.code) === "3531"
       ? "0.40"
-      : ["3692", "3624", "3757", "3759", "3053", "3752", "3652", "3653", "4546"].includes(str(product.code))
+      : ["3692", "3624", "3757", "3759", "3053", "3752", "3652", "3653", "4546"].includes(str(product?.code))
         ? "0.20"
         : "0.10";
   const [itcMultiple, setItcMultiple] = useState(defaultMultiple);
-  const [isFocusBrand, setIsFocusBrand] = useState(product.is_focus_brand === true);
+  const [isFocusBrand, setIsFocusBrand] = useState(product?.is_focus_brand === true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -1284,9 +1218,33 @@ export function ProductRateEditor({
           if (!confirmed) {
             throw new Error("Please confirm unit and effective rate before saving.");
           }
+          let finalCode = code.trim();
+          if (!isEdit) {
+            const existingCodes = new Set(existingProducts.map((p) => str(p.code).trim().toUpperCase()));
+            if (isConf && !finalCode) {
+              const confItems = existingProducts.filter(
+                (p) => str(p.category) === "CF-05 CONFECTIONERY" || str(p.category) === "confectionery",
+              );
+              let nextNum = confItems.reduce((max, p) => {
+                const m = /^CONF-(\d+)$/i.exec(str(p.code).trim());
+                return m ? Math.max(max, Number(m[1])) : max;
+              }, 0) + 1;
+              while (existingCodes.has(`CONF-${String(nextNum).padStart(2, "0")}`)) {
+                nextNum++;
+              }
+              finalCode = `CONF-${String(nextNum).padStart(2, "0")}`;
+            } else if (finalCode && existingCodes.has(finalCode.toUpperCase())) {
+              throw new Error(`Product code "${finalCode.toUpperCase()}" already exists. Use Edit to update it.`);
+            } else if (isConf && finalCode) {
+              finalCode = finalCode.toUpperCase();
+            }
+          }
+          if (!finalCode) {
+            throw new Error("Please enter a product code.");
+          }
           await api("products", rowSchema, {
-            id: str(product.id),
-            code: code.trim(),
+            ...(isEdit ? { id: str(product?.id) } : {}),
+            code: finalCode,
             name: name.trim(),
             barcode: barcode
               .split(/[\s,;]+/)
@@ -1352,14 +1310,14 @@ export function ProductRateEditor({
           </div>
           <div style={{ width: 110, flexShrink: 0 }}>
             <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#475569", marginBottom: 4 }}>
-              Code *
+              {!isEdit && isConf ? "Code (auto if blank)" : "Code *"}
             </label>
             <input
               type="text"
               value={code}
               onChange={(e) => setCode(e.target.value)}
-              required
-              placeholder="e.g. 3531"
+              required={isEdit || !isConf}
+              placeholder={isConf ? "Auto: CONF-XX" : "e.g. 3531"}
               style={{
                 width: "100%",
                 padding: "7px 10px",
@@ -1518,11 +1476,13 @@ export function ProductRateEditor({
       {error && <p className="error">{error}</p>}
       <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
         <Button className="primary" type="submit" disabled={busy}>
-          {busy ? "Saving..." : "Save changes"}
+          {busy ? "Saving..." : isEdit ? "Save changes" : isConf ? "Add Confectionery Item" : "Save product configuration"}
         </Button>
-        <Button className="secondary" type="button" onClick={onDone}>
-          Cancel
-        </Button>
+        {(isEdit || onCancel) && (
+          <Button className="secondary" type="button" onClick={onCancel ?? onDone}>
+            Cancel
+          </Button>
+        )}
       </div>
     </form>
   );
@@ -1788,12 +1748,14 @@ export function SalesmanPolicyEditor({
             placeholder="e.g. 9848012345"
           />
         </Field>
-        <Field label="Route / delivery area">
-          <input
-            value={route}
+        <Field label="Route / Area">
+          <select
+            value={route === "Direct to Customers" ? "Direct to Customers" : "In Office"}
             onChange={(e) => setRoute(e.target.value)}
-            placeholder="e.g. Market Beat 1"
-          />
+          >
+            <option value="In Office">In Office</option>
+            <option value="Direct to Customers">Direct to Customers</option>
+          </select>
         </Field>
         <Field label="ITC Salesman ID (for sync)">
           <input
@@ -2170,16 +2132,21 @@ export function MasterForm({
   owner?: boolean;
   onDone: () => void;
 }) {
+  if (kind === "products") {
+    return (
+      <ProductRateEditor
+        date={date}
+        defaultCategory="CG-01 CIGARETTE"
+        onDone={onDone}
+      />
+    );
+  }
+
   const [form, setForm] = useState<Record<string, string>>({
-    effectiveDate: date,
-    conversion: "1",
-    basis: "1",
     type: "cash",
-    fractional: "true",
-    confirmed: "true",
-    itcMultiple: "0.10",
-    isFocusBrand: "false",
+    route: "In Office",
   });
+  const [creditLimitEnabled, setCreditLimitEnabled] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const qc = useQueryClient();
@@ -2198,33 +2165,8 @@ export function MasterForm({
         setBusy(true);
         setError("");
         try {
-          if (kind === "products") {
-            const cleanedRate = cleanDecimal(form.rate);
-            if (!cleanedRate || D(cleanedRate).lte(0)) {
-              throw new Error("Please enter a valid positive rate (₹ > 0).");
-            }
-            if (form.confirmed !== "true") {
-              throw new Error("Please confirm unit and rate before saving.");
-            }
-            await api(kind, rowSchema, {
-              code: form.code?.trim(),
-              name: form.name?.trim(),
-              barcode: form.barcode
-                ? form.barcode.split(/[\s,;]+/).map((s: string) => s.trim()).filter(Boolean).join(", ") || null
-                : null,
-              unit: "m",
-              baseUnit: "m",
-              conversion: "1",
-              basis: "1",
-              rate: cleanedRate,
-              effectiveDate: form.effectiveDate,
-              fractional: form.fractional === "true",
-              confirmed: true,
-              itcMultiple: form.itcMultiple || "0.10",
-              isFocusBrand: form.isFocusBrand === "true",
-            });
-          } else if (kind === "salesmen") {
-            const limit = owner ? form.creditLimit?.trim() : "";
+          if (kind === "salesmen") {
+            const limit = owner && creditLimitEnabled ? form.creditLimit?.trim() : "";
             await api(kind, rowSchema, {
               code: form.code?.trim(),
               name: form.name?.trim(),
@@ -2232,7 +2174,10 @@ export function MasterForm({
               creditLimit: limit || null,
               details: {
                 phone: form.phone?.trim() ?? "",
-                route: form.route?.trim() ?? "",
+                route: form.route?.trim() || "In Office",
+                itc_id: form.itcId?.trim() ?? "",
+                beat_code: form.beatCode?.trim() ?? "",
+                beat_name: form.beatName?.trim() ?? "",
               },
             });
           } else {
@@ -2253,126 +2198,117 @@ export function MasterForm({
         }
       }}
     >
-      <div className="form-grid">
-        {(kind === "salesmen"
-          ? (owner ? ["code", "name", "phone", "route", "creditLimit"] : ["code", "name", "phone", "route"])
-          : kind === "accounts"
-            ? ["name", "type", "holder"]
-            : ["code", "name", "barcode", "rate", "effectiveDate"]
-        ).map((f) => (
-          <Field
-            key={f}
-            label={
-              f === "rate"
-                ? "Rate (₹ / m) *"
-                : f === "creditLimit"
-                  ? "Credit Limit (₹, optional)"
-                  : f === "barcode"
-                    ? "Barcodes / EANs (Multiple allowed: space, comma, or newline separated)"
-                    : f === "phone"
-                      ? "Contact Phone (optional)"
-                      : f === "route"
-                        ? "Route / Area (optional)"
-                        : f.replace(/([A-Z])/g, " $1") + " *"
-            }
-          >
-            {f === "type" ? (
-              <select
-                value={form[f]}
-                onChange={(e) => setForm({ ...form, [f]: e.target.value })}
-              >
-                <option value="cash">Physical cash</option>
-                <option value="bank">Bank</option>
-              </select>
-            ) : (
+      {kind === "salesmen" ? (
+        <>
+          <div className="form-grid">
+            <Field label="Salesman code *">
               <input
-                type={f === "effectiveDate" ? "date" : "text"}
-                inputMode={f === "rate" || f === "creditLimit" ? "decimal" : undefined}
-                value={form[f] ?? ""}
-                onChange={(e) => setForm({ ...form, [f]: e.target.value })}
-                placeholder={
-                  f === "code"
-                    ? kind === "products"
-                      ? "e.g. 3531"
-                      : "e.g. S01"
-                    : f === "name"
-                      ? kind === "products"
-                        ? "e.g. Goldflake SLK"
-                        : kind === "accounts"
-                          ? "e.g. Main Cash Drawer"
-                          : "e.g. Rahul Sharma"
-                      : f === "holder"
-                        ? "e.g. Manager / SBI"
-                        : f === "rate"
-                          ? "e.g. 1500.00"
-                          : f === "barcode"
-                            ? "e.g. 8901725123456 8901725123457 or 8901725123456, 8901725123457"
-                            : f === "creditLimit"
-                              ? "e.g. 50000 (leave blank for none)"
-                              : f === "phone"
-                                ? "e.g. 9876543210"
-                                : f === "route"
-                                  ? "e.g. North Market"
-                                  : undefined
-                }
-                required={f !== "creditLimit" && f !== "phone" && f !== "route" && f !== "barcode"}
+                value={form.code ?? ""}
+                onChange={(e) => setForm({ ...form, code: e.target.value })}
+                placeholder="e.g. S01"
+                required
               />
-            )}
+            </Field>
+            <Field label="Salesman display name *">
+              <input
+                value={form.name ?? ""}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                placeholder="e.g. Rahul Sharma"
+                required
+              />
+            </Field>
+            <Field label="Phone number">
+              <input
+                value={form.phone ?? ""}
+                onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                placeholder="e.g. 9848012345"
+              />
+            </Field>
+            <Field label="Route / Area">
+              <select
+                value={form.route === "Direct to Customers" ? "Direct to Customers" : "In Office"}
+                onChange={(e) => setForm({ ...form, route: e.target.value })}
+              >
+                <option value="In Office">In Office</option>
+                <option value="Direct to Customers">Direct to Customers</option>
+              </select>
+            </Field>
+            <Field label="ITC Salesman ID (for sync)">
+              <input
+                value={form.itcId ?? ""}
+                onChange={(e) => setForm({ ...form, itcId: e.target.value })}
+                placeholder="e.g. 1HG2"
+              />
+            </Field>
+            <Field label="Beat Code">
+              <input
+                value={form.beatCode ?? ""}
+                onChange={(e) => setForm({ ...form, beatCode: e.target.value })}
+                placeholder="e.g. 01"
+              />
+            </Field>
+            <Field label="Beat Name">
+              <input
+                value={form.beatName ?? ""}
+                onChange={(e) => setForm({ ...form, beatName: e.target.value })}
+                placeholder="e.g. TOWN BEAT"
+              />
+            </Field>
+          </div>
+
+          <div style={{ margin: "14px 0" }}>
+            <label className="checkbox" style={{ opacity: owner ? 1 : 0.7 }}>
+              <input
+                type="checkbox"
+                checked={creditLimitEnabled}
+                disabled={!owner}
+                onChange={(e) => setCreditLimitEnabled(e.target.checked)}
+              />{" "}
+              Enforce Maximum Outstanding Credit Policy (₹){!owner ? " (Owner only)" : ""}
+            </label>
+          </div>
+
+          {creditLimitEnabled && (
+            <Field label={`Maximum Outstanding Balance Limit (₹)${!owner ? " (Owner only)" : ""}`}>
+              <input
+                inputMode="decimal"
+                value={form.creditLimit ?? ""}
+                disabled={!owner}
+                onChange={(e) => setForm({ ...form, creditLimit: e.target.value })}
+                placeholder="e.g. 50000.00"
+              />
+            </Field>
+          )}
+        </>
+      ) : (
+        <div className="form-grid">
+          <Field label="name *">
+            <input
+              value={form.name ?? ""}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              placeholder="e.g. Main Cash Drawer"
+              required
+            />
           </Field>
-        ))}
-
-        {kind === "products" && (
-          <>
-            <Field label="Fixed Unit">
-              <input
-                value="m"
-                readOnly
-                style={{ background: "#f5f5f4", color: "#57534e" }}
-              />
-            </Field>
-
-            <Field label="ITC Export Split Multiple *">
-              <select
-                value={form.itcMultiple || "0.10"}
-                onChange={(e) => setForm({ ...form, itcMultiple: e.target.value })}
-                style={{ fontWeight: 600 }}
-              >
-                <option value="0.40">0.40 multiple (Goldflake SLK)</option>
-                <option value="0.20">0.20 multiple (Classic / Bursts / Connect)</option>
-                <option value="0.10">0.10 multiple (Standard / Other brands)</option>
-                <option value="1.00">1.00 multiple (Whole units only)</option>
-              </select>
-            </Field>
-
-            <label className="checkbox">
-              <input
-                type="checkbox"
-                checked={form.isFocusBrand === "true"}
-                onChange={(e) => setForm({ ...form, isFocusBrand: String(e.target.checked) })}
-              />{" "}
-              ⭐ Focus Brand (prioritize to CDM first during ITC export)
-            </label>
-
-            <label className="checkbox">
-              <input
-                type="checkbox"
-                checked={form.fractional === "true"}
-                onChange={(e) => setForm({ ...form, fractional: String(e.target.checked) })}
-              />{" "}
-              Fractional quantities allowed (e.g. 10.5 m)
-            </label>
-
-            <label className="checkbox">
-              <input
-                type="checkbox"
-                checked={form.confirmed === "true"}
-                onChange={(e) => setForm({ ...form, confirmed: String(e.target.checked) })}
-              />{" "}
-              Unit and rate confirmed
-            </label>
-          </>
-        )}
-      </div>
+          <Field label="type *">
+            <select
+              value={form.type}
+              onChange={(e) => setForm({ ...form, type: e.target.value })}
+            >
+              <option value="cash">Physical cash</option>
+              <option value="bank">Bank</option>
+            </select>
+          </Field>
+          <Field label="holder *">
+            <input
+              value={form.holder ?? ""}
+              onChange={(e) => setForm({ ...form, holder: e.target.value })}
+              placeholder="e.g. Manager / SBI"
+              required
+            />
+          </Field>
+        </div>
+      )}
 
       {error && (
         <p role="status" className={error === "Saved." ? "success" : "error"}>
@@ -2381,7 +2317,7 @@ export function MasterForm({
       )}
 
       <Button type="submit" className="primary" disabled={busy}>
-        {busy ? "Saving…" : `Save ${kind === "products" ? "product configuration" : kind === "accounts" ? "money account" : "salesman"}`}
+        {busy ? "Saving…" : `Save ${kind === "accounts" ? "money account" : "salesman"}`}
       </Button>
     </form>
   );

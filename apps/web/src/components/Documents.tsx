@@ -60,6 +60,10 @@ export function Documents({
     return () => clearTimeout(t);
   }, [colRecord, colDate, colPerson, colAmount, colStatus, colNote]);
 
+  useEffect(() => {
+    setOffset(0);
+  }, [kind, salesmanId, excludeSalesmanId]);
+
   const q = useQuery({
     queryKey: [
       "documents",

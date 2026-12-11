@@ -26,6 +26,7 @@ import {
   lock,
   balance,
   customerBalance,
+  ensureDirectRouteAccounts,
   type Actor,
   type Row,
 } from "./engine";
@@ -240,10 +241,16 @@ app.post("/api/v1/salesmen", async (c) => {
     );
   const result = await db.transaction(async (t) => {
     await lock(t, a.org);
+    const routeVal =
+      ((p.details as Record<string, string>)?.route ?? "In Office").trim() ||
+      "In Office";
     const [r] = await rows(
       t,
-      sql`insert into salesmen(org,code,name,active,credit_limit,details) values(${a.org},${p.code},${p.name},${p.active},${p.creditLimit},${JSON.stringify(p.details)}::jsonb) returning *`,
+      sql`insert into salesmen(org,code,name,active,credit_limit,route,details) values(${a.org},${p.code},${p.name},${p.active},${p.creditLimit},${routeVal},${JSON.stringify(p.details)}::jsonb) returning *`,
     );
+    if (routeVal === "Direct to Customers") {
+      await ensureDirectRouteAccounts(t, a.org, String(r.id), p.name);
+    }
     await auditEvent(t, a, "salesman_created", String(r.id), p);
     return r;
   });
@@ -466,34 +473,34 @@ app.get("/api/v1/dashboard", async (c) =>
         rows(
           t,
           sql`
-            with mudashir_salesman as (
-              select id from salesmen 
-              where org = ${a.org} 
-                and (
-                  coalesce(details->>'is_direct_route', '') = 'true'
-                  or coalesce(details->>'direct_route', '') = 'true'
-                  or coalesce(details->>'isDirectRoute', '') = 'true'
-                  or name ilike '%mubashir%' 
-                  or name ilike '%mudashir%'
-                ) 
-              limit 1
+            with direct_salesmen as (
+              select id from salesmen
+              where org = ${a.org}
+                and route = 'Direct to Customers'
             ),
-            mudhasir_cash_account as (
-              select id, name, holder from money_accounts
+            route_cash_accounts as (
+              select
+                id,
+                name,
+                holder,
+                details->>'salesmanId' as salesman_id
+              from money_accounts
               where org = ${a.org}
                 and active = true
                 and type = 'cash'
-                and (name ilike '%mudhasir%' or name ilike '%mubashir%' or holder ilike '%mudhasir%' or holder ilike '%mubashir%')
-              limit 1
+                and coalesce(details->>'isDirectRouteAccount', '') = 'true'
             ),
-            cash_account_balance as (
-              select 
+            cash_account_balances as (
+              select
+                rca.salesman_id,
+                rca.id as account_id,
+                rca.name as account_name,
                 coalesce(sum(j.debit - j.credit), 0) as bal,
                 max(d.created_at) as last_transacted_at
-              from journal j
-              join documents d on d.id = j.document_id
-              where j.org = ${a.org}
-                and j.account = 'money:' || (select id from mudhasir_cash_account)
+              from route_cash_accounts rca
+              left join journal j on j.org = ${a.org} and j.account = 'money:' || rca.id
+              left join documents d on d.id = j.document_id
+              group by rca.salesman_id, rca.id, rca.name
             ),
             collections as (
               select 
@@ -502,7 +509,7 @@ app.get("/api/v1/dashboard", async (c) =>
                 max(d.created_at) as last_collected_at
               from documents d
               where d.org = ${a.org}
-                and d.salesman_id in (select id from mudashir_salesman)
+                and d.salesman_id in (select id from direct_salesmen)
                 and d.kind = 'receipt'
                 and coalesce(d.data->>'method', 'cash') = 'cash'
                 and d.data->>'handoverId' is null
@@ -517,7 +524,7 @@ app.get("/api/v1/dashboard", async (c) =>
                 sum(coalesce(accepted_amount, amount)) as amt
               from cash_handovers
               where org = ${a.org} 
-                and salesman_id in (select id from mudashir_salesman)
+                and salesman_id in (select id from direct_salesmen)
                 and status = 'confirmed'
               group by salesman_id
             )
@@ -526,20 +533,21 @@ app.get("/api/v1/dashboard", async (c) =>
               s.id as salesman_id,
               s.name as salesman_name,
               s.code as salesman_code,
-              greatest((coalesce(c.amt, 0) - coalesce(h.amt, 0)), coalesce((select bal from cash_account_balance), 0))::numeric(18,2)::text as amount,
+              greatest((coalesce(c.amt, 0) - coalesce(h.amt, 0)), coalesce(cab.bal, 0))::numeric(18,2)::text as amount,
               'pending' as status,
               'cash' as collection_type,
-              (select id from mudhasir_cash_account) as source_account_id,
-              (select name from mudhasir_cash_account) as source_account_name,
-              'Route cash collected by Mudhasir awaiting manager confirmation into till' as salesman_note,
-              coalesce((select last_transacted_at::text from cash_account_balance), c.last_collected_at::text, now()::text) as created_at,
+              cab.account_id as source_account_id,
+              cab.account_name as source_account_name,
+              ('Route cash collected by ' || s.name || ' awaiting manager confirmation into till') as salesman_note,
+              coalesce(cab.last_transacted_at::text, c.last_collected_at::text, now()::text) as created_at,
               ${date}::text as date
             from salesmen s
-            join mudashir_salesman m on m.id = s.id
+            join direct_salesmen m on m.id = s.id
+            left join cash_account_balances cab on cab.salesman_id = s.id::text
             left join collections c on c.salesman_id = s.id
             left join confirmed h on h.salesman_id = s.id
             where s.org = ${a.org} and s.active = true
-              and greatest((coalesce(c.amt, 0) - coalesce(h.amt, 0)), coalesce((select bal from cash_account_balance), 0)) > 0
+              and greatest((coalesce(c.amt, 0) - coalesce(h.amt, 0)), coalesce(cab.bal, 0)) > 0
             union all
             select 
               ('online-' || macc.id)::text as id,
@@ -555,15 +563,13 @@ app.get("/api/v1/dashboard", async (c) =>
               coalesce(ob.last_transacted_at, now())::text as created_at,
               ${date}::text as date
             from salesmen s
-            join mudashir_salesman ms on ms.id = s.id
-            cross join lateral (
-              select id, name, holder from money_accounts
-              where org = ${a.org}
-                and active = true
-                and type = 'bank'
-                and (name ilike '%mudhasir%' or name ilike '%mubashir%' or holder ilike '%mudhasir%' or holder ilike '%mubashir%')
-              limit 1
-            ) macc
+            join direct_salesmen ms on ms.id = s.id
+            join money_accounts macc
+              on macc.org = ${a.org}
+             and macc.active = true
+             and macc.type = 'bank'
+             and coalesce(macc.details->>'isDirectRouteAccount', '') = 'true'
+             and macc.details->>'salesmanId' = s.id::text
             cross join lateral (
               select 
                 coalesce(sum(j.debit - j.credit), 0) as bal,
@@ -591,11 +597,11 @@ app.get("/api/v1/dashboard", async (c) =>
         with primary_accounts as (
           select 
             coalesce(
-              (select id from money_accounts where org = ${a.org} and active = true and type = 'cash' and (name ilike '%demo manager cash%' or (name not ilike '%mudhasir%' and name not ilike '%mubashir%')) order by case when name ilike '%demo manager cash%' then 0 else 1 end limit 1),
+              (select id from money_accounts where org = ${a.org} and active = true and type = 'cash' and (name ilike '%demo manager cash%' or coalesce(details->>'isDirectRouteAccount', '') != 'true') order by case when name ilike '%demo manager cash%' then 0 else 1 end limit 1),
               (select id from money_accounts where org = ${a.org} and active = true and type = 'cash' limit 1)
             ) as manager_cash_id,
             coalesce(
-              (select id from money_accounts where org = ${a.org} and active = true and type = 'bank' and (name ilike '%demo receiving bank%' or (name not ilike '%mudhasir%' and name not ilike '%mubashir%')) order by case when name ilike '%demo receiving bank%' then 0 else 1 end limit 1),
+              (select id from money_accounts where org = ${a.org} and active = true and type = 'bank' and (name ilike '%demo receiving bank%' or coalesce(details->>'isDirectRouteAccount', '') != 'true') order by case when name ilike '%demo receiving bank%' then 0 else 1 end limit 1),
               (select id from money_accounts where org = ${a.org} and active = true and type = 'bank' limit 1)
             ) as receiving_bank_id
         ),
@@ -707,16 +713,9 @@ app.get("/api/v1/dashboard", async (c) =>
     const [segments] = await rows(
       t,
       sql`with mubashir as (
-        select id from salesmen 
-        where org=${a.org} 
-          and (
-            coalesce(details->>'is_direct_route', '') = 'true'
-            or coalesce(details->>'direct_route', '') = 'true'
-            or coalesce(details->>'isDirectRoute', '') = 'true'
-            or name ilike '%mubashir%' 
-            or name ilike '%mudashir%'
-          ) 
-        limit 1
+        select id from salesmen
+        where org=${a.org}
+          and route = 'Direct to Customers'
       ),
       non_mubashir as (
         select id from salesmen where org=${a.org} and id not in (select id from mubashir)
@@ -846,10 +845,19 @@ app.get("/api/v1/documents", async (c) => {
     conditions.push(sql`d.salesman_id = ${salesmanId}`);
   }
   if (excludeSalesmanId) {
-    if (requireSalesman) {
-      conditions.push(sql`d.salesman_id is not null and d.salesman_id != ${excludeSalesmanId}`);
-    } else {
-      conditions.push(sql`(d.salesman_id is null or d.salesman_id != ${excludeSalesmanId})`);
+    const excludeIds = excludeSalesmanId
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean);
+    if (excludeIds.length > 0) {
+      const idList = sql.join(excludeIds.map((x) => sql`${x}::uuid`), sql`, `);
+      if (requireSalesman) {
+        conditions.push(sql`d.salesman_id is not null and d.salesman_id not in (${idList})`);
+      } else {
+        conditions.push(sql`(d.salesman_id is null or d.salesman_id not in (${idList}))`);
+      }
+    } else if (requireSalesman) {
+      conditions.push(sql`d.salesman_id is not null`);
     }
   } else if (requireSalesman) {
     conditions.push(sql`d.salesman_id is not null`);
@@ -2189,7 +2197,7 @@ app.get("/api/v1/itc/bills", async (c) => {
         coalesce(cust.is_gst, false) is_gst,
         case 
           when coalesce(cust.is_gst, false) = true then 'GST Bill'
-          when d.customer_id is not null then 'Mubashir / Direct'
+          when d.customer_id is not null then 'Direct to Customers'
           else 'Retail'
         end bill_type,
         case 
@@ -2627,14 +2635,18 @@ app.get("/api/v1/direct-cig/summary", async (c) => {
     const confirmed = D(cashSummary?.total_cash_confirmed ?? "0");
     const netInHand = collected.minus(confirmed);
     let finalCashInHand = netInHand.gte(0) ? netInHand : D(0);
-    const [mudhasirCashAcc] = await rows<{ id: string }>(
+    const [routeCashAcc] = await rows<{ id: string }>(
       db,
-      sql`select id from money_accounts where org=${a.org} and active=true and type='cash' and (name ilike '%mudhasir%' or name ilike '%mubashir%' or holder ilike '%mudhasir%' or holder ilike '%mubashir%') limit 1`,
+      sql`select id from money_accounts
+          where org=${a.org} and active=true and type='cash'
+            and details->>'salesmanId' = ${salesmanId}
+            and coalesce(details->>'isDirectRouteAccount', '') = 'true'
+          limit 1`,
     );
-    if (mudhasirCashAcc) {
+    if (routeCashAcc) {
       const [mcb] = await rows<{ bal: string }>(
         db,
-        sql`select coalesce(sum(debit - credit), 0)::text as bal from journal j where j.org=${a.org} and j.account=${'money:' + mudhasirCashAcc.id}`,
+        sql`select coalesce(sum(debit - credit), 0)::text as bal from journal j where j.org=${a.org} and j.account=${'money:' + routeCashAcc.id}`,
       );
       if (mcb && D(mcb.bal).gt(finalCashInHand)) {
         finalCashInHand = D(mcb.bal);
@@ -2642,14 +2654,18 @@ app.get("/api/v1/direct-cig/summary", async (c) => {
     }
     cashInHand = money(finalCashInHand);
     onlineInAccount = "0.00";
-    const [mudhasirBankAcc] = await rows<{ id: string }>(
+    const [routeBankAcc] = await rows<{ id: string }>(
       db,
-      sql`select id from money_accounts where org=${a.org} and active=true and type='bank' and (name ilike '%mudhasir%' or name ilike '%mubashir%' or holder ilike '%mudhasir%' or holder ilike '%mubashir%') limit 1`,
+      sql`select id from money_accounts
+          where org=${a.org} and active=true and type='bank'
+            and details->>'salesmanId' = ${salesmanId}
+            and coalesce(details->>'isDirectRouteAccount', '') = 'true'
+          limit 1`,
     );
-    if (mudhasirBankAcc) {
+    if (routeBankAcc) {
       const [mob] = await rows<{ bal: string }>(
         db,
-        sql`select coalesce(sum(debit - credit), 0)::text as bal from journal j where j.org=${a.org} and j.account=${'money:' + mudhasirBankAcc.id}`,
+        sql`select coalesce(sum(debit - credit), 0)::text as bal from journal j where j.org=${a.org} and j.account=${'money:' + routeBankAcc.id}`,
       );
       if (mob && D(mob.bal).gt(0)) {
         onlineInAccount = money(mob.bal);
@@ -2678,7 +2694,7 @@ app.get("/api/v1/direct-cig/summary", async (c) => {
           coalesce(
             m_src.name,
             d.data->>'sourceAccountName',
-            case when d.data->>'method' = 'online' then 'Mudhasir online account' else null end
+            case when d.data->>'method' = 'online' then 'Direct to Customers online account' else null end
           ) as source_account_name,
           d.data->>'method' as method
         from cash_handovers h
@@ -2722,12 +2738,21 @@ app.get("/api/v1/direct-cig/summary", async (c) => {
 app.get("/api/v1/retail-cig/summary", async (c) => {
   const a = c.get("actor");
   const excludeSalesmanId = c.req.query("excludeSalesmanId") ?? "";
+  const excludeIds = excludeSalesmanId
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const excludeFilterSql =
+    excludeIds.length > 0
+      ? sql`and id not in (${sql.join(excludeIds.map((x) => sql`${x}::uuid`), sql`, `)})`
+      : sql``;
   const date = c.req.query("date") ?? businessDate();
 
   const [totals] = await rows<{
     total_opening: string;
     total_billed: string;
     total_returned: string;
+    total_returned_unused?: string;
     total_received: string;
     total_refunded: string;
     today_billed: string;
@@ -2748,7 +2773,7 @@ app.get("/api/v1/retail-cig/summary", async (c) => {
         select id from salesmen 
         where org = ${a.org}
           and active = true
-          and (${excludeSalesmanId === ""} or id != ${excludeSalesmanId || null})
+          ${excludeFilterSql}
       ),
       salesman_balances as (
         select 
@@ -3157,7 +3182,7 @@ app.get("/api/v1/reports/unclosed_check", async (c) => {
         join money_accounts m on j.account = 'money:' || m.id::text and m.org = j.org
         where j.org = ${a.org}
           and m.type = 'cash'
-          and (m.name not ilike '%mudhasir%' and m.name not ilike '%mubashir%')
+          and coalesce(m.details->>'isDirectRouteAccount', '') != 'true'
           and d.business_date <= ${unclosedDate}::date`,
   );
 
@@ -3209,7 +3234,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
         join money_accounts m on j.account = 'money:' || m.id::text and m.org = j.org
         where j.org = ${a.org}
           and m.type = 'cash'
-          and (m.name not ilike '%mudhasir%' and m.name not ilike '%mubashir%' and coalesce(m.holder, '') not ilike '%mudhasir%' and coalesce(m.holder, '') not ilike '%mubashir%')
+          and coalesce(m.details->>'isDirectRouteAccount', '') != 'true'
           and d.business_date < ${date}::date`,
   );
   const openingCash = openingCashRow?.opening_cash ?? "0.00";
@@ -3251,7 +3276,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
         left join salesmen s on s.id = d.salesman_id and s.org = d.org
         where j.org = ${a.org}
           and m.type = 'cash'
-          and (m.name not ilike '%mudhasir%' and m.name not ilike '%mubashir%' and coalesce(m.holder, '') not ilike '%mudhasir%' and coalesce(m.holder, '') not ilike '%mubashir%')
+          and coalesce(m.details->>'isDirectRouteAccount', '') != 'true'
           and d.business_date = ${date}::date
           and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id and rev.business_date = d.business_date)
           and not exists(select 1 from documents orig where orig.org = d.org and orig.id = d.reverses and orig.business_date = d.business_date)
@@ -3259,33 +3284,19 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
   );
 
   const isNotDirectSalesman = sql`(
-    coalesce(s.details->>'is_direct_route', '') != 'true'
-    and coalesce(s.details->>'direct_route', '') != 'true'
-    and coalesce(s.details->>'isDirectRoute', '') != 'true'
-    and s.name not ilike '%mudhasir%'
-    and s.name not ilike '%mubashir%'
+    coalesce(s.route, '') != 'Direct to Customers'
   )`;
 
   const isNotDirectSalesman2 = sql`(
-    coalesce(s2.details->>'is_direct_route', '') != 'true'
-    and coalesce(s2.details->>'direct_route', '') != 'true'
-    and coalesce(s2.details->>'isDirectRoute', '') != 'true'
-    and s2.name not ilike '%mudhasir%'
-    and s2.name not ilike '%mubashir%'
+    coalesce(s2.route, '') != 'Direct to Customers'
   )`;
 
   const isManagerBankAccount = sql`(
-    m.name not ilike '%mudhasir%'
-    and m.name not ilike '%mubashir%'
-    and coalesce(m.holder, '') not ilike '%mudhasir%'
-    and coalesce(m.holder, '') not ilike '%mubashir%'
+    coalesce(m.details->>'isDirectRouteAccount', '') != 'true'
   )`;
 
   const isRouteMoneyAccount = sql`(
-    m.name ilike '%mudhasir%'
-    or m.name ilike '%mubashir%'
-    or coalesce(m.holder, '') ilike '%mudhasir%'
-    or coalesce(m.holder, '') ilike '%mubashir%'
+    coalesce(m.details->>'isDirectRouteAccount', '') = 'true'
   )`;
 
   // 3. Online/Bank Inflows for the date (Manager accounts only; includes Mudashir online handovers; excludes direct-route receipts and same-day reversals)
@@ -3358,7 +3369,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
                 and ${isNotDirectSalesman2}
             ), coalesce(s.name, d.data->>'salesmanName', 'Salesman'))
             when d.kind = 'receipt' then coalesce(s.name, d.data->>'salesmanName', 'Salesman')
-            when d.kind = 'transfer' then coalesce(s.name, d.data->>'salesmanName', 'Mudashir Online Handover')
+            when d.kind = 'transfer' then coalesce(s.name, d.data->>'salesmanName', 'Direct to Customers Online Handover')
             when d.kind = 'employee_receipt' then coalesce(d.data->>'employeeName', d.data->>'payee', 'Staff recovery')
             when d.kind = 'repay' then coalesce(d.data->>'counterparty', d.data->>'payee', 'Loan / Advance Repaid')
             else coalesce(d.data->>'counterparty', d.data->>'payee', 'Other')
@@ -3532,7 +3543,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
           and p.state = 'pending'
           and p.actual_date <= ${date}::date
           and (s.id is null or ${isNotDirectSalesman})
-          and (m.name not ilike '%mudhasir%' and m.name not ilike '%mubashir%' and coalesce(m.holder, '') not ilike '%mudhasir%' and coalesce(m.holder, '') not ilike '%mubashir%')
+          and coalesce(m.details->>'isDirectRouteAccount', '') != 'true'
         order by p.actual_date desc, p.created_at desc
         limit 100`,
   );
@@ -3574,7 +3585,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
     holder: string;
   }>(
     db,
-    sql`select id, name, holder from money_accounts where org = ${a.org} and type = 'cash' and active = true and (name not ilike '%mudhasir%' and name not ilike '%mubashir%' and coalesce(holder, '') not ilike '%mudhasir%' and coalesce(holder, '') not ilike '%mubashir%') order by name`,
+    sql`select id, name, holder from money_accounts where org = ${a.org} and type = 'cash' and active = true and coalesce(details->>'isDirectRouteAccount', '') != 'true' order by name`,
   );
 
   const accountsSummary = await Promise.all(
@@ -4124,7 +4135,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
         left join salesmen s on s.id = d.salesman_id and s.org = d.org
         where j.org = ${a.org}
           and m.type = 'bank'
-          and (m.name not ilike '%mudhasir%' and m.name not ilike '%mubashir%' and coalesce(m.holder, '') not ilike '%mudhasir%' and coalesce(m.holder, '') not ilike '%mubashir%')
+          and coalesce(m.details->>'isDirectRouteAccount', '') != 'true'
           and j.credit > 0
           and d.kind not in ('deposit', 'transfer')
           and d.business_date = ${date}::date
@@ -4447,7 +4458,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
         where m.org = ${a.org}
           and m.type = 'bank'
           and m.active = true
-          and (m.name not ilike '%mudhasir%' and m.name not ilike '%mubashir%' and coalesce(m.holder, '') not ilike '%mudhasir%' and coalesce(m.holder, '') not ilike '%mubashir%')
+          and coalesce(m.details->>'isDirectRouteAccount', '') != 'true'
         group by m.id, m.name, m.holder
         order by m.name`,
   );
@@ -4489,7 +4500,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
         where j.org = ${a.org}
           and m.type = 'bank'
           and m.active = true
-          and (m.name not ilike '%mudhasir%' and m.name not ilike '%mubashir%' and coalesce(m.holder, '') not ilike '%mudhasir%' and coalesce(m.holder, '') not ilike '%mubashir%')
+          and coalesce(m.details->>'isDirectRouteAccount', '') != 'true'
           and j.debit > 0
           and d.business_date = ${date}::date
           and d.kind not in ('receipt', 'identify', 'foods_receipt', 'sony_receipt', 'employee_receipt', 'loan', 'repay')
@@ -4551,7 +4562,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
         left join documents d on d.id = j.document_id and d.org = m.org and d.business_date <= ${date}::date
         where m.org = ${a.org}
           and m.active = true
-          and (m.name ilike '%mudhasir%' or m.name ilike '%mubashir%' or m.holder ilike '%mudhasir%' or m.holder ilike '%mubashir%')
+          and coalesce(m.details->>'isDirectRouteAccount', '') = 'true'
         group by m.id, m.name, m.type
         having coalesce(sum(j.debit - j.credit), 0) != 0
         order by m.type, m.name`,
@@ -5137,7 +5148,7 @@ then(d.data ->> 'bankAmount'):: numeric(18, 2):: text
             else d.amount:: numeric(18, 2):: text
 end as "amount",
           case 
-            when d.kind = 'receipt' and(s.name ilike '%mudhasir%' or s.name ilike '%mubashir%' or coalesce(s.details ->> 'routeType', '') = 'direct') then 'Direct Cigarette'
+            when d.kind = 'receipt' and s.route = 'Direct to Customers' then 'Direct Cigarette'
             when d.kind = 'receipt' then 'Salesman Route'
             when d.kind = 'identify' then 'Direct Bank Credit'
             when d.kind = 'foods_receipt' then 'Foods Collection'
@@ -5571,12 +5582,15 @@ route = ${ (p.details as Record<string, string>)?.route ?? null }
         ${ normalizedPhone !== undefined ? sql`, phone = ${normalizedPhone}` : sql`` }
         where org = ${ a.org } and id = ${ salesmanId } `,
     );
-    // Cascade salesman name/itc changes to itc_customers (only cascade beat if non-empty and not wholesale)
+    // Cascade salesman name/itc changes to itc_customers (only cascade beat if non-empty and not Direct to Customers)
     const newBeatCode = ((p.details as Record<string, string>)?.beat_code ?? "").trim();
     const newBeatName = ((p.details as Record<string, string>)?.beat_name ?? "").trim();
     const route = ((p.details as Record<string, string>)?.route ?? "").trim();
     const itcId = ((p.details as Record<string, string>)?.itc_id ?? "").trim();
-    if (newBeatCode && route !== "Wholesale") {
+    if (route === "Direct to Customers") {
+      await ensureDirectRouteAccounts(t, a.org, salesmanId, p.name);
+    }
+    if (newBeatCode && route !== "Direct to Customers") {
       await t.execute(
         sql`update itc_customers set
 salesman_name = ${ p.name },

@@ -52,14 +52,11 @@ describe("Exact decimal domain rules", () => {
     expect(commands.bill.safeParse({ amount: "4000.00" }).success).toBe(false);
     expect(commands.receiveSalesmanCash.safeParse({ amount: 500 }).success).toBe(false);
   });
-  test("Direct route salesman identification (H1 fix)", () => {
-    // Configured via details takes precedence over name
-    expect(isDirectRouteSalesman({ name: "Rajesh", details: { is_direct_route: "true" } })).toBe(true);
-    expect(isDirectRouteSalesman({ name: "Rajesh", details: { direct_route: true } })).toBe(true);
-    expect(isDirectRouteSalesman({ name: "Rajesh", details: {} })).toBe(false);
-    // Backward compatibility for existing data
-    expect(isDirectRouteSalesman({ name: "MUBASHIR SALESMAN" })).toBe(true);
-    expect(isDirectRouteSalesman({ name: "Mudashir Route" })).toBe(true);
+  test("Direct route salesman identification via route === 'Direct to Customers'", () => {
+    expect(isDirectRouteSalesman({ route: "Direct to Customers" })).toBe(true);
+    expect(isDirectRouteSalesman({ details: { route: "Direct to Customers" } })).toBe(true);
+    expect(isDirectRouteSalesman({ route: "In Office", details: { route: "In Office" } })).toBe(false);
+    expect(isDirectRouteSalesman({ details: { is_direct_route: "true" } })).toBe(false);
     expect(isDirectRouteSalesman(undefined)).toBe(false);
   });
   test("A54 exports neutralize spreadsheet formulas", () => {

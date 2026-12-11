@@ -42,7 +42,8 @@ import { ProductScanDisambiguationModal } from "../components/ProductScanDisambi
 import { Documents } from "../components/Documents";
 import {
   D, str, arr, rupees,
-  formatBilledCaption, dateLabel, timeOnlyLabel, formatDateTime, type Row,
+  formatBilledCaption, dateLabel, timeOnlyLabel, formatDateTime,
+  isDirectRouteSalesmanRow, isDirectRouteAccountRow, type Row,
 } from "../utils/helpers";
 import {
   useGlobalBarcodeScanner,
@@ -77,6 +78,8 @@ export function DirectCigSalesPage({
   onClearInitialBillCustomer,
   onClearInitialReceiveCustomer,
   initialSalesmanId,
+  newBillNonce,
+  onClearNewBillNonce,
 }: {
   date: string;
   masters: Row;
@@ -93,19 +96,17 @@ export function DirectCigSalesPage({
   onClearInitialBillCustomer?: () => void;
   onClearInitialReceiveCustomer?: () => void;
   initialSalesmanId?: string | null;
+  newBillNonce?: number;
+  onClearNewBillNonce?: () => void;
 }) {
   const qc = useQueryClient();
-  const isMubashirOrDirect = (s: Row) => {
-    return str(s.name).trim().toUpperCase() === "MUBASHIR SALESMAN";
-  };
-
   const allActiveSalesmen = arr(masters.salesmen).filter((s) => s.active);
-  // In Mudashir / Direct Route tab, only display Mubashir / direct route salesman
+  // In Direct to Customers tab, only display salesmen whose route is "Direct to Customers" (or locked portal salesman)
   const directSalesmen = allActiveSalesmen.filter(
-    (s) => isMubashirOrDirect(s) || (lockedSalesmanId && str(s.id) === lockedSalesmanId),
+    (s) => isDirectRouteSalesmanRow(s) || (lockedSalesmanId && str(s.id) === lockedSalesmanId),
   );
-  const salesmenList = directSalesmen.length > 0 ? directSalesmen : allActiveSalesmen;
-  const mubashir = directSalesmen[0] || allActiveSalesmen.find(isMubashirOrDirect) || salesmenList[0];
+  const salesmenList = directSalesmen;
+  const mubashir = directSalesmen[0];
 
   const defaultSalesmanId = lockedSalesmanId || (mubashir ? str(mubashir.id) : str(salesmenList[0]?.id ?? ""));
   const [selectedSalesmanId, setSelectedSalesmanId] = useState<string>(defaultSalesmanId);
@@ -157,8 +158,15 @@ export function DirectCigSalesPage({
     setPayError("");
     setDraftDeleteError("");
     if (nextView === "new_bill") {
-      // Direct click on New Bill clears customer & payment fields, but keeps active draft items if saved locally
-      const existingDraft = loadLocalBillDraft(DIRECT_BILL_LOCAL_DRAFT_KEY);
+      // Clicking "+ Bill" for a specific customer starts a fresh bill;
+      // direct click on the New Bill tab retains active local draft items if any.
+      const existingDraft = preselectedCustomerId
+        ? null
+        : loadLocalBillDraft(DIRECT_BILL_LOCAL_DRAFT_KEY);
+      if (preselectedCustomerId) {
+        clearLocalBillDraft(DIRECT_BILL_LOCAL_DRAFT_KEY);
+        setRestoredDraftNotice("");
+      }
       if (!existingDraft) {
         setBillRowIds([crypto.randomUUID()]);
         setBillRowProducts({});
@@ -167,6 +175,7 @@ export function DirectCigSalesPage({
         setConfectioneryRows([]);
         setBillDiscount("");
       }
+      setBillDate(date);
       setBillCustomerId(preselectedCustomerId);
       setBillNote("");
       setBillWithPayments(true);
@@ -388,9 +397,12 @@ export function DirectCigSalesPage({
     queryKey: ["drafts"],
     queryFn: () => api("drafts", rowsSchema),
   });
-  const directCigDrafts = (directDraftsQuery.data ?? []).filter(
-    (d) => (d.data as Row)?.name === "direct_cig_bill",
-  );
+  const directCigDrafts = (directDraftsQuery.data ?? []).filter((d) => {
+    const data = d.data as Row | undefined;
+    if (data?.name !== "direct_cig_bill") return false;
+    if (!selectedSalesmanId) return true;
+    return str(data?.salesmanId) === selectedSalesmanId;
+  });
 
   // Helper to load a draft into form
   const loadDraftIntoBill = (draftRow: Row) => {
@@ -451,11 +463,18 @@ export function DirectCigSalesPage({
 
   useEffect(() => {
     if (initialBillCustomerId) {
-      setBillCustomerId(initialBillCustomerId);
+      switchView("new_bill", initialBillCustomerId);
       setSelectedBeat("");
       onClearInitialBillCustomer?.();
     }
   }, [initialBillCustomerId]);
+
+  useEffect(() => {
+    if (newBillNonce && newBillNonce > 0) {
+      switchView("new_bill", "");
+      onClearNewBillNonce?.();
+    }
+  }, [newBillNonce]);
 
   useEffect(() => {
     if (initialReceiveCustomerId) {
@@ -510,42 +529,22 @@ export function DirectCigSalesPage({
   const billPayTotalVal = useMemo(() => billPayCashVal.plus(billPayOnlineVal), [billPayCashVal, billPayOnlineVal]);
 
   const accounts = arr(masters.accounts) as Array<{ id: string; name?: string; holder?: string; type?: string; active?: boolean;[key: string]: unknown }>;
-  const mudhasirCashAcc = accounts.find(
+  const routeCashAcc = accounts.find(
     (a) =>
       a.type === "cash" &&
       a.active !== false &&
-      (String(a.name ?? "").toLowerCase().includes("mudhasir") ||
-        String(a.name ?? "").toLowerCase().includes("mubashir") ||
-        String(a.holder ?? "").toLowerCase().includes("mudhasir") ||
-        String(a.holder ?? "").toLowerCase().includes("mubashir")),
-  ) ?? accounts.find(
-    (a) =>
-      a.type === "cash" &&
-      (String(a.name ?? "").toLowerCase().includes("mudhasir") ||
-        String(a.name ?? "").toLowerCase().includes("mubashir") ||
-        String(a.holder ?? "").toLowerCase().includes("mudhasir") ||
-        String(a.holder ?? "").toLowerCase().includes("mubashir")),
+      isDirectRouteAccountRow(a, selectedSalesmanId),
   ) ?? accounts.find((a) => a.type === "cash" && a.active !== false) ?? accounts.find((a) => a.type === "cash");
 
-  const mudhasirBankAcc = accounts.find(
+  const routeBankAcc = accounts.find(
     (a) =>
       a.type === "bank" &&
       a.active !== false &&
-      (String(a.name ?? "").toLowerCase().includes("mudhasir") ||
-        String(a.name ?? "").toLowerCase().includes("mubashir") ||
-        String(a.holder ?? "").toLowerCase().includes("mudhasir") ||
-        String(a.holder ?? "").toLowerCase().includes("mubashir")),
-  ) ?? accounts.find(
-    (a) =>
-      a.type === "bank" &&
-      (String(a.name ?? "").toLowerCase().includes("mudhasir") ||
-        String(a.name ?? "").toLowerCase().includes("mubashir") ||
-        String(a.holder ?? "").toLowerCase().includes("mudhasir") ||
-        String(a.holder ?? "").toLowerCase().includes("mubashir")),
+      isDirectRouteAccountRow(a, selectedSalesmanId),
   ) ?? accounts.find((a) => a.type === "bank" && a.active !== false) ?? accounts.find((a) => a.type === "bank");
 
-  const defaultCash = str(mudhasirCashAcc?.id ?? accounts.find((a) => a.type === "cash" && a.active !== false)?.id ?? accounts.find((a) => a.type === "cash")?.id ?? accounts[0]?.id ?? "");
-  const defaultBank = str(mudhasirBankAcc?.id ?? accounts.find((a) => a.type === "bank" && a.active !== false)?.id ?? accounts.find((a) => a.type === "bank")?.id ?? accounts[0]?.id ?? "");
+  const defaultCash = str(routeCashAcc?.id ?? accounts.find((a) => a.type === "cash" && a.active !== false)?.id ?? accounts.find((a) => a.type === "cash")?.id ?? accounts[0]?.id ?? "");
+  const defaultBank = str(routeBankAcc?.id ?? accounts.find((a) => a.type === "bank" && a.active !== false)?.id ?? accounts.find((a) => a.type === "bank")?.id ?? accounts[0]?.id ?? "");
   const activeCashAccountId = defaultCash;
   const activeBankAccountId = defaultBank;
 
@@ -1022,7 +1021,7 @@ export function DirectCigSalesPage({
 
   const handleCopyList = () => {
     if (aggregatedProducts.length === 0) return;
-    const salesmanName = str(salesmenList.find((s) => str(s.id) === selectedSalesmanId)?.name || "MUBASHIR SALESMAN");
+    const salesmanName = str(salesmenList.find((s) => str(s.id) === selectedSalesmanId)?.name || "Direct to Customers");
     const dateStr =
       !loadingSheetFrom && !loadingSheetTo
         ? "All Dates"
@@ -1065,6 +1064,17 @@ export function DirectCigSalesPage({
     );
   };
 
+  if (salesmenList.length === 0) {
+    return (
+      <section className="panel" style={{ padding: "28px 24px", textAlign: "center" }}>
+        <h2 style={{ margin: "0 0 8px", fontSize: 18 }}>No Direct to Customers Salesman Configured</h2>
+        <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+          Assign a salesman&apos;s Route / Area to <b>Direct to Customers</b> in Settings → Salesmen to use this view.
+        </p>
+      </section>
+    );
+  }
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
       {/* 1. Route & Beat Filter Section */}
@@ -1082,6 +1092,8 @@ export function DirectCigSalesPage({
                 onChange={(e) => {
                   setSelectedSalesmanId(e.target.value);
                   setSelectedBeat("");
+                  setCustomerPageOffset(0);
+                  setLoadingSheetBillSearch("");
                   setBillCustomerId("");
                   setReceiveCustomerId("");
                 }}
@@ -1129,14 +1141,14 @@ export function DirectCigSalesPage({
           accent
         />
         <Metric
-          label="Cash in Hand (Mudhasir)"
+          label={`Cash in Hand (${str(salesmenList.find((s) => str(s.id) === selectedSalesmanId)?.name || "Direct to Customers")})`}
           value={cashInHand}
           caption="Current route cash balance"
           icon={Wallet}
           tone="cash"
         />
         <Metric
-          label="Online Account (Mudhasir)"
+          label={`Online Account (${str(salesmenList.find((s) => str(s.id) === selectedSalesmanId)?.name || "Direct to Customers")})`}
           value={onlineInAccount}
           caption="Verified route bank collections"
           icon={CreditCard}
@@ -3039,7 +3051,7 @@ export function DirectCigSalesPage({
                     borderRadius: 6,
                   }}
                 >
-                  MUBASHIR SALESMAN
+                  {str(salesmenList.find((s) => str(s.id) === selectedSalesmanId)?.name || "Direct to Customers")}
                 </span>
               </div>
               <p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>
@@ -3680,7 +3692,7 @@ export function DirectCigSalesPage({
                           Van Loading Sheet (Packing Checklist)
                         </h2>
                         <div style={{ fontSize: 10, color: "#334155", marginTop: 2 }}>
-                          Route / Salesman: <strong>MUBASHIR SALESMAN</strong>
+                          Route / Salesman: <strong>{str(salesmenList.find((s) => str(s.id) === selectedSalesmanId)?.name || "Direct to Customers")}</strong>
                         </div>
                       </div>
                       <div style={{ textAlign: "right", fontSize: 9.5, color: "#334155", lineHeight: 1.3 }}>
@@ -3991,7 +4003,7 @@ export function DirectCigSalesPage({
         <section className="panel" style={{ padding: "20px 22px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
             <div>
-              <h2 style={{ margin: 0, fontSize: 18, color: "#0f172a" }}>Saved Drafts · Mudashir New Bills</h2>
+              <h2 style={{ margin: 0, fontSize: 18, color: "#0f172a" }}>Saved Drafts · Direct to Customers Bills</h2>
               <p className="muted" style={{ margin: "4px 0 0", fontSize: 12 }}>
                 Drafts are saved locally in the database with no financial effect. Resume anytime to complete and post.
               </p>
@@ -4008,7 +4020,7 @@ export function DirectCigSalesPage({
           )}
 
           {directCigDrafts.length === 0 ? (
-            <Empty text="No saved drafts for Mudashir bills." />
+            <Empty text="No saved drafts for Direct to Customers bills." />
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               {directCigDrafts.map((dr) => {

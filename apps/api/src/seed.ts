@@ -57,8 +57,6 @@ export async function seedDemo(mode: "demo" | "test" = "demo") {
     for (const [label, type, holder] of [
       ["Demo manager cash", "cash", "Demo manager"],
       ["Demo receiving bank", "bank", "Demo business"],
-      ["Mudhasir online account", "bank", "Mudhasir"],
-      ["Mudhasir cash account", "cash", "Mudhasir"],
     ]) {
       const [r] = await rows<{ id: string }>(
         db,
@@ -79,7 +77,7 @@ export async function seedDemo(mode: "demo" | "test" = "demo") {
     for (let i = 1; i <= 12; i++) {
       const [r] = await rows<{ id: string }>(
         db,
-        sql`insert into salesmen(org,code,name) values(${org},${"D" + String(i).padStart(3, "0")},${"Fictional Salesman " + String(i).padStart(2, "0")}) returning id`,
+        sql`insert into salesmen(org,code,name,route,details) values(${org},${"D" + String(i).padStart(3, "0")},${"Fictional Salesman " + String(i).padStart(2, "0")},'In Office','{"route":"In Office"}'::jsonb) returning id`,
       );
       salesmen.push(r.id);
     }

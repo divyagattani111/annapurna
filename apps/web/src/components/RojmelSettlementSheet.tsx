@@ -406,7 +406,7 @@ export function RojmelSettlementSheet({
 
   const divisionCards = [
     {
-      title: "🚬 Cigarettes (Manager / Retail)",
+      title: "🚬 Cigarettes (Manager / In Office)",
       primary: `Cash: ${rupees(d?.collections_summary?.cigarettes_cash ?? "0.00")}`,
       secondary: `UPI: ${rupees(d?.collections_summary?.cigarettes_online ?? "0.00")}`,
       color: "#15803d",

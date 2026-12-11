@@ -34,7 +34,7 @@ import { Documents } from "../components/Documents";
 import { MasterForm } from "./MasterRecordsManager";
 import {
   D, str, arr, rupees,
-  formatBilledCaption, dateLabel, formatDateTime, type Row,
+  formatBilledCaption, dateLabel, formatDateTime, isDirectRouteAccountRow, type Row,
 } from "../utils/helpers";
 import {
   useGlobalBarcodeScanner,
@@ -68,6 +68,8 @@ export function RetailCigSalesPage({
   onClearRestoreDraft,
   activeView: externalActiveView,
   onViewChange,
+  newBillNonce,
+  onClearNewBillNonce,
 }: {
   date: string;
   masters: Row;
@@ -83,10 +85,13 @@ export function RetailCigSalesPage({
   onClearRestoreDraft?: () => void;
   activeView?: "ledger" | "new_bill" | "receive_money" | "register" | "saved_drafts";
   onViewChange?: (view: "ledger" | "new_bill" | "receive_money" | "register" | "saved_drafts") => void;
+  newBillNonce?: number;
+  onClearNewBillNonce?: () => void;
 }) {
   const qc = useQueryClient();
+  const excludedIds = new Set((excludeSalesmanId ?? "").split(",").filter(Boolean));
   const salesmenList = arr(masters.salesmen).filter(
-    (s) => s.active && (!excludeSalesmanId || s.id !== excludeSalesmanId)
+    (s) => s.active && !excludedIds.has(str(s.id))
   );
 
   // Retail Cigs summary for all retail cigarette salesmen (excluding Mubashir)
@@ -104,6 +109,13 @@ export function RetailCigSalesPage({
       setBillSalesmanId(initialSalesmanId);
     }
   }, [initialSalesmanId]);
+
+  useEffect(() => {
+    if (newBillNonce && newBillNonce > 0) {
+      switchView("new_bill", initialSalesmanId || "");
+      onClearNewBillNonce?.();
+    }
+  }, [newBillNonce]);
 
   // Sub-views: "ledger" | "new_bill" | "receive_money" | "register" | "saved_drafts"
   const [internalView, setInternalView] = useState<
@@ -125,8 +137,15 @@ export function RetailCigSalesPage({
     setReceiveError("");
     setDraftDeleteError("");
     if (nextView === "new_bill") {
-      // Direct click on New Bill clears payments & notes, but retains active draft items if saved locally
-      const existingDraft = loadLocalBillDraft(RETAIL_BILL_LOCAL_DRAFT_KEY);
+      // Clicking "+ Bill" for a specific salesman starts a fresh bill;
+      // direct click on the New Bill tab retains active local draft items if any.
+      const existingDraft = preselectedSalesmanId
+        ? null
+        : loadLocalBillDraft(RETAIL_BILL_LOCAL_DRAFT_KEY);
+      if (preselectedSalesmanId) {
+        clearLocalBillDraft(RETAIL_BILL_LOCAL_DRAFT_KEY);
+        setRestoredDraftNotice("");
+      }
       if (!existingDraft) {
         setBillRowIds([crypto.randomUUID()]);
         setBillRowProducts({});
@@ -135,6 +154,7 @@ export function RetailCigSalesPage({
         setConfectioneryRows([]);
         setBillDiscount("");
       }
+      setBillDate(date);
       setBillSalesmanId(preselectedSalesmanId);
       setBillNote("");
       setBillPaperRef("");
@@ -451,8 +471,7 @@ export function RetailCigSalesPage({
       a.type === "cash" &&
       a.active !== false &&
       (str(a.name).toLowerCase().includes("manager") ||
-        (!str(a.name).toLowerCase().includes("mudhasir") &&
-          !str(a.name).toLowerCase().includes("mubashir"))),
+        !isDirectRouteAccountRow(a)),
   ) ?? accounts.find((a) => a.type === "cash" && a.active !== false) ?? accounts.find((a) => a.type === "cash");
   const managerBankAcc = accounts.find(
     (a) =>
@@ -460,8 +479,7 @@ export function RetailCigSalesPage({
       a.active !== false &&
       (str(a.name).toLowerCase().includes("receiving") ||
         str(a.name).toLowerCase().includes("manager") ||
-        (!str(a.name).toLowerCase().includes("mudhasir") &&
-          !str(a.name).toLowerCase().includes("mubashir"))),
+        !isDirectRouteAccountRow(a)),
   ) ?? accounts.find((a) => a.type === "bank" && a.active !== false) ?? accounts.find((a) => a.type === "bank");
   const defaultCash = str(managerCashAcc?.id ?? accounts.find((a) => a.type === "cash" && a.active !== false)?.id ?? accounts.find((a) => a.type === "cash")?.id ?? accounts[0]?.id ?? "");
   const defaultBank = str(managerBankAcc?.id ?? accounts.find((a) => a.type === "bank" && a.active !== false)?.id ?? accounts.find((a) => a.type === "bank")?.id ?? accounts[0]?.id ?? "");
@@ -950,7 +968,7 @@ export function RetailCigSalesPage({
             <div>
               <h2 style={{ margin: 0, fontSize: 18 }}>Salesmen Dues & Ledger</h2>
               <p className="muted" style={{ margin: "4px 0 0", fontSize: 12 }}>
-                Retail cigarette salesmen personally owe for billed stock. Tap any row to view statement.
+                Salesmen personally owe for billed stock. Tap any row to view statement.
               </p>
             </div>
             <div className="direct-cig-search-wrap">
@@ -993,7 +1011,7 @@ export function RetailCigSalesPage({
               .filter(
                 (p) =>
                   p.active !== false &&
-                  (!excludeSalesmanId || str(p.id) !== excludeSalesmanId)
+                  !excludedIds.has(str(p.id))
               )
               .filter((p) =>
                 (str(p.name) + " " + str(p.code))
@@ -2658,7 +2676,7 @@ export function RetailCigSalesPage({
           {(() => {
             const visibleClaims = dashboard
               ? arr(dashboard.claims).filter(
-                (r) => !excludeSalesmanId || str(r.salesman_id) !== excludeSalesmanId
+                (r) => !excludedIds.has(str(r.salesman_id))
               )
               : [];
             if (visibleClaims.length === 0) return null;
@@ -2692,7 +2710,7 @@ export function RetailCigSalesPage({
           kind="bill,receipt,return,reversal"
           excludeSalesmanId={excludeSalesmanId}
           requireSalesman={true}
-          title="Retail Salesman Register"
+          title="In Office Register"
         />
       )}
 
@@ -2700,7 +2718,7 @@ export function RetailCigSalesPage({
         <section className="panel" style={{ padding: "20px 22px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
             <div>
-              <h2 style={{ margin: 0, fontSize: 18, color: "#0f172a" }}>Saved Drafts · Retail Salesman Bills</h2>
+              <h2 style={{ margin: 0, fontSize: 18, color: "#0f172a" }}>Saved Drafts · In Office Bills</h2>
               <p className="muted" style={{ margin: "4px 0 0", fontSize: 12 }}>
                 Drafts are kept safely in your ledger workspace without any financial impact. Resume to continue editing or post.
               </p>
@@ -2717,7 +2735,7 @@ export function RetailCigSalesPage({
           )}
 
           {retailBillDrafts.length === 0 ? (
-            <Empty text="No saved drafts for retail salesman bills." />
+            <Empty text="No saved drafts for In Office bills." />
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               {retailBillDrafts.map((dr) => {

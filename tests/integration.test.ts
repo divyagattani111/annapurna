@@ -1879,18 +1879,18 @@ test("Direct vs Retail route collection accounts routing guarantee", async () =>
 
   // Create salesmen
   await db.execute(
-    sql`insert into salesmen(id,org,code,name,details) values(${mudhasirSalesmanId},${f.org},'MUD','Mudashir Route',${JSON.stringify({ itc_id: "MUD01" })})`,
+    sql`insert into salesmen(id,org,code,name,route,details) values(${mudhasirSalesmanId},${f.org},'MUD','Mudashir Route','Direct to Customers',${JSON.stringify({ itc_id: "MUD01", route: "Direct to Customers" })})`,
   );
   await db.execute(
-    sql`insert into salesmen(id,org,code,name,details) values(${retailSalesmanId},${f.org},'RET','Retail Salesman 1',${JSON.stringify({})})`,
+    sql`insert into salesmen(id,org,code,name,route,details) values(${retailSalesmanId},${f.org},'RET','Retail Salesman 1','In Office',${JSON.stringify({ route: "In Office" })})`,
   );
 
   // Create accounts
   await db.execute(
-    sql`insert into money_accounts(id,org,name,type,holder) values(${mudhasirCashId},${f.org},'Mudhasir cash account','cash','Mudhasir')`,
+    sql`insert into money_accounts(id,org,name,type,holder,details) values(${mudhasirCashId},${f.org},'Direct to Customers Cash (Mudashir Route)','cash','Mudashir Route',${JSON.stringify({ salesmanId: mudhasirSalesmanId, isDirectRouteAccount: true })})`,
   );
   await db.execute(
-    sql`insert into money_accounts(id,org,name,type,holder) values(${mudhasirBankId},${f.org},'Mudhasir online account','bank','Mudhasir')`,
+    sql`insert into money_accounts(id,org,name,type,holder,details) values(${mudhasirBankId},${f.org},'Direct to Customers Online (Mudashir Route)','bank','Mudashir Route',${JSON.stringify({ salesmanId: mudhasirSalesmanId, isDirectRouteAccount: true })})`,
   );
   await db.execute(
     sql`insert into money_accounts(id,org,name,type,holder) values(${managerCashId},${f.org},'Demo manager cash','cash','Demo manager')`,
@@ -2110,10 +2110,10 @@ test("Reversing a route receipt excludes it from inbound pending handovers and d
   const mudhasirCashId = crypto.randomUUID();
 
   await db.execute(
-    sql`insert into salesmen(id,org,code,name,details) values(${mudhasirSalesmanId},${f.org},'MUD2','Mubashir Salesman',${JSON.stringify({ isDirectRoute: true })})`,
+    sql`insert into salesmen(id,org,code,name,route,details) values(${mudhasirSalesmanId},${f.org},'MUD2','Mubashir Salesman','Direct to Customers',${JSON.stringify({ route: "Direct to Customers" })})`,
   );
   await db.execute(
-    sql`insert into money_accounts(id,org,name,type,holder) values(${mudhasirCashId},${f.org},'Mudhasir cash account','cash','Mudhasir')`,
+    sql`insert into money_accounts(id,org,name,type,holder,details) values(${mudhasirCashId},${f.org},'Direct to Customers Cash (Mubashir Salesman)','cash','Mubashir Salesman',${JSON.stringify({ salesmanId: mudhasirSalesmanId, isDirectRouteAccount: true })})`,
   );
 
   const r = await request(cookie, "commands/receipt", {
@@ -2569,13 +2569,13 @@ test("day_ledger Manager-only excludes direct-route (Mudashir) customer bills & 
   const mudCashId = crypto.randomUUID();
   const mudBankId = crypto.randomUUID();
   await db.execute(
-    sql`insert into salesmen(id,org,code,name,details) values(${mudId},${f.org},'MUD','Mudashir Salesman',${JSON.stringify({ isDirectRoute: true })})`,
+    sql`insert into salesmen(id,org,code,name,route,details) values(${mudId},${f.org},'MUD','Mudashir Salesman','Direct to Customers',${JSON.stringify({ route: "Direct to Customers" })})`,
   );
   await db.execute(
-    sql`insert into money_accounts(id,org,name,type,holder) values(${mudCashId},${f.org},'Mudhasir cash account','cash','Mudhasir')`,
+    sql`insert into money_accounts(id,org,name,type,holder,details) values(${mudCashId},${f.org},'Direct to Customers Cash (Mudashir Salesman)','cash','Mudashir Salesman',${JSON.stringify({ salesmanId: mudId, isDirectRouteAccount: true })})`,
   );
   await db.execute(
-    sql`insert into money_accounts(id,org,name,type,holder) values(${mudBankId},${f.org},'Mudhasir online account','bank','Mudhasir')`,
+    sql`insert into money_accounts(id,org,name,type,holder,details) values(${mudBankId},${f.org},'Direct to Customers Online (Mudashir Salesman)','bank','Mudashir Salesman',${JSON.stringify({ salesmanId: mudId, isDirectRouteAccount: true })})`,
   );
 
   // Mudashir customer bill ₹500 + ₹300 route cash + ₹200 route online

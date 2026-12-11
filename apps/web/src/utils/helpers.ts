@@ -16,6 +16,35 @@ export type Row = Record<string, unknown>;
 export const str = (v: unknown): string => String(v ?? "");
 export const arr = (v: unknown): Row[] => rowsSchema.parse(v ?? []);
 
+export function isDirectRouteSalesmanRow(s: Row | null | undefined): boolean {
+  if (!s) return false;
+  const details =
+    typeof s.details === "object" && s.details !== null
+      ? (s.details as Row)
+      : {};
+  const route = str(s.route ?? details.route).trim();
+  return route === "Direct to Customers";
+}
+
+export function isDirectRouteAccountRow(
+  a: Row | null | undefined,
+  salesmanId?: string,
+): boolean {
+  if (!a) return false;
+  const details =
+    typeof a.details === "object" && a.details !== null
+      ? (a.details as Row)
+      : {};
+  const isDirect =
+    details.isDirectRouteAccount === true ||
+    details.isDirectRouteAccount === "true";
+  if (!isDirect) return false;
+  if (salesmanId) {
+    return str(details.salesmanId) === salesmanId;
+  }
+  return true;
+}
+
 export function parseCents(s: unknown): bigint {
   const cleaned = cleanMoney(s);
   if (!cleaned) return 0n;

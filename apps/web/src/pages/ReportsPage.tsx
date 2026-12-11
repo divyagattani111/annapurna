@@ -41,7 +41,7 @@ import {
 import { RojmelSettlementSheet } from "../components/RojmelSettlementSheet";
 import {
   D, str, arr, rupees, formatCents, parseCents,
-  dateLabel, timeOnlyLabel, resolveTransactionType, type Row,
+  dateLabel, timeOnlyLabel, resolveTransactionType, isDirectRouteAccountRow, type Row,
 } from "../utils/helpers";
 
 function reportColumns(rows: Row[]): [string, string, boolean?][] {
@@ -1367,10 +1367,7 @@ export function DailyDayLedgerReport({
     (a) =>
       a.active !== false &&
       a.type === "cash" &&
-      !str(a.name).toLowerCase().includes("mudhasir") &&
-      !str(a.name).toLowerCase().includes("mubashir") &&
-      !str(a.holder).toLowerCase().includes("mudhasir") &&
-      !str(a.holder).toLowerCase().includes("mubashir"),
+      !isDirectRouteAccountRow(a),
   );
 
   const accountsToClose = (d?.accounts_summary && d.accounts_summary.length > 0)
@@ -4052,7 +4049,7 @@ export function ItcExportPage({
                     </td>
                     <td style={{ padding: "10px 12px", color: "#475569" }}>
                       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                        <span>{str(b.customer_name || b.beat_name || "Retail Pool")}</span>
+                        <span>{str(b.customer_name || b.beat_name || "In Office Pool")}</span>
                         {b.is_gst ? (
                           <span
                             style={{

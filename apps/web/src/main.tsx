@@ -64,7 +64,8 @@ import {
   PanelLeftOpen,
 } from "lucide-react";
 import "./style.css";
-import { D, type Row, str, arr, parseCents, parseMoneyNumber, formatCents, rupees, dateLabel } from "./utils/helpers";
+import { D, type Row, str, arr, parseCents, parseMoneyNumber, formatCents, rupees, dateLabel, isDirectRouteSalesmanRow, isDirectRouteAccountRow } from "./utils/helpers";
+import { clearLocalBillDraft, DIRECT_BILL_LOCAL_DRAFT_KEY, RETAIL_BILL_LOCAL_DRAFT_KEY } from "./utils/localBillDraft";
 function Login() {
   const qc = useQueryClient(),
     [email, setEmail] = useState(""),
@@ -141,14 +142,22 @@ const nav = [
   ["Reports", BarChart3],
   ["Settings", Settings],
 ] as const;
+const pageDisplayName = (p: string) =>
+  p === "Home"
+    ? "Dashboard"
+    : p === "Retail"
+      ? "In Office"
+      : p === "Mudashir"
+        ? "Direct to Customers"
+        : p;
 const WorkflowBusyContext = createContext<
   React.Dispatch<React.SetStateAction<boolean>>
 >(() => { });
 const commandSection: Partial<Record<CommandName, string>> = {
-  bill: "Retail",
+  bill: "In Office",
   close: "Daily Close",
-  receipt: "Retail",
-  receiptBatch: "Retail",
+  receipt: "In Office",
+  receiptBatch: "In Office",
   deposit: "Cash & Bank",
   transfer: "Cash & Bank",
   resolveDeposit: "Cash & Bank",
@@ -182,6 +191,7 @@ function App() {
   const [directBillDraftRecord, setDirectBillDraftRecord] = useState<Row | null>(null);
   const [directBillCustomerId, setDirectBillCustomerId] = useState<string | null>(null);
   const [directReceiveCustomerId, setDirectReceiveCustomerId] = useState<string | null>(null);
+  const [newBillNonce, setNewBillNonce] = useState(0);
   const [retailBillDraftRecord, setRetailBillDraftRecord] = useState<Row | null>(null);
   const [retailActiveView, setRetailActiveView] = useState<
     "ledger" | "new_bill" | "receive_money" | "register" | "saved_drafts"
@@ -334,9 +344,10 @@ function App() {
     isOwner = m.role === "owner",
     owner = m.role === "owner" || m.role === "manager",
     isSalesman = isSalesPortal,
-    mubashirSalesman = arr(md.salesmen).find(
-      (s) => str(s.name).trim().toUpperCase() === "MUBASHIR SALESMAN",
-    ),
+    directRouteSalesmen = arr(md.salesmen).filter(isDirectRouteSalesmanRow),
+    directRouteSalesmanIds = directRouteSalesmen.map((s) => str(s.id)),
+    excludeDirectRouteParam = directRouteSalesmanIds.join(","),
+    mubashirSalesman = directRouteSalesmen[0],
     mubashirSalesmanId = mubashirSalesman ? str(mubashirSalesman.id) : undefined,
     workflowOpen = !!(
       action ||
@@ -407,7 +418,7 @@ function App() {
               </strong>
               <small>
                 {isSalesPortal
-                  ? "Direct route desk"
+                  ? "Direct to Customers desk"
                   : str(business.mode) === "live"
                     ? "Business records"
                     : "Fictional demo records"}
@@ -430,11 +441,11 @@ function App() {
                       ? "nav-item active"
                       : "nav-item"
                   }
-                  title={sidebarCollapsed ? (label === "Home" ? "Dashboard" : label) : undefined}
+                  title={sidebarCollapsed ? pageDisplayName(label) : undefined}
                   onClick={() => navigate(label)}
                 >
                   <Icon size={19} />
-                  <span className="nav-label">{label === "Home" ? "Dashboard" : label}</span>
+                  <span className="nav-label">{pageDisplayName(label)}</span>
                 </Button>
               ))}
           </nav>
@@ -468,14 +479,14 @@ function App() {
                     {selected
                       ? page === "Bills"
                         ? "Bill Record"
-                        : `${page} Record`
+                        : `${pageDisplayName(page)} Record`
                       : isSalesman
-                        ? "Mudashir Direct Route"
+                        ? "Direct to Customers"
                         : page === "Home"
                           ? isOwner
                             ? "Your business at a glance"
                             : "Manager Daily Desk"
-                          : page}
+                          : pageDisplayName(page)}
                   </h1>
                   <p className="muted">
                     {selected ? (
@@ -621,14 +632,20 @@ function App() {
                     onCustomerStatement={(custId: string) => openDocument("customer-statement:" + custId)}
                     restoreDraftRecord={directBillDraftRecord}
                     onClearRestoreDraft={() => setDirectBillDraftRecord(null)}
-                    lockedSalesmanId={isSalesPortal ? (str(m.salesmanId) || mubashirSalesmanId) : mubashirSalesmanId}
+                    lockedSalesmanId={isSalesPortal ? (str(m.salesmanId) || mubashirSalesmanId) : undefined}
                     activeView={directActiveView}
                     onViewChange={setDirectActiveView}
                     initialBillCustomerId={directBillCustomerId}
                     initialReceiveCustomerId={directReceiveCustomerId}
                     onClearInitialBillCustomer={() => setDirectBillCustomerId(null)}
                     onClearInitialReceiveCustomer={() => setDirectReceiveCustomerId(null)}
-                    initialSalesmanId={mubashirSalesmanId || selectedSalesmanId}
+                    initialSalesmanId={
+                      selectedSalesmanId && directRouteSalesmanIds.includes(selectedSalesmanId)
+                        ? selectedSalesmanId
+                        : mubashirSalesmanId
+                    }
+                    newBillNonce={newBillNonce}
+                    onClearNewBillNonce={() => setNewBillNonce(0)}
                   />
                 ) : page === "Home" ? (
                   d ? (
@@ -658,7 +675,7 @@ function App() {
                     masters={md}
                     dashboard={d}
                     owner={owner}
-                    excludeSalesmanId={mubashirSalesmanId}
+                    excludeSalesmanId={excludeDirectRouteParam}
                     initialSalesmanId={selectedSalesmanId}
                     onSelect={openDocument}
                     onStatement={(id: string) => openDocument("statement:" + id)}
@@ -668,6 +685,8 @@ function App() {
                     onClearRestoreDraft={() => setRetailBillDraftRecord(null)}
                     activeView={retailActiveView}
                     onViewChange={setRetailActiveView}
+                    newBillNonce={newBillNonce}
+                    onClearNewBillNonce={() => setNewBillNonce(0)}
                   />
                 ) : page === "Salesmen" ? (
                   <Salesmen
@@ -682,13 +701,13 @@ function App() {
                     onSelectRecord={openDocument}
                   />
                 ) : page === "Bills" ? (
-                  <Documents onSelect={openDocument} kind="bill" excludeSalesmanId={mubashirSalesmanId} />
+                  <Documents onSelect={openDocument} kind="bill" excludeSalesmanId={excludeDirectRouteParam} />
                 ) : page === "Receive Money" ? (
                   <ReceiveMoneyPage
                     date={date}
                     masters={md}
                     dashboard={d}
-                    excludeSalesmanId={mubashirSalesmanId}
+                    excludeSalesmanId={excludeDirectRouteParam}
                     onSelect={openDocument}
                     onGoToSalesman={(salesmanId) => {
                       setSelectedSalesmanId(salesmanId);
@@ -844,10 +863,14 @@ function App() {
                   setSelected(null);
                   setSelectedHistory([]);
                   setSelectedSalesmanId(salesmanId);
-                  if (page === "Mudashir" || salesmanId === mubashirSalesmanId) {
+                  if (page === "Mudashir" || directRouteSalesmanIds.includes(salesmanId)) {
+                    clearLocalBillDraft(DIRECT_BILL_LOCAL_DRAFT_KEY);
+                    setNewBillNonce((n) => n + 1);
                     setDirectActiveView("new_bill");
                     setPage("Mudashir");
                   } else {
+                    clearLocalBillDraft(RETAIL_BILL_LOCAL_DRAFT_KEY);
+                    setNewBillNonce((n) => n + 1);
                     setRetailActiveView("new_bill");
                     setPage("Retail");
                   }
@@ -856,7 +879,7 @@ function App() {
                   setSelected(null);
                   setSelectedHistory([]);
                   setSelectedSalesmanId(salesmanId);
-                  if (page === "Mudashir" || salesmanId === mubashirSalesmanId) {
+                  if (page === "Mudashir" || directRouteSalesmanIds.includes(salesmanId)) {
                     setDirectActiveView("receive_money");
                     setPage("Mudashir");
                   } else {
@@ -888,6 +911,7 @@ function App() {
                 onNewBill={(custId, salesmanId) => {
                   setSelected(null);
                   setSelectedHistory([]);
+                  clearLocalBillDraft(DIRECT_BILL_LOCAL_DRAFT_KEY);
                   if (salesmanId) setSelectedSalesmanId(salesmanId);
                   setDirectBillCustomerId(custId);
                   setDirectActiveView("new_bill");
@@ -943,8 +967,7 @@ function Dashboard({
     (a) =>
       a.type === "cash" &&
       a.active !== false &&
-      !str(a.name).toLowerCase().includes("mudhasir") &&
-      !str(a.name).toLowerCase().includes("mubashir"),
+      !isDirectRouteAccountRow(a),
   ),
     banks = arr(d.accounts).filter((a) => a.type === "bank");
   const isDayClosed = d.dayClosed === true;
@@ -969,11 +992,30 @@ function Dashboard({
 
   // Inbound Route Collections state on Dashboard
   const pendingHandovers = arr(d.pendingHandovers);
-  const pendingCashItem = pendingHandovers.find((h) => str(h.collection_type) !== "online");
-  const pendingOnlineItem = pendingHandovers.find((h) => str(h.collection_type) === "online");
+  const handoverSalesmen = Array.from(
+    new Map(
+      pendingHandovers.map((h) => [
+        str(h.salesman_id),
+        { id: str(h.salesman_id), name: str(h.salesman_name) },
+      ]),
+    ).values(),
+  ).filter((s) => s.id);
+  const [selectedHandoverSalesmanId, setSelectedHandoverSalesmanId] = useState("");
+  const activeHandoverSalesmanId = handoverSalesmen.some((s) => s.id === selectedHandoverSalesmanId)
+    ? selectedHandoverSalesmanId
+    : (handoverSalesmen[0]?.id ?? "");
+  const activeHandoverSalesman = handoverSalesmen.find((s) => s.id === activeHandoverSalesmanId);
+  const pendingCashItem = pendingHandovers.find(
+    (h) => str(h.salesman_id) === activeHandoverSalesmanId && str(h.collection_type) !== "online",
+  );
+  const pendingOnlineItem = pendingHandovers.find(
+    (h) => str(h.salesman_id) === activeHandoverSalesmanId && str(h.collection_type) === "online",
+  );
   const pendingCashAmt = pendingCashItem ? cleanMoney(str(pendingCashItem.amount)) || "0" : "0";
   const pendingOnlineAmt = pendingOnlineItem ? cleanMoney(str(pendingOnlineItem.amount)) || "0" : "0";
-  const totalPendingAmt = D(pendingCashAmt).plus(D(pendingOnlineAmt)).toFixed(2);
+  const totalPendingAmt = pendingHandovers
+    .reduce((acc, h) => acc.plus(D(cleanMoney(str(h.amount)) || "0")), D(0))
+    .toFixed(2);
 
   const [isReceivingOpen, setIsReceivingOpen] = useState(false);
   const [settleCashAmount, setSettleCashAmount] = useState("");
@@ -994,20 +1036,12 @@ function Dashboard({
   }, [handoverSuccess]);
 
   const defaultHandoverCashAccount = str(
-    cash.find(
-      (c) =>
-        !str(c.name).toLowerCase().includes("mudhasir") &&
-        !str(c.name).toLowerCase().includes("mubashir"),
-    )?.id ??
+    cash.find((c) => !isDirectRouteAccountRow(c))?.id ??
     cash[0]?.id ??
     "",
   );
   const defaultHandoverBankAccount = str(
-    banks.find(
-      (b) =>
-        !str(b.name).toLowerCase().includes("mudhasir") &&
-        !str(b.name).toLowerCase().includes("mubashir"),
-    )?.id ??
+    banks.find((b) => !isDirectRouteAccountRow(b))?.id ??
     banks[0]?.id ??
     "",
   );
@@ -1199,8 +1233,8 @@ function Dashboard({
       <div className="quick-actions dashboard-actions">
         {(
           [
-            ["Retail", "Retail", "Salesmen & wholesale", Users, "action-retail"],
-            ["Mudashir", "Mudashir", "Direct cig sales & beats", Store, "action-mudashir"],
+            ["Retail", "In Office", "Salesmen & wholesale", Users, "action-retail"],
+            ["Mudashir", "Direct to Customers", "Direct cig sales & beats", Store, "action-mudashir"],
             ["Others", "Others", "Foods, expenses, staff & banking", Layers, "action-other"],
             ["Reports", "Reports", "Statements & ledger views", BarChart3, "action-reports"],
             ["Settings", "Settings", "Masters & configuration", Settings, "action-settings"],
@@ -1219,21 +1253,21 @@ function Dashboard({
       </div>
       <div className="stats daily-stats">
         <Metric
-          label="Total Outstanding Dues (Retail + Mudashir)"
+          label="Total Outstanding Dues"
           value={totalDues}
-          caption={`Retail: ${rupees(retailDues)} · Mudashir: ${rupees(mudashirDues)}`}
+          caption={`In Office: ${rupees(retailDues)} · Direct to Customers: ${rupees(mudashirDues)}`}
           icon={TrendingDown}
           tone="expense"
         />
         <Metric
           label="Todays Sales"
           value={todayBilled}
-          caption={`Retail: ${rupees(todayRetailBilled)} · Mudashir: ${rupees(todayMudashirBilled)}`}
+          caption={`In Office: ${rupees(todayRetailBilled)} · Direct to Customers: ${rupees(todayMudashirBilled)}`}
           icon={FileText}
           tone="bills"
         />
         <Metric
-          label="Todays Total Inflows"
+          label="Todays Counter Inflows"
           value={totalRec}
           caption={`Cash: ${rupees(cashRec)} · Online: ${rupees(onlineRec)}`}
           icon={IndianRupee}
@@ -1517,7 +1551,7 @@ function Dashboard({
           <section className="panel inbound-handovers-panel" style={{ minHeight: "auto", margin: 0, padding: "16px 20px" }}>
             <div className="section-title" style={{ marginBottom: 12 }}>
               <div>
-                <h2 style={{ fontSize: 17, margin: 0 }}>Inbound Collections from Mudhasir (Route Collections)</h2>
+                <h2 style={{ fontSize: 17, margin: 0 }}>Inbound Direct to Customers Collections</h2>
                 <p className="cash-subtitle" style={{ fontSize: 12, margin: "2px 0 0" }}>Direct field collections (cash & online UPI) awaiting manager verification into till or bank</p>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -1541,7 +1575,7 @@ function Dashboard({
 
             {pendingHandovers.length === 0 ? (
               <div style={{ padding: "24px 16px", textAlign: "center", color: "#64748b", background: "#f8fafc", borderRadius: 12, border: "1px dashed #cbd5e1" }}>
-                <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: "#166534" }}>✓ All Mudhasir route collections received.</p>
+                <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: "#166534" }}>✓ All Direct to Customers collections received.</p>
                 <small style={{ color: "#94a3b8", fontSize: 12, marginTop: 2, display: "block" }}>No pending route cash or online collections awaiting manager confirmation.</small>
               </div>
             ) : (
@@ -1580,8 +1614,8 @@ function Dashboard({
                         </div>
                         <small style={{ fontSize: 12, color: "var(--dashboard-muted)", display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                           {isOnline
-                            ? "Mudhasir online account ➔ Demo receiving bank"
-                            : "Route cash ➔ Demo manager cash"}
+                            ? `${str(h.source_account_name || "Route online account")} ➔ Demo receiving bank`
+                            : `${str(h.source_account_name || "Route cash")} ➔ Demo manager cash`}
                           {h.date ? ` · ${dateLabel(h.date)}` : ""}
                         </small>
                       </div>
@@ -1625,14 +1659,36 @@ function Dashboard({
                     borderRadius: 10,
                   }}
                 >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
                     <div>
                       <strong style={{ fontSize: 14, color: "#166534" }}>
-                        Receive Route Collections from {str(pendingHandovers[0]?.salesman_name ?? "Mudhasir")}
+                        Receive Route Collections from {str(activeHandoverSalesman?.name ?? "Direct to Customers")}
                       </strong>
+                      {handoverSalesmen.length > 1 && (
+                        <div style={{ marginTop: 6 }}>
+                          <select
+                            value={activeHandoverSalesmanId}
+                            onChange={(e) => {
+                              const nextId = e.target.value;
+                              setSelectedHandoverSalesmanId(nextId);
+                              const nextCash = pendingHandovers.find((h) => str(h.salesman_id) === nextId && str(h.collection_type) !== "online");
+                              const nextOnline = pendingHandovers.find((h) => str(h.salesman_id) === nextId && str(h.collection_type) === "online");
+                              setSettleCashAmount(nextCash ? cleanMoney(str(nextCash.amount)) || "0" : "0");
+                              setSettleOnlineAmount(nextOnline ? cleanMoney(str(nextOnline.amount)) || "0" : "0");
+                              setHandoverCashKey(crypto.randomUUID());
+                              setHandoverOnlineKey(crypto.randomUUID());
+                            }}
+                            style={{ fontSize: 12, padding: "4px 8px", borderRadius: 6 }}
+                          >
+                            {handoverSalesmen.map((s) => (
+                              <option key={s.id} value={s.id}>{s.name}</option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
                       <div style={{ fontSize: 11, color: "#4b5563", marginTop: 4, display: "flex", flexWrap: "wrap", gap: 16 }}>
-                        <span>💵 Cash: <b>Route cash ➔ Demo manager cash</b></span>
-                        <span>📱 Online: <b>Mudhasir online account ➔ Demo receiving bank</b></span>
+                        <span>💵 Cash: <b>{str(pendingCashItem?.source_account_name || "Route cash")} ➔ Demo manager cash</b></span>
+                        <span>📱 Online: <b>{str(pendingOnlineItem?.source_account_name || "Route online account")} ➔ Demo receiving bank</b></span>
                       </div>
                     </div>
                     <Button
@@ -1818,16 +1874,14 @@ function ReceiveMoneyPage({
     (a) =>
       a.type === "cash" &&
       (str(a.name).toLowerCase().includes("manager") ||
-        (!str(a.name).toLowerCase().includes("mudhasir") &&
-          !str(a.name).toLowerCase().includes("mubashir"))),
+        !isDirectRouteAccountRow(a)),
   ) ?? accounts.find((a) => a.type === "cash");
   const managerBankAcc = accounts.find(
     (a) =>
       a.type === "bank" &&
       (str(a.name).toLowerCase().includes("receiving") ||
         str(a.name).toLowerCase().includes("manager") ||
-        (!str(a.name).toLowerCase().includes("mudhasir") &&
-          !str(a.name).toLowerCase().includes("mubashir"))),
+        !isDirectRouteAccountRow(a)),
   ) ?? accounts.find((a) => a.type === "bank");
   const defaultCashId = managerCashAcc?.id ?? accounts.find((a) => a.type === "cash")?.id ?? "";
   const defaultBankId = managerBankAcc?.id ?? accounts.find((a) => a.type === "bank")?.id ?? "";
@@ -1932,7 +1986,10 @@ function ReceiveMoneyPage({
               >
                 <option value="">Choose salesman…</option>
                 {arr(masters?.salesmen)
-                  .filter((s) => s.active && (!excludeSalesmanId || s.id !== excludeSalesmanId))
+                  .filter((s) => {
+                    const excluded = new Set((excludeSalesmanId ?? "").split(",").filter(Boolean));
+                    return s.active && !excluded.has(str(s.id));
+                  })
                   .map((s) => (
                     <option key={str(s.id)} value={str(s.id)}>
                       {str(s.code)} · {str(s.name)}
@@ -2784,10 +2841,8 @@ function CommandPage({
   onGoToSalesman?: (salesmanId: string) => void;
   onSelect?: (id: string) => void;
 }) {
-  const mubashirSalesman = arr(masters.salesmen).find(
-    (s) => str(s.name).trim().toUpperCase() === "MUBASHIR SALESMAN",
-  );
-  const mubashirSalesmanId = mubashirSalesman ? str(mubashirSalesman.id) : undefined;
+  const directRouteSalesmenCmd = arr(masters.salesmen).filter(isDirectRouteSalesmanRow);
+  const directRouteIdsCmd = new Set(directRouteSalesmenCmd.map((s) => str(s.id)));
   const qc = useQueryClient(),
     [values, setValues] = useState<Record<string, string>>({
       date,
@@ -2935,7 +2990,7 @@ function CommandPage({
               .filter(
                 (c) =>
                   c.active !== false &&
-                  (!mubashirSalesmanId || c.salesman_id === mubashirSalesmanId),
+                  (directRouteIdsCmd.size === 0 || directRouteIdsCmd.has(str(c.salesman_id))),
               )
               .map((c) => {
                 const route = str(c.beat_name || c.beat_code || "").trim();
@@ -3044,16 +3099,14 @@ function CommandPage({
           (a) =>
             a.type === "cash" &&
             (str(a.name).toLowerCase().includes("manager") ||
-              (!str(a.name).toLowerCase().includes("mudhasir") &&
-                !str(a.name).toLowerCase().includes("mubashir"))),
+              !isDirectRouteAccountRow(a)),
         ) ?? accs.find((a) => a.type === "cash");
         const mgrBank = accs.find(
           (a) =>
             a.type === "bank" &&
             (str(a.name).toLowerCase().includes("receiving") ||
               str(a.name).toLowerCase().includes("manager") ||
-              (!str(a.name).toLowerCase().includes("mudhasir") &&
-                !str(a.name).toLowerCase().includes("mubashir"))),
+              !isDirectRouteAccountRow(a)),
         ) ?? accs.find((a) => a.type === "bank");
         const defaultCashId = cashId || mgrCash?.id || "";
         const defaultBankId = bankId || mgrBank?.id || "";
@@ -3323,7 +3376,7 @@ function CommandPage({
                       >
                         <option value="">Choose salesman</option>
                         {arr(masters.salesmen)
-                          .filter((s) => s.active && (!mubashirSalesmanId || s.id !== mubashirSalesmanId))
+                          .filter((s) => s.active && !directRouteIdsCmd.has(str(s.id)))
                           .map((s) => (
                             <option key={str(s.id)} value={str(s.id)}>
                               {str(s.code)} · {str(s.name)}
@@ -3346,7 +3399,7 @@ function CommandPage({
                       ? values.target === "trade"
                         ? "Select Salesman"
                         : values.target === "customer"
-                          ? "Select Mudhashir's Customer"
+                          ? "Select Direct to Customers Customer"
                           : values.target === "money"
                             ? "Select Money / Bank Account"
                             : f.label
@@ -3375,7 +3428,7 @@ function CommandPage({
                             ).map((o) => {
                               const optLabel =
                                 name === "opening" && f.key === "target" && o === "customer"
-                                  ? "Mudhashir's Customers"
+                                  ? "Direct to Customers Customers"
                                   : name === "adjustment" && f.key === "direction"
                                     ? o === "decrease"
                                       ? "Short"

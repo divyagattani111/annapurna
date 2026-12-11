@@ -6,7 +6,7 @@ import { Pencil, RefreshCw, Trash2, AlertTriangle, Receipt, Check } from "lucide
 import { commandResult, cleanMoney, previewResponse, parseMultiAmounts } from "@ledger/contracts";
 import { api } from "../api";
 import { Button } from "./ui";
-import { D, type Row, str, arr, rupees, parseMoneyNumber, dateLabel } from "../utils/helpers";
+import { D, type Row, str, arr, rupees, parseMoneyNumber, dateLabel, isDirectRouteAccountRow } from "../utils/helpers";
 import {
   type DraftConfectioneryItem,
 } from "./selectors";
@@ -140,31 +140,24 @@ export function DraftReviewModal({
       const onlineAmounts = parseMultiAmounts(onlinePay);
       const hasCash = Boolean(cleanCash && parseMoneyNumber(cleanCash) > 0);
 
-      const mudhasirCashAcc = arr(masters.accounts).find(
+      const routeCashAcc = arr(masters.accounts).find(
         (a) =>
           a.type === "cash" &&
           a.active !== false &&
-          (str(a.name).toLowerCase().includes("mudhasir") ||
-            str(a.name).toLowerCase().includes("mubashir") ||
-            str(a.holder).toLowerCase().includes("mudhasir") ||
-            str(a.holder).toLowerCase().includes("mubashir")),
+          isDirectRouteAccountRow(a, str(dData.salesmanId || undefined)),
       );
-      const mudhasirBankAcc = arr(masters.accounts).find(
+      const routeBankAcc = arr(masters.accounts).find(
         (a) =>
           a.type === "bank" &&
           a.active !== false &&
-          (str(a.name).toLowerCase().includes("mudhasir") ||
-            str(a.name).toLowerCase().includes("mubashir") ||
-            str(a.holder).toLowerCase().includes("mudhasir") ||
-            str(a.holder).toLowerCase().includes("mubashir")),
+          isDirectRouteAccountRow(a, str(dData.salesmanId || undefined)),
       );
       const managerCashAcc = arr(masters.accounts).find(
         (a) =>
           a.type === "cash" &&
           a.active !== false &&
           (str(a.name).toLowerCase().includes("manager") ||
-            (!str(a.name).toLowerCase().includes("mudhasir") &&
-              !str(a.name).toLowerCase().includes("mubashir"))),
+            !isDirectRouteAccountRow(a)),
       ) || arr(masters.accounts).find((a) => a.type === "cash" && a.active !== false) || arr(masters.accounts).find((a) => a.type === "cash");
       const managerBankAcc = arr(masters.accounts).find(
         (a) =>
@@ -172,15 +165,14 @@ export function DraftReviewModal({
           a.active !== false &&
           (str(a.name).toLowerCase().includes("receiving") ||
             str(a.name).toLowerCase().includes("manager") ||
-            (!str(a.name).toLowerCase().includes("mudhasir") &&
-              !str(a.name).toLowerCase().includes("mubashir"))),
+            !isDirectRouteAccountRow(a)),
       ) || arr(masters.accounts).find((a) => a.type === "bank" && a.active !== false) || arr(masters.accounts).find((a) => a.type === "bank");
 
       const defaultCash = isDirectCig
-        ? (mudhasirCashAcc?.id || arr(masters.accounts).find((a) => a.type === "cash" && a.active !== false)?.id || arr(masters.accounts).find((a) => a.type === "cash")?.id || "")
+        ? (routeCashAcc?.id || arr(masters.accounts).find((a) => a.type === "cash" && a.active !== false)?.id || arr(masters.accounts).find((a) => a.type === "cash")?.id || "")
         : (managerCashAcc?.id || arr(masters.accounts).find((a) => a.type === "cash" && a.active !== false)?.id || arr(masters.accounts).find((a) => a.type === "cash")?.id || "");
       const defaultBank = isDirectCig
-        ? (mudhasirBankAcc?.id || arr(masters.accounts).find((a) => a.type === "bank" && a.active !== false)?.id || arr(masters.accounts).find((a) => a.type === "bank")?.id || "")
+        ? (routeBankAcc?.id || arr(masters.accounts).find((a) => a.type === "bank" && a.active !== false)?.id || arr(masters.accounts).find((a) => a.type === "bank")?.id || "")
         : (managerBankAcc?.id || arr(masters.accounts).find((a) => a.type === "bank" && a.active !== false)?.id || arr(masters.accounts).find((a) => a.type === "bank")?.id || "");
       const activeCashId = isDirectCig ? defaultCash : (cashAccountId || defaultCash);
       const activeBankId = isDirectCig ? defaultBank : (bankAccountId || defaultBank);

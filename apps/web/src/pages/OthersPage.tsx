@@ -29,21 +29,16 @@ import {
   str,
   arr,
   rupees,
+  isDirectRouteAccountRow,
   type Row,
 } from "../utils/helpers";
 
-function isMudhasirAccount(a: Row): boolean {
-  const n = str(a.name).toLowerCase();
-  const h = str(a.holder).toLowerCase();
-  return n.includes("mudhasir") || n.includes("mubashir") || h.includes("mudhasir") || h.includes("mubashir");
-}
-
 function pickManagerAccounts(accounts: Row[]) {
   const activeCashAccounts = accounts.filter(
-    (a) => a.type === "cash" && a.active !== false && !isMudhasirAccount(a),
+    (a) => a.type === "cash" && a.active !== false && !isDirectRouteAccountRow(a),
   );
   const activeBankAccounts = accounts.filter(
-    (a) => a.type === "bank" && a.active !== false && !isMudhasirAccount(a),
+    (a) => a.type === "bank" && a.active !== false && !isDirectRouteAccountRow(a),
   );
   const fallbackCash = accounts.filter((a) => a.type === "cash" && a.active !== false);
   const fallbackBank = accounts.filter((a) => a.type === "bank" && a.active !== false);

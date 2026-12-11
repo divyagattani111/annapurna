@@ -77,7 +77,7 @@ export const lock = async (t: Tx, org: string) => {
 const trade = (id: string) => `trade:${id}`;
 const cash = (id: string) => `money:${id}`;
 export function isDirectRouteSalesman(salesman?: {
-  name?: string | null;
+  route?: string | null;
   details?: unknown;
 }): boolean {
   if (!salesman) return false;
@@ -85,18 +85,105 @@ export function isDirectRouteSalesman(salesman?: {
     typeof salesman.details === "object" && salesman.details !== null
       ? (salesman.details as Record<string, unknown>)
       : {};
-  if (
-    details.is_direct_route === "true" ||
-    details.is_direct_route === true ||
-    details.isDirectRoute === "true" ||
-    details.isDirectRoute === true ||
-    details.direct_route === "true" ||
-    details.direct_route === true
-  ) {
-    return true;
+  const route = String(salesman.route ?? details.route ?? "").trim();
+  return route === "Direct to Customers";
+}
+
+/**
+ * Ensure a Direct to Customers salesman has their own intermediary Cash and Online/Bank holding accounts.
+ */
+export async function ensureDirectRouteAccounts(
+  t: Tx,
+  org: string,
+  salesmanId: string,
+  salesmanName: string,
+) {
+  const detailsPayload = JSON.stringify({
+    salesmanId,
+    isDirectRouteAccount: true,
+  });
+
+  let [cashAccount] = await rows<{
+    id: string;
+    name: string;
+    type: string;
+    holder: string;
+    active: boolean;
+  }>(
+    t,
+    sql`select id, name, type, holder, active from money_accounts
+        where org=${org} and type='cash'
+          and details->>'salesmanId' = ${salesmanId}
+          and coalesce(details->>'isDirectRouteAccount', '') = 'true'
+        limit 1`,
+  );
+  const expectedCashName = `Direct to Customers Cash (${salesmanName})`;
+  if (cashAccount) {
+    if (!cashAccount.active || cashAccount.name !== expectedCashName || cashAccount.holder !== salesmanName) {
+      await t.execute(
+        sql`update money_accounts set active=true, name=${expectedCashName}, holder=${salesmanName} where id=${cashAccount.id} and org=${org}`,
+      );
+      cashAccount.active = true;
+      cashAccount.name = expectedCashName;
+      cashAccount.holder = salesmanName;
+    }
+  } else {
+    const [created] = await rows<{
+      id: string;
+      name: string;
+      type: string;
+      holder: string;
+      active: boolean;
+    }>(
+      t,
+      sql`insert into money_accounts(org, name, type, holder, active, details)
+          values(${org}, ${expectedCashName}, 'cash', ${salesmanName}, true, ${detailsPayload}::jsonb)
+          returning id, name, type, holder, active`,
+    );
+    cashAccount = created;
   }
-  const sName = String(salesman.name ?? "").toLowerCase();
-  return sName.includes("mubashir") || sName.includes("mudashir");
+
+  let [bankAccount] = await rows<{
+    id: string;
+    name: string;
+    type: string;
+    holder: string;
+    active: boolean;
+  }>(
+    t,
+    sql`select id, name, type, holder, active from money_accounts
+        where org=${org} and type='bank'
+          and details->>'salesmanId' = ${salesmanId}
+          and coalesce(details->>'isDirectRouteAccount', '') = 'true'
+        limit 1`,
+  );
+  const expectedBankName = `Direct to Customers Online (${salesmanName})`;
+  if (bankAccount) {
+    if (!bankAccount.active || bankAccount.name !== expectedBankName || bankAccount.holder !== salesmanName) {
+      await t.execute(
+        sql`update money_accounts set active=true, name=${expectedBankName}, holder=${salesmanName} where id=${bankAccount.id} and org=${org}`,
+      );
+      bankAccount.active = true;
+      bankAccount.name = expectedBankName;
+      bankAccount.holder = salesmanName;
+    }
+  } else {
+    const [created] = await rows<{
+      id: string;
+      name: string;
+      type: string;
+      holder: string;
+      active: boolean;
+    }>(
+      t,
+      sql`insert into money_accounts(org, name, type, holder, active, details)
+          values(${org}, ${expectedBankName}, 'bank', ${salesmanName}, true, ${detailsPayload}::jsonb)
+          returning id, name, type, holder, active`,
+    );
+    bankAccount = created;
+  }
+
+  return { cashAccount, bankAccount };
 }
 export async function balance(
   t: Tx | typeof db,
@@ -488,78 +575,56 @@ async function receive(
     );
     if (cRow) customerName = cRow.customer_name;
   }
-  const isDirect = isDirectRouteSalesman(salesman as { name?: string | null; details?: unknown });
+  const isDirect = isDirectRouteSalesman(salesman as { route?: string | null; details?: unknown });
   let targetAccountId = p.accountId;
 
-  if (isDirect && p.method === "cash") {
-    let [mudhasirCash] = await rows<{ id: string; name: string; type: string; holder: string; active: boolean }>(
+  if (isDirect) {
+    const { cashAccount, bankAccount } = await ensureDirectRouteAccounts(
       t,
-      sql`select id, name, type, holder, active from money_accounts where org=${a.org} and type='cash' and (name ilike '%mudhasir%' or name ilike '%mubashir%' or holder ilike '%mudhasir%' or holder ilike '%mubashir%') limit 1`,
+      a.org,
+      p.salesmanId,
+      String(salesman.name ?? "Direct to Customers"),
     );
-    if (mudhasirCash && !mudhasirCash.active) {
-      await t.execute(
-        sql`update money_accounts set active=true where id=${mudhasirCash.id} and org=${a.org}`,
-      );
-      mudhasirCash.active = true;
-    }
-    if (!mudhasirCash) {
-      const [created] = await rows<{ id: string; name: string; type: string; holder: string; active: boolean }>(
-        t,
-        sql`insert into money_accounts(org,name,type,holder,active) values(${a.org},'Mudhasir cash account','cash','Mudhasir',true) returning id, name, type, holder, active`,
-      );
-      mudhasirCash = created;
-    }
-    if (mudhasirCash) {
-      targetAccountId = mudhasirCash.id;
-    }
-  } else if (isDirect && p.method === "online") {
-    let [mudhasirBank] = await rows<{ id: string; name: string; type: string; holder: string; active: boolean }>(
-      t,
-      sql`select id, name, type, holder, active from money_accounts where org=${a.org} and type='bank' and (name ilike '%mudhasir%' or name ilike '%mubashir%' or holder ilike '%mudhasir%' or holder ilike '%mubashir%') limit 1`,
-    );
-    if (mudhasirBank && !mudhasirBank.active) {
-      await t.execute(
-        sql`update money_accounts set active=true where id=${mudhasirBank.id} and org=${a.org}`,
-      );
-      mudhasirBank.active = true;
-    }
-    if (!mudhasirBank) {
-      const [created] = await rows<{ id: string; name: string; type: string; holder: string; active: boolean }>(
-        t,
-        sql`insert into money_accounts(org,name,type,holder,active) values(${a.org},'Mudhasir online account','bank','Mudhasir',true) returning id, name, type, holder, active`,
-      );
-      mudhasirBank = created;
-    }
-    if (mudhasirBank) {
-      targetAccountId = mudhasirBank.id;
-    }
-  } else if (!isDirect && p.method === "cash") {
+    targetAccountId = p.method === "cash" ? cashAccount.id : bankAccount.id;
+  } else if (p.method === "cash") {
+    const accDetails =
+      typeof (providedAcc as unknown as { details?: unknown }).details === "object" &&
+      (providedAcc as unknown as { details?: unknown }).details !== null
+        ? ((providedAcc as unknown as { details: Record<string, unknown> }).details)
+        : {};
     const isInvalidForRetail =
       !providedAcc.active ||
-      providedAcc.name.toLowerCase().includes("mudhasir") ||
-      providedAcc.name.toLowerCase().includes("mubashir") ||
-      providedAcc.holder.toLowerCase().includes("mudhasir") ||
-      providedAcc.holder.toLowerCase().includes("mubashir");
+      accDetails.isDirectRouteAccount === true ||
+      accDetails.isDirectRouteAccount === "true";
     if (isInvalidForRetail) {
       const [mgrCash] = await rows<{ id: string; name: string; type: string; holder: string }>(
         t,
-        sql`select id, name, type, holder from money_accounts where org=${a.org} and active=true and type='cash' and (name ilike '%demo manager cash%' or (name not ilike '%mudhasir%' and name not ilike '%mubashir%')) order by case when name ilike '%demo manager cash%' then 0 else 1 end limit 1`,
+        sql`select id, name, type, holder from money_accounts
+            where org=${a.org} and active=true and type='cash'
+              and coalesce(details->>'isDirectRouteAccount', '') != 'true'
+            order by case when name ilike '%demo manager cash%' then 0 else 1 end limit 1`,
       );
       if (mgrCash) {
         targetAccountId = mgrCash.id;
       }
     }
-  } else if (!isDirect && p.method === "online") {
+  } else if (p.method === "online") {
+    const accDetails =
+      typeof (providedAcc as unknown as { details?: unknown }).details === "object" &&
+      (providedAcc as unknown as { details?: unknown }).details !== null
+        ? ((providedAcc as unknown as { details: Record<string, unknown> }).details)
+        : {};
     const isInvalidForRetail =
       !providedAcc.active ||
-      providedAcc.name.toLowerCase().includes("mudhasir") ||
-      providedAcc.name.toLowerCase().includes("mubashir") ||
-      providedAcc.holder.toLowerCase().includes("mudhasir") ||
-      providedAcc.holder.toLowerCase().includes("mubashir");
+      accDetails.isDirectRouteAccount === true ||
+      accDetails.isDirectRouteAccount === "true";
     if (isInvalidForRetail) {
       const [mgrBank] = await rows<{ id: string; name: string; type: string; holder: string }>(
         t,
-        sql`select id, name, type, holder from money_accounts where org=${a.org} and active=true and type='bank' and (name ilike '%demo receiving bank%' or (name not ilike '%mudhasir%' and name not ilike '%mubashir%')) order by case when name ilike '%demo receiving bank%' then 0 else 1 end limit 1`,
+        sql`select id, name, type, holder from money_accounts
+            where org=${a.org} and active=true and type='bank'
+              and coalesce(details->>'isDirectRouteAccount', '') != 'true'
+            order by case when name ilike '%demo receiving bank%' then 0 else 1 end limit 1`,
       );
       if (mgrBank) {
         targetAccountId = mgrBank.id;
@@ -1817,7 +1882,7 @@ async function execute<K extends CommandName>(
       const c = p as Inputs["close"];
       const cashAccounts = await rows<{ id: string }>(
         t,
-        sql`select id from money_accounts where org=${a.org} and type='cash' and active=true and (name not ilike '%mudhasir%' and name not ilike '%mubashir%')`,
+        sql`select id from money_accounts where org=${a.org} and type='cash' and active=true and coalesce(details->>'isDirectRouteAccount', '') != 'true'`,
       );
       // Validate that all active cash accounts are counted
       ensure(
@@ -2151,31 +2216,39 @@ async function execute<K extends CommandName>(
       let resolvedSourceId = c.sourceAccountId;
       if (isOnline) {
         if (!resolvedSourceId) {
-          const [mudhasirBank] = await rows<{ id: string; name: string }>(
+          const [routeBank] = await rows<{ id: string; name: string }>(
             t,
-            sql`select id, name from money_accounts where org=${a.org} and active=true and type='bank' and (name ilike '%mudhasir%' or name ilike '%mubashir%' or holder ilike '%mudhasir%' or holder ilike '%mubashir%') limit 1`,
+            sql`select id, name from money_accounts
+                where org=${a.org} and active=true and type='bank'
+                  and details->>'salesmanId' = ${salesmanId}
+                  and coalesce(details->>'isDirectRouteAccount', '') = 'true'
+                limit 1`,
           );
-          if (mudhasirBank) resolvedSourceId = mudhasirBank.id;
+          if (routeBank) resolvedSourceId = routeBank.id;
         }
         ensure(resolvedSourceId, "Source bank account is required for online handover");
         const srcAcc = await account(t, a, resolvedSourceId, "bank");
         sourceAccName = srcAcc.name;
         creditAccount = cash(resolvedSourceId);
       } else {
-        const isDirect = isDirectRouteSalesman(salesman as { name?: string | null; details?: unknown });
+        const isDirect = isDirectRouteSalesman(salesman as { route?: string | null; details?: unknown });
         if (isDirect) {
           if (!resolvedSourceId) {
-            const [mudhasirCash] = await rows<{ id: string; name: string }>(
+            const [routeCash] = await rows<{ id: string; name: string }>(
               t,
-              sql`select id, name from money_accounts where org=${a.org} and active=true and type='cash' and (name ilike '%mudhasir%' or name ilike '%mubashir%' or holder ilike '%mudhasir%' or holder ilike '%mubashir%') limit 1`,
+              sql`select id, name from money_accounts
+                  where org=${a.org} and active=true and type='cash'
+                    and details->>'salesmanId' = ${salesmanId}
+                    and coalesce(details->>'isDirectRouteAccount', '') = 'true'
+                  limit 1`,
             );
-            if (mudhasirCash) {
+            if (routeCash) {
               const [cashBal] = await rows<{ bal: string }>(
                 t,
-                sql`select coalesce(sum(debit - credit), 0)::text as bal from journal where org=${a.org} and account=${'money:' + mudhasirCash.id}`,
+                sql`select coalesce(sum(debit - credit), 0)::text as bal from journal where org=${a.org} and account=${'money:' + routeCash.id}`,
               );
               if (D(cashBal?.bal ?? "0").gt(0)) {
-                resolvedSourceId = mudhasirCash.id;
+                resolvedSourceId = routeCash.id;
               }
             }
           }
@@ -2186,7 +2259,7 @@ async function execute<K extends CommandName>(
             );
             ensure(
               D(cashBal?.bal ?? "0").gte(D(c.acceptedAmount)),
-              `Accepted amount (₹${money(c.acceptedAmount)}) exceeds the available balance in Mudhasir's cash account (₹${money(cashBal?.bal ?? "0")}). Please enter at most ₹${money(cashBal?.bal ?? "0")}.`,
+              `Accepted amount (₹${money(c.acceptedAmount)}) exceeds the available balance in ${String(salesman.name ?? "Direct to Customers")}'s cash account (₹${money(cashBal?.bal ?? "0")}). Please enter at most ₹${money(cashBal?.bal ?? "0")}.`,
             );
             const srcAcc = await account(t, a, resolvedSourceId, "cash");
             sourceAccName = srcAcc.name;
