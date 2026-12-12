@@ -37,11 +37,11 @@ The system is configured as a high-performance TypeScript monorepo orchestrated 
 ## 3. Repository & Workspace Layout
 
 ```
-codex/
+annapurna/
 ├── apps/
 │   ├── api/                     # Bun + Hono REST API server (/api/v1)
 │   │   └── src/
-│   │       ├── app.ts           # Hono routing, middleware, route handlers, error handling
+│   │       ├── app.ts           # Hono routing, middleware, report queries, endpoints
 │   │       ├── auth.ts          # Better Auth configuration, session validation, password hashing
 │   │       ├── engine.ts        # Financial posting engine, transaction management, advisory locks
 │   │       ├── money.ts         # Decimal arithmetic, rate calculation, discount computation
@@ -49,24 +49,46 @@ codex/
 │   │       └── index.ts         # Server entry point (binds loopback 127.0.0.1 by default)
 │   └── web/                     # React + Vite frontend application
 │       └── src/
-│           ├── main.tsx         # Main UI shell, workflows, registers, khata views, modals
+│           ├── main.tsx         # Main UI shell, navigation, workflows, Rojmel/Day Close, Settings
+│           ├── api.ts           # Typed API client wrapper
 │           ├── chart.tsx        # ECharts lazy wrapper for performance-friendly rendering
 │           ├── style.css        # Tailwind & custom CSS variables, responsive design
-│           └── vite-env.d.ts    # Vite TypeScript environment declarations
+│           ├── vite-env.d.ts    # Vite TypeScript environment declarations
+│           ├── pages/
+│           │   ├── RetailCigSalesPage.tsx    # In Office billing, receipts, khata & drafts
+│           │   ├── DirectCigSalesPage.tsx    # Direct to Customers, ITC customers, loading sheet, handovers
+│           │   ├── OthersPage.tsx            # Foods, Sony, Employee receipts, Expenses, Transfers
+│           │   ├── ReportsPage.tsx           # Day Book, Online Recheck, All Transactions, Stock & Closes
+│           │   ├── DocumentDetail.tsx        # Document inspector, ESC/POS print, WhatsApp share
+│           │   └── MasterRecordsManager.tsx  # Products, Confectionery, Salesmen, Employees, Foods, Accounts
+│           ├── components/
+│           │   ├── Documents.tsx                     # Attachments & SignaturePad
+│           │   ├── DraftReviewModal.tsx              # Server draft review & restore modal
+│           │   ├── NoteDenominationCounter.tsx       # Physical cash note counter (₹500–₹10)
+│           │   ├── ProductScanDisambiguationModal.tsx# Multi-match barcode scan selector
+│           │   ├── RojmelSettlementSheet.tsx         # End-of-day Rojmel reconciliation sheet
+│           │   ├── selectors.tsx                     # Searchable Customer/Product/Confectionery/Barcode inputs
+│           │   └── ui.tsx                            # Shared Table, Button, Field, Metric, ActorBadge, DocLink
+│           └── utils/
+│               ├── barcodeScanner.ts # Global & input barcode matching (EAN / product code)
+│               ├── helpers.ts        # Decimal.js formatting, date helpers, route/type resolvers
+│               ├── localBillDraft.ts # LocalStorage 15-min TTL bill item drafts
+│               ├── packPcs.ts        # Product pack-to-pieces conversion cache & API sync
+│               └── thermalPrinter.ts # 58mm (32-col) ESC/POS generator (Web Bluetooth & Web Serial)
 ├── packages/
 │   ├── contracts/               # Shared Zod schemas & types
 │   │   └── src/
-│   │       ├── index.ts         # API schemas, command payload contracts, domain models
+│   │       ├── index.ts         # API schemas, command payload contracts, cleanIndianPhone, domain models
 │   │       └── csv.ts           # CSV export sanitization & formula injection defense
 │   └── db/                      # Database package (server-only)
-│       ├── migrations/          # Reviewed additive SQL migrations (0000 - 0005)
+│       ├── migrations/          # Reviewed additive SQL migrations (0000 - 0022)
 │       └── src/
 │           ├── index.ts         # Drizzle client, pool configuration
 │           ├── migrate.ts       # Migration execution script
 │           └── schema.ts        # Drizzle schema definitions (tables, relations, types)
 ├── docs/                        # Architectural specifications and guides
-│   ├── ACCEPTANCE.md            # 55-case acceptance test criteria and evidence checklist
-│   ├── API.md                   # Complete API endpoint and command catalog
+│   ├── ACCEPTANCE.md            # Acceptance test criteria and evidence checklist
+│   ├── API.md                   # API endpoint and command catalog
 │   ├── BACKUP_RESTORE.md        # Backup scripts, disaster recovery drills, retention
 │   ├── DATA_MODEL.md            # Table relationships, posting maps, journal triggers
 │   ├── DEPLOYMENT.md            # VPS deployment guide, Caddy setup, systemd services
@@ -80,14 +102,20 @@ codex/
 │   └── compose.yaml             # Production Docker Compose orchestration
 ├── scripts/                     # Operational and maintenance scripts
 │   ├── backup.ts                # PostgreSQL native pg_dump backup script with SHA-256
-│   ├── restore-drill.ts         # Automated non-destructive restore drill into test DB
+│   ├── demo-evidence.ts         # Demo verification evidence helper
+│   ├── import-master-records.ts # Master data importer
+│   ├── measure-existing.ts      # Existing DB measurement helper
 │   ├── performance.ts           # 10,000-bill and 100,000-line load test suite
+│   ├── profile-dashboard.ts     # Dashboard query profiler
 │   ├── provision-owner.ts       # CLI tool to provision initial owner account
-│   └── runtime-permissions.ts   # Database privilege hardening script
+│   ├── provision-team.ts        # CLI tool to provision team/salesman accounts
+│   ├── restore-drill.ts         # Automated non-destructive restore drill into test DB
+│   ├── runtime-permissions.ts   # Database privilege hardening script
+│   └── sync-exact-masters.ts    # Insert-only master product/configuration sync
 ├── tests/                       # Automated test suites
 │   ├── unit.test.ts             # Pure business logic and decimal calculation tests
 │   ├── integration.test.ts      # Multi-step transactional PostgreSQL API tests
-│   └── e2e/                     # Playwright end-to-end browser user journeys
+│   └── browser/                 # Playwright end-to-end browser user journeys
 ├── AGENTS.md                    # Coding agent constraints and required conventions
 ├── ASSUMPTIONS.md               # Explicit assumptions, policy boundaries, and decisions
 ├── CODEX_APP_CONTEXT.md         # Full formal business and technical system specification
@@ -122,84 +150,67 @@ codex/
 ## 5. Detailed Feature & Functional Guide
 
 ### 5.1 Dashboard (Home)
-- **Status Banners**: Real-time business date, timezone (`Asia/Kolkata`), operational state (`DAY OPEN` vs `DAY CLOSED`), and operational mode (`DEMO` vs `LIVE`).
+- **Status Banners & Unclosed Period Detection**: Real-time business date, timezone (`Asia/Kolkata`), operational state (`DAY OPEN` vs `DAY CLOSED`), operational mode (`DEMO` vs `LIVE`), and an automatic unclosed-period alert (`GET /api/v1/reports/unclosed_check`) when prior dates remain open.
 - **Financial Cards**:
-  * **Today's Net Sales**: Total billed merchandise minus linked line returns for the current date.
-  * **Cash Collected**: Total cash physically taken into custody today.
-  * **Digital / Bank Collections**: Verified online receipts credited today.
-  * **Total Salesmen Outstanding**: Total aggregate debit balance across all salesmen khatas.
-- **Cash Custody Overview**: Live balances of physical cash drawers and owner-held cash pockets.
-- **Pending Online Queue**: Quick-action banner indicating pending online payment claims awaiting statement verification.
+  * **Today's Net Sales / Collections**: Real-time cash collections, online/bank collections, total inflows, expenses & loans, and returns.
+  * **Total Salesmen Outstanding**: Aggregate debit balance across all salesmen khatas, plus total advance/credit balances.
+- **Cash Custody Overview**: Live balances of physical cash drawers (`opening`, `inflows`, `outflows`, `expected`) and bank accounts.
+- **Pending Queues**: Quick-action visibility into pending online payment claims awaiting statement verification and pending salesman cash handovers.
+- **Rojmel Settlement & Note Denomination Counter**: End-of-day reconciliation sheet (`RojmelSettlementSheet.tsx`) with a physical cash note counter (`NoteDenominationCounter.tsx` for ₹500, ₹200, ₹100, ₹50, ₹20, ₹10 notes) comparing physical cash against book cash.
 
-### 5.2 Retail / Billing & Salesman Khata
+### 5.2 In Office (`RetailCigSalesPage.tsx`)
+- **Salesman Ledger & Summary**: Displays retail cigarette salesmen (`GET /api/v1/retail-cig/summary`), real-time outstanding balances, credit limit alerts, and quick actions.
 - **New Bill Entry**:
-  * Salesman selector with real-time outstanding balance and credit limit alerts.
-  * Multi-item line entry: Product, Quantity, Selling Unit (pieces, boxes, kg, cartons), Conversion Factor to Base Unit, Base Unit Rate, Line Rate/Basis Overrides.
-  * **Line Discounts**: Whole-line fixed amount (₹) or percentage discount (up to 8 decimal places, capped at 100%).
-  * **Quote Review Hash (`expectedQuoteHash`)**: The client requests a non-posting preview (`POST /api/v1/preview/bill`), which returns computed net amounts and a cryptographic hash. The actual posting requires this hash; if underlying prices or configurations changed, the transaction aborts with `STALE_REVIEW`.
-  * **Server Drafts**: Supports saving in-progress bills to the database (`POST /api/v1/drafts`), version-controlled to avoid overwrite conflicts across tabs.
-  * **Accompanying Payments**: Option to record an initial cash receipt or declare an online receipt claim directly alongside the bill in an atomic transaction.
-- **Salesman Khata Book**:
-  * Full chronological running ledger for each salesman.
-  * Brought-forward (`B/F`) balance calculation for any chosen date range.
-  * Expandable document rows displaying exact line items, unit rates, payment legs, and references.
-  * Thermal and A4 printable statements with formal header, brought-forward summary, and closing balance.
-- **Linked Goods Returns**:
-  * Returns reference original bill lines, snapping to historical prices and units.
-  * Built-in validations prevent returning more than the original quantity minus prior returns.
-  * Returns credit the salesman's trade account and reduce outstanding dues; they do not disburse cash.
-- **Cash & Bank Refunds**:
-  * Cash/bank refunds can only be paid out against verified unallocated credit balances.
+  * Multi-item line entry supporting both **Cigarette Products** (with selling unit, conversion factor, base unit rate, `itcMultiple`, `isFocusBrand`) and **Confectionery / Manual Line Items** (custom item name & rate).
+  * **Barcode Scanning & Pack/Pcs Helper**: Global or input-focused barcode scanning (`barcodeScanner.ts`) with multi-match disambiguation (`ProductScanDisambiguationModal.tsx`), plus pack-to-pieces conversion (`product_pack_pcs`).
+  * **Line & Bill Discounts**: Fixed amount (₹) or percentage discount (up to 8 decimal places, capped at 100%).
+  * **Quote Review Hash (`expectedQuoteHash`)**: Non-posting preview (`POST /api/v1/preview/bill`) returns computed net amounts and a SHA-256 hash; posting aborts with `STALE_REVIEW` if prices changed.
+  * **Local & Server Drafts**: Auto-saves in-progress bill items to `localStorage` (15-minute TTL via `localBillDraft.ts`) and supports version-controlled server drafts (`POST /api/v1/drafts`, restored via `DraftReviewModal.tsx`).
+  * **Accompanying Payments**: Option to record cash receipts or online receipt claims atomically alongside the bill.
+- **Receive Money & Register**: Direct cash, online, or multi-leg split receipts (`receipt`, `receiptBatch`) with FIFO allocation, plus a searchable document register and salesman khata statement.
 
-### 5.3 Receive Money & Online Claims
-- **Direct Receipt Entry**:
-  * Instant collection recording from any salesman without creating a new bill.
-  * Supports physical cash or digital methods (UPI, NEFT, RTGS, IMPS, Cheque).
-  * **Split Payments**: Collect a single payment across multiple legs (e.g., partial cash + partial online transfer) in a single atomic transaction.
-  * **Oldest-First (FIFO) Allocation**: Payments automatically settle outstanding bills in order of age. Any excess payment remains an advance on the salesman's khata.
-- **Online Verification Lifecycle**:
-  1. *Pending Claim*: Payment claimed by salesman or cashier enters the verification queue with reference ID, claimed bank, and screenshot attachment.
-  2. *Verification*: Manager/Owner compares claim against actual bank statements, enters the bank transaction reference, and confirms.
-  3. *Financial Posting*: Once confirmed, the document is officially posted as a verified receipt, credits the salesman khata, and settles dues. If fraudulent or uncredited, the claim is rejected with a documented reason.
+### 5.3 Direct to Customers & Salesman Portal (`DirectCigSalesPage.tsx`)
+- **Direct Route Operations**: Dedicated workspace for salesmen with `route = "Direct to Customers"` (e.g., Mubashir), automatically provisioning per-salesman intermediary Cash and Online holding accounts (`ensureDirectRouteAccounts`).
+- **ITC Customer Ledger & Beats**: Manages route customers (`itc_customers`) with `beatCode`, `beatName`, `customerId`, and `isGst` flags, supporting customer-level billing, dues tracking, and customer statements (`GET /api/v1/direct-cig/statement/:customerId`).
+- **New Bill, Receive Money, Register & Saved Drafts**: Full billing (with barcode scan, confectionery/manual items, local & server drafts), customer-attributed receipts, and register views.
+- **Loading Sheet**: Date-range product dispatch summary aggregating quantities across selected bills (with bill search, manual selection, reversed-bill toggle, copy, and print).
+- **Cash Handover Lifecycle**:
+  * Salesman initiates a cash handover (`initiateCashHandover`).
+  * Manager/Owner confirms full or partial accepted amount (`confirmCashHandover`), rejects (`rejectCashHandover`), or directly records cash received from a salesman (`receiveSalesmanCash`).
+- **Salesman Portal**: Users with `role === "salesman"` are automatically locked into the `Direct to Customers` view scoped to their assigned `salesmanId`.
 
-### 5.4 Cash & Bank Operations
-- **Account Custody**: Separates physical cash drawers (custody of cashier) from owner-held cash and bank accounts.
-- **Internal Transfers**: Transferring funds between cash drawers or between bank accounts without revenue/expense distortion.
-- **Cash Deposits in Transit**:
-  * Step 1: Handing cash to a runner/bank agent moves money from Cash to `transit:<deposit_id>`.
-  * Step 2 (`resolveDeposit`): When the bank credits the deposit, the transit account is cleared and the bank account is debited. If part of the cash is returned physically, it is returned to drawer cash.
-- **Unidentified Bank Credits**:
-  * Unknown credits appearing on bank statements are posted to a `holding` account.
-  * Subsequently identified via `POST /api/v1/commands/identify` and assigned to one or more salesmen's khata accounts.
+### 5.4 Document Detail, Thermal Printing & WhatsApp Sharing (`DocumentDetail.tsx`)
+- **Document Inspector**: Displays full bill lines, payment legs, journal debits/credits, actor badge, reversal status, and linked return/reversal actions.
+- **Attachments & Digital Signatures**: Multipart upload (up to 10 MB; `image/jpeg`, `image/png`, `application/pdf` with magic-number validation) and an interactive `SignaturePad`.
+- **58mm ESC/POS Thermal Printing (`thermalPrinter.ts`)**: Generates 32-column ESC/POS receipts and bills, printing directly over **Web Bluetooth** or **Web Serial (USB)**.
+- **WhatsApp Share & Public Document Links**: `WhatsAppShareModal` normalizes Indian mobile numbers (`cleanIndianPhone` to `91XXXXXXXXXX`) and shares tokenized read-only public bill/receipt links (`GET /api/v1/public/documents/:id` rendered by `PublicDocumentView`).
 
-### 5.5 Other Money (Non-Trading Transactions)
-- **Categorized Business Expenses**: Multi-leg expense payments (e.g., freight, tea/snacks, electricity, rent) with split payment accounts.
-- **Staff Advances & Salaries**:
-  * Disbursing salary advances tracked in dedicated receivable accounts (`staff:<advance_id>`).
-  * Monthly salary posting with automatic advance setoff: Gross Salary is debited to Expense, Advance is credited to clear the receivable, and only the Net Amount is paid in cash/bank.
-- **Loans Given & Borrowings**:
-  * Business loans extended to third parties or borrowed from outside entities.
-  * Distinct principal tracking and repayments (preventing loan recovery from being counted as trading revenue).
-- **Owner Equity & Capital**:
-  * Owner capital injections credited to owner equity/payable accounts.
-  * Owner drawings recorded as equity withdrawals (differentiated from business expenses).
+### 5.5 Non-Trading & Multi-Stream Operations (`OthersPage.tsx`)
+- **Foods Collection (`foodsReceipt`)**: Records collections from Foods salesmen (`foods_salesmen`) with split cash/bank amounts and optional bill number / food items notes.
+- **Sony Collection (`sonyReceipt`)**: Records area-wise Sony collections with split cash/bank amounts.
+- **Employee / Staff Receipts & Salaries**: Records staff receipts (`employeeReceipt`), disbursements of staff salary advances (`loan` with `direction: "staff"`), and monthly salary postings (`salary`) with automatic advance setoff.
+- **Operating Expenses (`expense`)**: Multi-leg expense payments across multiple cash/bank accounts.
+- **Cash & Bank Transfers, Deposits & Loans**:
+  * Internal transfers (`transfer`) between cash drawers or bank accounts.
+  * Cash deposits in transit (`deposit` -> `transit:<deposit_id>` -> `resolveDeposit`).
+  * Loans given/borrowed (`loan`, `repay`), owner capital contributions/drawings (`owner`), and unidentified bank credits (`unidentified` -> `identify`).
 
-### 5.6 Daily Closing, Differences & Audit
-- **Daily Close Workflow**:
-  * End-of-day reconciliation modal/screen.
-  * Physical cash count entered per cash account.
-  * Book cash automatically computed from opening balance + debit/credits.
-  * Discrepancies recorded as `difference` with mandatory explanation.
-  * Day date marked closed; subsequent postings on that date are blocked.
-- **Reopening a Closed Day**:
-  * Allowed only for Owners with a documented operational reason.
-  * Marks subsequent daily closes and bank reconciliations as `stale`.
-- **Sanitized CSV & Formatted Exports**:
-  * Direct browser export of displayed table data.
-  * Formula injection defense: automatically neutralizes cells starting with `=`, `+`, `-`, `@`, `\t`, or `\r` to prevent CSV injection in spreadsheet software.
-- **Document Attachments**:
-  * Multipart upload of receipts, bank slips, and vouchers (up to 10 MB).
-  * Enforces MIME type checks (`image/jpeg`, `image/png`, `application/pdf`) and verifies file magic numbers.
+### 5.6 Reports, Day Book, Online Verification & ITC Export (`ReportsPage.tsx`)
+- **Daily Day Book (Ledger)**: Comprehensive daily cash/bank movement and drawer reconciliation (`GET /api/v1/reports/day_ledger`).
+- **Online Verification (Recheck)**: Tracks all online receipts across Salesman Route, Direct Cigarette, Direct Bank Credit, Foods, and Sony streams (`online_verification` report + `online_rechecks` table), with batch bank-statement recheck (`POST /api/v1/online-transactions/batch-recheck`).
+- **All Transactions Register**: Server-filtered, paginated ledger (`transactions` report) supporting search by doc number, date, type, category/subtext, amount, status (`Settled`, `Part-paid`, `Unpaid`, `Returned`, `Reversed`), note, and actor initial.
+- **Stock Verification (Loading Sheet)**: Vehicle loading & dispatch verification report (`StockVerificationReport`).
+- **Daily Closes & Differences**: Historical cash counts, expected vs. counted cash, variances, and stale status (`closes` report).
+- **Additional API Reports & Exports**: `outstanding`, `products`, `collections`, `expenses`, `loans`, `deposits`, `reconciliation`, `claims`, `ageing`, and `manager_cash`, plus Account Book Explorer (`/api/v1/books/:id`), ITC Export (`ItcExportPage` / `/api/v1/export/itc`), and sanitized CSV exports with audit logging (`/api/v1/report-export-audit`) and formula-injection protection (`csvCell`).
+
+### 5.7 Daily Closing, Reopening & Audit
+- **Daily Close Workflow (`close`)**: Posting is restricted to the open business date. Closing records physical cash counts per cash account, computes variances explicitly as `difference` (never swept into expenses), and locks the date.
+- **Reopening a Closed Day (`reopen`)**: Owner-only with mandatory reason; marks subsequent closes and bank reconciliations `stale`.
+- **Exception Resolution (`resolveCloseException`)**: Resolves close discrepancies via `recount_confirmed` or `linked_correction`.
+
+### 5.8 Settings & Master Records (`MasterRecordsManager.tsx`)
+- **Master Tabs**: Cigarette Products (rates, effective dates, `itcMultiple`, `isFocusBrand`, `barcode`, `packPcs`), Confectionery Items, Salesmen (`route`, `beatCode`, `beatName`, `itcId`, `phone`, `creditLimit`), Employees, Foods Salesmen, ITC Customers, and Money Accounts.
+- **Team & Business Governance**: Member role/capability management, password resets (`/api/v1/members/:id/reset-password`), business metadata updates, Live Mode approval (`/api/v1/business/approve-live`), and full data portability export (`/api/v1/portability-export`).
 
 ---
 
@@ -210,7 +221,7 @@ The ledger maintains internal stable dimensions for all financial transactions:
 ```
 journal.account = 
   ├── trade:<salesman_uuid>        # Salesman debtor khata
-  ├── money:<account_uuid>         # Cash drawers, owner cash, bank accounts
+  ├── money:<account_uuid>         # Cash drawers, owner cash, bank accounts, direct-route accounts
   ├── loan:<loan_uuid>             # Loans given (receivable)
   ├── borrowed:<loan_uuid>         # Loans taken (payable)
   ├── staff:<advance_uuid>         # Staff salary advances
@@ -223,9 +234,12 @@ journal.account =
 | Transaction Type | Debit (DR) | Credit (CR) | Notes |
 |---|---|---|---|
 | **Sales Bill** | `trade:<salesman>` | `control:sales` | Salesman owes the business for the merchandise |
-| **Cash / Bank Receipt** | `money:<account>` | `trade:<salesman>` | Reduces salesman outstanding balance |
+| **Cash / Bank Receipt** | `money:<account>` | `trade:<salesman>` | Reduces salesman outstanding balance (FIFO allocation) |
 | **Sales Return** | `control:returns` | `trade:<salesman>` | Linked to original bill line |
 | **Cash Refund** | `trade:<salesman>` | `money:<account>` | Disburses cash for excess return credit |
+| **Cash Handover Confirmed**| `money:<dest_account>` | `money:<source_account>` / `trade:<salesman>` | Moves direct-route cash to manager/bank custody |
+| **Foods / Sony Receipt** | `money:<cash/bank>` | `control:foods` / `control:sony` | Supports split cash & bank legs |
+| **Employee Receipt** | `money:<account>` | `control:employee_receipt` | Staff collection / recovery |
 | **Expense Payment** | `expense:<category>` | `money:<account>` | Supports multi-leg payment splits |
 | **Internal Transfer** | `money:<dest_account>` | `money:<source_account>` | Cash drawer to cash drawer or bank to bank |
 | **Deposit Handed Over**| `transit:<deposit>` | `money:<cash_account>` | Cash is out of drawer but not yet in bank |
@@ -245,16 +259,17 @@ journal.account =
 
 ## 7. Role-Based Access Control (RBAC) & Governance
 
-The platform defines three roles: **Owner**, **Manager**, and **Salesman**.
+The platform defines three roles: **Owner**, **Manager**, and **Salesman** (Sales Portal).
 
 | Operation / Feature | Owner | Manager | Salesman |
 |---|---|---|---|
-| View Dashboard & Operational Reads | Yes | Yes | Limited to self |
-| View Own Khata Statement | Yes | Yes | Yes (self-only) |
-| Post Standard Bills, Cash Receipts, Expenses | Yes | Yes (Open Date only) | No |
+| View Dashboard & Operational Reads | Yes | Yes | Locked to Direct Route Portal |
+| View Own Khata / Route Statement | Yes | Yes | Yes (assigned route/self) |
+| Post Standard Bills, Cash Receipts, Expenses | Yes | Yes (Open Date only) | Direct route bills/receipts & handovers |
 | Edit Bill Rates / Price Basis | Yes | Capability: `editBillPrices` | No |
 | Apply Custom Bill Line Discounts | Yes | Capability: `applyBillDiscounts` | No |
 | Verify / Reject Online Payment Claims | Yes | Yes (unless revoked) | No |
+| Confirm / Reject Cash Handovers | Yes | Yes | Initiate only |
 | Disburse Loans, Staff Advances, Refunds | Post | Frozen Request only | No |
 | Daily Day Close | Yes | Yes | No |
 | Reopen Closed Day | Yes | No | No |
