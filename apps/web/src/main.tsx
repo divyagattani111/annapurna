@@ -882,7 +882,7 @@ function App() {
                     activeTab={reportTab}
                     setActiveTab={setReportTab}
                     reportDate={reportDate}
-                    owner={owner}
+                    owner={isOwner}
                   />
                 ) : (
                   <SettingsPage
@@ -913,6 +913,7 @@ function App() {
                 masters={md}
                 dashboard={d ?? {}}
                 owner={owner}
+                isOwner={isOwner}
                 onClose={() => {
                   setAction(null);
                   setDraftRecord(null);
@@ -1077,6 +1078,8 @@ function Dashboard({
   const [closeDiffBusyId, setCloseDiffBusyId] = useState("");
   const [closeDiffError, setCloseDiffError] = useState("");
   const [closeDiffSuccess, setCloseDiffSuccess] = useState("");
+  const [closeDiffNeedsReopenEx, setCloseDiffNeedsReopenEx] = useState<Row | null>(null);
+  const [closeDiffNeedsReclose, setCloseDiffNeedsReclose] = useState(false);
 
   useEffect(() => {
     if (!closeSuccess) return;
@@ -1642,7 +1645,7 @@ function Dashboard({
               </div>
             )}
           </section>
-          {(arr(d.exceptions).length > 0 || closeDiffSuccess) && (
+          {(arr(d.exceptions).length > 0 || closeDiffSuccess || closeDiffNeedsReclose) && (
             <section
               className="panel"
               style={{
@@ -1676,13 +1679,88 @@ function Dashboard({
               </div>
 
               {closeDiffSuccess && (
-                <div className="notice success" role="status" style={{ marginBottom: 10 }}>
-                  {closeDiffSuccess}
+                <div className="notice success" role="status" style={{ marginBottom: 10, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                  <span>{closeDiffSuccess}</span>
+                  {closeDiffNeedsReclose && (
+                    <Button
+                      type="button"
+                      className="primary"
+                      style={{ padding: "5px 12px", fontSize: 12 }}
+                      onClick={() => {
+                        setCloseDiffNeedsReclose(false);
+                        setIsClosingOpen(true);
+                      }}
+                    >
+                      Step 2: Re-close Today
+                    </Button>
+                  )}
                 </div>
               )}
               {closeDiffError && (
                 <div className="error" role="alert" style={{ marginBottom: 10 }}>
-                  {closeDiffError}
+                  <div>{closeDiffError}</div>
+                  {closeDiffNeedsReopenEx && isOwner && (
+                    <div style={{ marginTop: 10, padding: "10px 12px", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 8, color: "#78350f" }}>
+                      <div style={{ fontSize: 12.5, marginBottom: 8 }}>
+                        <strong>Today ({dateLabel(str(d.date))}) is already closed.</strong>{" "}
+                        Step 1: Click <strong>Reopen Today &amp; Settle</strong> to reopen today and post this adjustment. Step 2: Click <strong>Re-close Today</strong> to confirm today&apos;s cash count again.
+                      </div>
+                      <Button
+                        type="button"
+                        className="primary"
+                        style={{ background: "#b45309", borderColor: "#92400e", padding: "5px 12px", fontSize: 12 }}
+                        disabled={closeDiffBusyId === str(closeDiffNeedsReopenEx.id)}
+                        onClick={async () => {
+                          const ex = closeDiffNeedsReopenEx;
+                          const exId = str(ex.id);
+                          const reqId = str(ex.request_id);
+                          const diffStr = str(ex.difference);
+                          setCloseDiffBusyId(exId);
+                          setCloseDiffError("");
+                          try {
+                            await api(
+                              "commands/reopen",
+                              commandResult,
+                              { date: str(d.date), reason: "Settle cash close difference" },
+                              "POST",
+                              crypto.randomUUID(),
+                            );
+                            if (reqId) {
+                              await api(
+                                `requests/${reqId}/approve`,
+                                rowSchema,
+                                {},
+                                "POST",
+                                `approve-close-${reqId}`,
+                              );
+                            } else {
+                              await api(
+                                "commands/settleCloseDifference",
+                                rowSchema,
+                                { closeId: exId, note: str(ex.reason) },
+                                "POST",
+                                `settle-close-${exId}`,
+                              );
+                            }
+                            await qc.invalidateQueries();
+                            setCloseDiffNeedsReopenEx(null);
+                            setCloseDiffNeedsReclose(true);
+                            setCloseDiffSuccess(
+                              `Reopened today and settled ${rupees(diffStr)} (${str(ex.account)} · ${dateLabel(ex.date)}). Now click "Step 2: Re-close Today" to close today's cash book.`,
+                            );
+                          } catch (reopenErr) {
+                            setCloseDiffError("Reopen & settle failed: " + (reopenErr as Error).message);
+                          } finally {
+                            setCloseDiffBusyId("");
+                          }
+                        }}
+                      >
+                        {closeDiffBusyId === str(closeDiffNeedsReopenEx.id)
+                          ? "Reopening & Settling…"
+                          : "Step 1: Reopen Today & Settle"}
+                      </Button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1786,6 +1864,8 @@ function Dashboard({
                                 setCloseDiffBusyId(exId);
                                 setCloseDiffError("");
                                 setCloseDiffSuccess("");
+                                setCloseDiffNeedsReopenEx(null);
+                                setCloseDiffNeedsReclose(false);
                                 try {
                                   if (reqId) {
                                     await api(
@@ -1810,6 +1890,9 @@ function Dashboard({
                                   );
                                 } catch (e) {
                                   setCloseDiffError((e as Error).message);
+                                  if (e instanceof ApiError && e.code === "DATE_CLOSED") {
+                                    setCloseDiffNeedsReopenEx(ex);
+                                  }
                                 } finally {
                                   setCloseDiffBusyId("");
                                 }
@@ -2387,55 +2470,9 @@ function ReceiveMoneyPage({
             </Field>
           </div>
           {error && (
-            <div role="alert" className="error">
-              <div>{error}</div>
-              {dateClosedTarget && owner && name !== "reopen" && (
-                <div style={{ marginTop: 10, padding: "10px 12px", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 8, color: "#78350f" }}>
-                  <div style={{ fontSize: 12.5, marginBottom: 8 }}>
-                    <strong>Reopen closed dates from {dateLabel(dateClosedTarget)}:</strong>{" "}
-                    This unlocks {dateLabel(dateClosedTarget)} and any later closed dates (marking affected closes stale) so you can post this entry.
-                  </div>
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                    <input
-                      value={quickReopenReason}
-                      onChange={(e) => setQuickReopenReason(e.target.value)}
-                      placeholder="Reason for reopening (min 3 chars)"
-                      style={{ flex: 1, minWidth: 200, fontSize: 13 }}
-                      disabled={quickReopenBusy}
-                    />
-                    <Button
-                      type="button"
-                      className="primary"
-                      disabled={quickReopenBusy || quickReopenReason.trim().length < 3}
-                      style={{ background: "#b45309", borderColor: "#92400e", fontSize: 12.5 }}
-                      onClick={async () => {
-                        setQuickReopenBusy(true);
-                        try {
-                          await api(
-                            "commands/reopen",
-                            commandResult,
-                            { date: dateClosedTarget, reason: quickReopenReason.trim() },
-                            "POST",
-                            crypto.randomUUID(),
-                          );
-                          setDateClosedTarget("");
-                          setQuickReopenReason("");
-                          setError("");
-                          setNotice(`Reopened dates from ${dateLabel(dateClosedTarget)}. Click "Confirm & save" to retry.`);
-                          await qc.invalidateQueries();
-                        } catch (reopenErr) {
-                          setError("Reopen failed: " + (reopenErr as Error).message);
-                        } finally {
-                          setQuickReopenBusy(false);
-                        }
-                      }}
-                    >
-                      {quickReopenBusy ? "Reopening…" : `Reopen from ${dateLabel(dateClosedTarget)}`}
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </div>
+            <p role="alert" className="error">
+              {error}
+            </p>
           )}
           {success && (
             <div
@@ -3189,6 +3226,7 @@ function CommandPage({
   masters,
   dashboard,
   owner,
+  isOwner = false,
   onClose,
   onGoToSalesman,
   onSelect,
@@ -3200,6 +3238,7 @@ function CommandPage({
   masters: Row;
   dashboard: Row;
   owner: boolean;
+  isOwner?: boolean;
   onClose: () => void;
   onGoToSalesman?: (salesmanId: string) => void;
   onSelect?: (id: string) => void;
@@ -4514,7 +4553,7 @@ function CommandPage({
           {error && (
             <div role="alert" className="error">
               <div>{error}</div>
-              {dateClosedTarget && owner && name !== "reopen" && (
+              {dateClosedTarget && isOwner && name !== "reopen" && (
                 <div style={{ marginTop: 10, padding: "10px 12px", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 8, color: "#78350f" }}>
                   <div style={{ fontSize: 12.5, marginBottom: 8 }}>
                     <strong>Reopen closed dates from {dateLabel(dateClosedTarget)}:</strong>{" "}
@@ -4662,7 +4701,7 @@ function CommandPage({
                         (e as Error).message +
                         ". Keep this page open and retry the same action.",
                       );
-                      if (e instanceof ApiError && e.code === "DATE_CLOSED" && owner && name !== "reopen") {
+                      if (e instanceof ApiError && e.code === "DATE_CLOSED" && isOwner && name !== "reopen") {
                         const targetDate = str((payload as Row | undefined)?.date) || str(values.date) || date;
                         setDateClosedTarget(targetDate);
                       } else {

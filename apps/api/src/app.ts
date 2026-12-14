@@ -353,30 +353,6 @@ app.patch("/api/v1/masters/:type/:id", async (c) => {
   });
   return c.json(result);
 });
-app.post("/api/v1/requests/:id/reject", async (c) => {
-  const a = c.get("actor");
-  owner(a);
-  const requestId = id.parse(c.req.param("id"));
-  const body = z
-    .object({ reason: z.string().max(2000).optional() })
-    .optional()
-    .parse(await c.req.json().catch(() => ({})));
-  const reason = body?.reason?.trim() ?? "";
-  const result = await db.transaction(async (t) => {
-    const [r] = await rows<{ id: string; state: string }>(
-      t,
-      sql`select id,state from requests where org=${a.org} and id=${requestId} for update`,
-    );
-    ensure(r, "Request not found", "NOT_FOUND", 404);
-    ensure(r.state === "pending", "Request is no longer pending");
-    await t.execute(
-      sql`update requests set state='rejected' where org=${a.org} and id=${requestId}`,
-    );
-    await auditEvent(t, a, "reject_request", requestId, { reason });
-    return { id: requestId, state: "rejected" };
-  });
-  return c.json(result);
-});
 app.patch("/api/v1/products/:id/focus", async (c) => {
   const a = c.get("actor");
   ownerOrManager(a);
@@ -1056,30 +1032,6 @@ app.get("/api/v1/documents", async (c) => {
   );
   return c.json(result);
 });
-app.post("/api/v1/requests/:id/reject", async (c) => {
-  const a = c.get("actor");
-  owner(a);
-  const requestId = id.parse(c.req.param("id"));
-  const body = z
-    .object({ reason: z.string().max(2000).optional() })
-    .optional()
-    .parse(await c.req.json().catch(() => ({})));
-  const reason = body?.reason?.trim() ?? "";
-  const result = await db.transaction(async (t) => {
-    const [r] = await rows<{ id: string; state: string }>(
-      t,
-      sql`select id,state from requests where org=${a.org} and id=${requestId} for update`,
-    );
-    ensure(r, "Request not found", "NOT_FOUND", 404);
-    ensure(r.state === "pending", "Request is no longer pending");
-    await t.execute(
-      sql`update requests set state='rejected' where org=${a.org} and id=${requestId}`,
-    );
-    await auditEvent(t, a, "reject_request", requestId, { reason });
-    return { id: requestId, state: "rejected" };
-  });
-  return c.json(result);
-});
 app.post("/api/v1/documents/lines", async (c) => {
   const a = c.get("actor");
   const body = (await c.req.json().catch(() => ({}))) as { documentIds?: unknown };
@@ -1113,30 +1065,6 @@ app.post("/api/v1/documents/lines", async (c) => {
         group by l.id, d.id
         order by d.business_date desc, d.number desc, coalesce((l.snapshot->>'lineOrder')::int, 2147483647) asc, l.id asc`,
   );
-  return c.json(result);
-});
-app.post("/api/v1/requests/:id/reject", async (c) => {
-  const a = c.get("actor");
-  owner(a);
-  const requestId = id.parse(c.req.param("id"));
-  const body = z
-    .object({ reason: z.string().max(2000).optional() })
-    .optional()
-    .parse(await c.req.json().catch(() => ({})));
-  const reason = body?.reason?.trim() ?? "";
-  const result = await db.transaction(async (t) => {
-    const [r] = await rows<{ id: string; state: string }>(
-      t,
-      sql`select id,state from requests where org=${a.org} and id=${requestId} for update`,
-    );
-    ensure(r, "Request not found", "NOT_FOUND", 404);
-    ensure(r.state === "pending", "Request is no longer pending");
-    await t.execute(
-      sql`update requests set state='rejected' where org=${a.org} and id=${requestId}`,
-    );
-    await auditEvent(t, a, "reject_request", requestId, { reason });
-    return { id: requestId, state: "rejected" };
-  });
   return c.json(result);
 });
 app.get("/api/v1/documents/:id", async (c) =>

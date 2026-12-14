@@ -1997,6 +1997,9 @@ async function execute<K extends CommandName>(
         documentId: saved.id,
         reason: combinedReason,
       });
+      await t.execute(
+        sql`update requests set state='resolved' where org=${a.org} and state='pending' and payload->>'command'='settleCloseDifference' and payload->'payload'->>'closeId'=${r.closeId}`,
+      );
       return { id: saved.id, closeId: r.closeId, state: "settled" };
     }
     case "close": {

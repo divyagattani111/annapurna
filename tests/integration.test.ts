@@ -578,18 +578,21 @@ test("Historical posting blocked by later closes lists affected dates and succee
   const d1 = shiftDate(date, -1);
   const d2 = date;
 
-  await f.fund("1000");
+  await db.execute(
+    sql`insert into product_configurations(org,product_id,effective_date,unit,base_unit,conversion,basis,rate,confirmed) values(${f.org},${f.product},${d0},'unit','unit','1','1','100',true)`,
+  );
+
   await f.run("close", {
     date: d1,
     counts: [
-      { accountId: f.cash, counted: "1000", reason: "" },
+      { accountId: f.cash, counted: "0", reason: "" },
       { accountId: f.cash2, counted: "0", reason: "" },
     ],
   });
   await f.run("close", {
     date: d2,
     counts: [
-      { accountId: f.cash, counted: "1000", reason: "" },
+      { accountId: f.cash, counted: "0", reason: "" },
       { accountId: f.cash2, counted: "0", reason: "" },
     ],
   });
@@ -2845,6 +2848,63 @@ test("Close difference posts approval request to owner: approve settles Cash Ove
   expect(dash4.exceptions[0].request_state).toBe("rejected");
   expect(dash4.accounts.find((a) => a.id === f.cash)?.balance).toBe("950.00");
 });
+
+test("Hamali online inflow and cash outflow update balances, day_ledger Rojmel, and transactions report", async () => {
+  const f = await fixture();
+  const ownerCookie = await authCookie(f, "owner");
+  const managerCookie = await authCookie(f, "manager");
+  const today = businessDate();
+
+  await f.fund("500.00");
+
+  const onlRes = await request(managerCookie, "commands/hamaliOnline", {
+    date: today,
+    amount: "250.00",
+    bankAccountId: f.bank,
+    verified: true,
+    note: "Morning hamali",
+  });
+  expect(onlRes.status).toBe(201);
+  const onlDoc = (await onlRes.json()) as { id: string; amount: string };
+  expect(onlDoc.amount).toBe("250.00");
+
+  const cashRes = await request(managerCookie, "commands/hamaliCash", {
+    date: today,
+    amount: "120.00",
+    cashAccountId: f.cash,
+    note: "Paid to loaders",
+  });
+  expect(cashRes.status).toBe(201);
+
+  const dl = (await (await request(ownerCookie, `reports/day_ledger?date=${today}`)).json()) as {
+    collections_summary: { hamali_online: string; total_online: string };
+    outflows_summary: { hamali_cash: string };
+    cash_summary: { expected: string };
+    rojmel_summary: { matches_cash_drawer: boolean };
+  };
+  expect(dl.collections_summary.hamali_online).toBe("250.00");
+  expect(dl.collections_summary.total_online).toBe("250.00");
+  expect(dl.outflows_summary.hamali_cash).toBe("120.00");
+  expect(dl.cash_summary.expected).toBe("380.00");
+  expect(dl.rojmel_summary.matches_cash_drawer).toBe(true);
+
+  const txReport = (await (
+    await request(ownerCookie, `reports/transactions?from=${today}&to=${today}`)
+  ).json()) as {
+    summary: { collections: string; outflows: string };
+  };
+  expect(txReport.summary.collections).toBe("250.00");
+  expect(txReport.summary.outflows).toBe("120.00");
+
+  // Reversing hamaliOnline restores bank balance to 0.00
+  await f.run("reverse", { date: today, documentId: onlDoc.id, reason: "Entered in error" });
+  const dash = (await (await request(ownerCookie, `dashboard?asOf=${today}`)).json()) as {
+    accounts: { id: string; balance: string }[];
+  };
+  expect(dash.accounts.find((a) => a.id === f.bank)?.balance).toBe("0.00");
+  expect(dash.accounts.find((a) => a.id === f.cash)?.balance).toBe("380.00");
+});
+
 
 
 
