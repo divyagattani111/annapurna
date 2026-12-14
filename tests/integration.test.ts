@@ -567,6 +567,57 @@ test("A25-A26 difference stays explicit; close freeze and owner reopening", asyn
   expect(c.state).toBe("stale");
   expect(c.difference).toBe("-50.00");
 });
+test("Historical posting blocked by later closes lists affected dates and succeeds after reopening", async () => {
+  const f = await fixture();
+  const shiftDate = (base: string, days: number) => {
+    const [y, m, d] = base.split("-").map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d + days));
+    return dt.toISOString().slice(0, 10);
+  };
+  const d0 = shiftDate(date, -2);
+  const d1 = shiftDate(date, -1);
+  const d2 = date;
+
+  await f.fund("1000");
+  await f.run("close", {
+    date: d1,
+    counts: [
+      { accountId: f.cash, counted: "1000", reason: "" },
+      { accountId: f.cash2, counted: "0", reason: "" },
+    ],
+  });
+  await f.run("close", {
+    date: d2,
+    counts: [
+      { accountId: f.cash, counted: "1000", reason: "" },
+      { accountId: f.cash2, counted: "0", reason: "" },
+    ],
+  });
+
+  await expect(
+    f.run("bill", {
+      date: d0,
+      salesmanId: f.s1,
+      lines: [{ productId: f.product, quantity: "1" }],
+    }),
+  ).rejects.toThrow(`Reopen affected later closes (${d1}, ${d2}) before historical posting on ${d0}`);
+
+  await f.run("reopen", { date: d1, reason: "Post missed historical bill" });
+
+  const bill = await f.run("bill", {
+    date: d0,
+    salesmanId: f.s1,
+    lines: [{ productId: f.product, quantity: "1" }],
+  });
+  expect(bill.id).toBeTruthy();
+
+  const staleCloses = await rows<{ date: string; state: string }>(
+    db,
+    sql`select date::text as date, state from closes where org=${f.org} and date>=${d1} order by date asc`,
+  );
+  expect(staleCloses.length).toBeGreaterThan(0);
+  expect(staleCloses.every((c) => c.state === "stale")).toBe(true);
+});
 test("A27 claimed actual date preserved while posting on current business date", async () => {
   const f = await fixture();
   const yesterday = new Date(Date.now() - 86400000).toLocaleDateString(
@@ -2698,6 +2749,103 @@ test("day_ledger Manager-only excludes direct-route (Mudashir) customer bills & 
   expect(dlExtra.rojmel_summary.expected_cash).toBe("200.00");
   expect(dlExtra.rojmel_summary.matches_cash_drawer).toBe(true);
 });
+
+test("Close difference posts approval request to owner: approve settles Cash Over/Short and reject keeps open", async () => {
+  const f = await fixture();
+  const ownerCookie = await authCookie(f, "owner");
+  const managerCookie = await authCookie(f, "manager");
+  const today = businessDate();
+  const yesterday = new Date(Date.parse(today + "T00:00:00Z") - 86400000)
+    .toISOString()
+    .slice(0, 10);
+
+  // Give cash account ₹1,000.00 on yesterday
+  await f.run("receipt", {
+    date: yesterday,
+    salesmanId: f.s1,
+    amount: "1000.00",
+    accountId: f.cash,
+    method: "cash",
+    actualDate: yesterday,
+    verified: true,
+  });
+
+  // Manager closes yesterday with ₹950.00 counted (-50.00 shortage)
+  const closeRes = await request(managerCookie, "commands/close", {
+    date: yesterday,
+    counts: [
+      {
+        accountId: f.cash,
+        counted: "950.00",
+        reason: "Short by 50 in evening count",
+      },
+      { accountId: f.cash2, counted: "0.00", reason: "" },
+    ],
+  });
+  expect(closeRes.status).toBe(201);
+
+  // Dashboard shows 1 unresolved exception with pending owner request
+  const dash1 = (await (await request(ownerCookie, `dashboard?asOf=${today}`)).json()) as {
+    exceptions: { id: string; difference: string; request_id: string; request_state: string }[];
+    accounts: { id: string; balance: string }[];
+  };
+  expect(dash1.exceptions).toHaveLength(1);
+  expect(dash1.exceptions[0].difference).toBe("-50.00");
+  expect(dash1.exceptions[0].request_state).toBe("pending");
+  const reqId = dash1.exceptions[0].request_id;
+  expect(reqId).toBeTruthy();
+
+  // Manager cannot approve or reject
+  expect((await request(managerCookie, `requests/${reqId}/approve`, {})).status).toBe(403);
+  expect((await request(managerCookie, `requests/${reqId}/reject`, {})).status).toBe(403);
+
+  // Owner approves -> settles to cash_over_short on today's open date and clears exception
+  const approveRes = await request(ownerCookie, `requests/${reqId}/approve`, {});
+  expect(approveRes.status).toBe(200);
+
+  const dash2 = (await (await request(ownerCookie, `dashboard?asOf=${today}`)).json()) as {
+    exceptions: { id: string }[];
+    accounts: { id: string; balance: string }[];
+  };
+  expect(dash2.exceptions).toHaveLength(0);
+  const cashAcc2 = dash2.accounts.find((a) => a.id === f.cash);
+  expect(cashAcc2?.balance).toBe("950.00");
+
+  // Now close today with +20.00 excess and test Owner Reject
+  const closeToday = await request(managerCookie, "commands/close", {
+    date: today,
+    counts: [
+      {
+        accountId: f.cash,
+        counted: "970.00",
+        reason: "Extra 20 in till",
+      },
+      { accountId: f.cash2, counted: "0.00", reason: "" },
+    ],
+  });
+  expect(closeToday.status).toBe(201);
+
+  const dash3 = (await (await request(ownerCookie, `dashboard?asOf=${today}`)).json()) as {
+    exceptions: { id: string; difference: string; request_id: string; request_state: string }[];
+  };
+  expect(dash3.exceptions).toHaveLength(1);
+  expect(dash3.exceptions[0].difference).toBe("20.00");
+  const reqId2 = dash3.exceptions[0].request_id;
+
+  const rejectRes = await request(ownerCookie, `requests/${reqId2}/reject`, {
+    reason: "Record actual receipt instead",
+  });
+  expect(rejectRes.status).toBe(200);
+
+  const dash4 = (await (await request(ownerCookie, `dashboard?asOf=${today}`)).json()) as {
+    exceptions: { id: string; request_state: string }[];
+    accounts: { id: string; balance: string }[];
+  };
+  expect(dash4.exceptions).toHaveLength(1);
+  expect(dash4.exceptions[0].request_state).toBe("rejected");
+  expect(dash4.accounts.find((a) => a.id === f.cash)?.balance).toBe("950.00");
+});
+
 
 
 

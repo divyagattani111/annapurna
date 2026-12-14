@@ -148,7 +148,7 @@ app.get("/api/v1/public/documents/:id", async (c) => {
   const [lines, attachments, openClaims] = await Promise.all([
     rows(
       db,
-      sql`select l.* from bill_lines l where l.org=${d.org} and l.document_id=${docId} order by l.id`,
+      sql`select l.* from bill_lines l where l.org=${d.org} and l.document_id=${docId} order by coalesce((l.snapshot->>'lineOrder')::int, 2147483647), l.id`,
     ),
     rows(
       db,
@@ -350,6 +350,30 @@ app.patch("/api/v1/masters/:type/:id", async (c) => {
     ensure(r, "Record not found", "NOT_FOUND", 404);
     await auditEvent(t, a, "deactivate", recordId, p);
     return r;
+  });
+  return c.json(result);
+});
+app.post("/api/v1/requests/:id/reject", async (c) => {
+  const a = c.get("actor");
+  owner(a);
+  const requestId = id.parse(c.req.param("id"));
+  const body = z
+    .object({ reason: z.string().max(2000).optional() })
+    .optional()
+    .parse(await c.req.json().catch(() => ({})));
+  const reason = body?.reason?.trim() ?? "";
+  const result = await db.transaction(async (t) => {
+    const [r] = await rows<{ id: string; state: string }>(
+      t,
+      sql`select id,state from requests where org=${a.org} and id=${requestId} for update`,
+    );
+    ensure(r, "Request not found", "NOT_FOUND", 404);
+    ensure(r.state === "pending", "Request is no longer pending");
+    await t.execute(
+      sql`update requests set state='rejected' where org=${a.org} and id=${requestId}`,
+    );
+    await auditEvent(t, a, "reject_request", requestId, { reason });
+    return { id: requestId, state: "rejected" };
   });
   return c.json(result);
 });
@@ -708,7 +732,7 @@ app.get("/api/v1/dashboard", async (c) =>
     );
     const exceptions = await rows(
       t,
-      sql`select c.id,c.date::text date,m.name account,c.expected,c.counted,c.difference,c.reason from closes c join money_accounts m on m.id=c.account_id and m.org=c.org where c.org=${a.org} and c.state='closed' and c.difference<>0 and c.date<=${date} and not exists(select 1 from audit u where u.org=c.org and u.action='close_exception_resolved' and u.target=c.id::text and ((u.data->>'resolution'='recount_confirmed') or (u.data->>'resolution'='linked_correction' and not exists(select 1 from documents r where r.org=c.org and r.reverses=(u.data->>'documentId')::uuid)))) order by c.date,c.created_at limit 100`,
+      sql`select c.id,c.date::text date,m.name account,c.expected,c.counted,c.difference,c.reason,req.id request_id,req.state request_state from closes c join money_accounts m on m.id=c.account_id and m.org=c.org left join lateral (select r.id,r.state from requests r where r.org=c.org and r.payload->>'command'='settleCloseDifference' and r.payload->'payload'->>'closeId'=c.id::text order by r.created_at desc limit 1) req on true where c.org=${a.org} and c.state='closed' and c.difference<>0 and c.date<=${date} and not exists(select 1 from audit u where u.org=c.org and u.action='close_exception_resolved' and u.target=c.id::text and ((u.data->>'resolution'='recount_confirmed') or (u.data->>'resolution'='linked_correction' and not exists(select 1 from documents r where r.org=c.org and r.reverses=(u.data->>'documentId')::uuid)))) order by c.date,c.created_at limit 100`,
     );
     const [segments] = await rows(
       t,
@@ -1032,6 +1056,30 @@ app.get("/api/v1/documents", async (c) => {
   );
   return c.json(result);
 });
+app.post("/api/v1/requests/:id/reject", async (c) => {
+  const a = c.get("actor");
+  owner(a);
+  const requestId = id.parse(c.req.param("id"));
+  const body = z
+    .object({ reason: z.string().max(2000).optional() })
+    .optional()
+    .parse(await c.req.json().catch(() => ({})));
+  const reason = body?.reason?.trim() ?? "";
+  const result = await db.transaction(async (t) => {
+    const [r] = await rows<{ id: string; state: string }>(
+      t,
+      sql`select id,state from requests where org=${a.org} and id=${requestId} for update`,
+    );
+    ensure(r, "Request not found", "NOT_FOUND", 404);
+    ensure(r.state === "pending", "Request is no longer pending");
+    await t.execute(
+      sql`update requests set state='rejected' where org=${a.org} and id=${requestId}`,
+    );
+    await auditEvent(t, a, "reject_request", requestId, { reason });
+    return { id: requestId, state: "rejected" };
+  });
+  return c.json(result);
+});
 app.post("/api/v1/documents/lines", async (c) => {
   const a = c.get("actor");
   const body = (await c.req.json().catch(() => ({}))) as { documentIds?: unknown };
@@ -1063,8 +1111,32 @@ app.post("/api/v1/documents/lines", async (c) => {
           and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id)
           and l.document_id in (${sql.join(docIds.data.map((did) => sql`${did}`), sql`, `)})
         group by l.id, d.id
-        order by d.business_date desc, d.number desc, l.id asc`,
+        order by d.business_date desc, d.number desc, coalesce((l.snapshot->>'lineOrder')::int, 2147483647) asc, l.id asc`,
   );
+  return c.json(result);
+});
+app.post("/api/v1/requests/:id/reject", async (c) => {
+  const a = c.get("actor");
+  owner(a);
+  const requestId = id.parse(c.req.param("id"));
+  const body = z
+    .object({ reason: z.string().max(2000).optional() })
+    .optional()
+    .parse(await c.req.json().catch(() => ({})));
+  const reason = body?.reason?.trim() ?? "";
+  const result = await db.transaction(async (t) => {
+    const [r] = await rows<{ id: string; state: string }>(
+      t,
+      sql`select id,state from requests where org=${a.org} and id=${requestId} for update`,
+    );
+    ensure(r, "Request not found", "NOT_FOUND", 404);
+    ensure(r.state === "pending", "Request is no longer pending");
+    await t.execute(
+      sql`update requests set state='rejected' where org=${a.org} and id=${requestId}`,
+    );
+    await auditEvent(t, a, "reject_request", requestId, { reason });
+    return { id: requestId, state: "rejected" };
+  });
   return c.json(result);
 });
 app.get("/api/v1/documents/:id", async (c) =>
@@ -1140,7 +1212,7 @@ app.get("/api/v1/documents/:id", async (c) =>
     const [fetchedLines, entries, allocations, attachments] = await Promise.all([
       rows(
         t,
-        sql`select l.*,coalesce(sum((ret.data->>'quantity')::numeric),0)::text returned_quantity from bill_lines l left join documents ret on ret.org=l.org and ret.kind='return' and ret.return_line_id = l.id and not exists(select 1 from documents rev where rev.org=ret.org and rev.reverses=ret.id) where l.org=${a.org} and l.document_id=${recordId} group by l.id`,
+        sql`select l.*,coalesce(sum((ret.data->>'quantity')::numeric),0)::text returned_quantity from bill_lines l left join documents ret on ret.org=l.org and ret.kind='return' and ret.return_line_id = l.id and not exists(select 1 from documents rev where rev.org=ret.org and rev.reverses=ret.id) where l.org=${a.org} and l.document_id=${recordId} group by l.id order by coalesce((l.snapshot->>'lineOrder')::int, 2147483647) asc, l.id asc`,
       ),
       rows(
         t,
@@ -1679,7 +1751,7 @@ app.get("/api/v1/export/itc", async (c) => {
         and (${selectedIds === null} or d.id in ${selectedIds && selectedIds.length > 0 ? sql`(${sql.join(selectedIds.map((id) => sql`${id}`), sql`, `)})` : sql`(null)`})
         and not exists(select 1 from documents r where r.org = d.org and r.reverses = d.id)
       group by l.id, d.id, p.id, c.unit
-      order by d.created_at asc, l.id asc
+      order by d.created_at asc, coalesce((l.snapshot->>'lineOrder')::int, 2147483647) asc, l.id asc
     `,
   );
 
@@ -3145,6 +3217,30 @@ app.post("/api/v1/requests/:id/approve", async (c) => {
     "approval-" + requestId,
     { requestId },
   );
+  return c.json(result);
+});
+app.post("/api/v1/requests/:id/reject", async (c) => {
+  const a = c.get("actor");
+  owner(a);
+  const requestId = id.parse(c.req.param("id"));
+  const body = z
+    .object({ reason: z.string().max(2000).optional() })
+    .optional()
+    .parse(await c.req.json().catch(() => ({})));
+  const reason = body?.reason?.trim() ?? "";
+  const result = await db.transaction(async (t) => {
+    const [r] = await rows<{ id: string; state: string }>(
+      t,
+      sql`select id,state from requests where org=${a.org} and id=${requestId} for update`,
+    );
+    ensure(r, "Request not found", "NOT_FOUND", 404);
+    ensure(r.state === "pending", "Request is no longer pending");
+    await t.execute(
+      sql`update requests set state='rejected' where org=${a.org} and id=${requestId}`,
+    );
+    await auditEvent(t, a, "reject_request", requestId, { reason });
+    return { id: requestId, state: "rejected" };
+  });
   return c.json(result);
 });
 

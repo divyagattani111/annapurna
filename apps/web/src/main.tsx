@@ -10,10 +10,10 @@ import React, {
 import { createRoot } from "react-dom/client";
 import { RetailCigSalesPage } from "./pages/RetailCigSalesPage";
 import { DirectCigSalesPage } from "./pages/DirectCigSalesPage";
-import { OthersPage } from "./pages/OthersPage";
+import { OthersPage, OTHERS_TABS, type OthersTabId } from "./pages/OthersPage";
 import { DocumentDetail } from "./pages/DocumentDetail";
 import { MasterRecordsManager, MasterForm } from "./pages/MasterRecordsManager";
-import { api, client } from "./api";
+import { api, ApiError, client } from "./api";
 import { usePackPcsSynced } from "./utils/packPcs";
 import { Button, Field, Empty, Table, Metric } from "./components/ui";
 import { Documents } from "./components/Documents";
@@ -62,6 +62,8 @@ import {
   X,
   PanelLeftClose,
   PanelLeftOpen,
+  ChevronDown,
+  ChevronRight,
 } from "lucide-react";
 import "./style.css";
 import { D, type Row, str, arr, parseCents, parseMoneyNumber, formatCents, rupees, dateLabel, isDirectRouteSalesmanRow, isDirectRouteAccountRow } from "./utils/helpers";
@@ -203,6 +205,8 @@ function App() {
   const [itcExportOpen, setItcExportOpen] = useState(false);
   const [addSalesmanOpen, setAddSalesmanOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [othersTab, setOthersTab] = useState<OthersTabId>("foods");
+  const [othersNavOpen, setOthersNavOpen] = useState(true);
   const [workflowBusy, setWorkflowBusy] = useState(false);
 
   const openCommand = useCallback(
@@ -431,23 +435,104 @@ function App() {
           <nav aria-label="Main navigation">
             {nav
               .filter(([label]) => !isSalesPortal || label === "Mudashir")
-              .map(([label, Icon]) => (
-                <Button
-                  key={label}
-                  disabled={workflowBusy}
-                  aria-current={activePage === label ? "page" : undefined}
-                  className={
-                    activePage === label
-                      ? "nav-item active"
-                      : "nav-item"
-                  }
-                  title={sidebarCollapsed ? pageDisplayName(label) : undefined}
-                  onClick={() => navigate(label)}
-                >
-                  <Icon size={19} />
-                  <span className="nav-label">{pageDisplayName(label)}</span>
-                </Button>
-              ))}
+              .map(([label, Icon]) => {
+                if (label === "Others") {
+                  return (
+                    <div key={label} className="nav-group">
+                      <div
+                        className={
+                          activePage === label
+                            ? "nav-item-row active"
+                            : "nav-item-row"
+                        }
+                      >
+                        <Button
+                          disabled={workflowBusy}
+                          aria-current={activePage === label ? "page" : undefined}
+                          className={
+                            activePage === label
+                              ? "nav-item active"
+                              : "nav-item"
+                          }
+                          title={sidebarCollapsed ? pageDisplayName(label) : undefined}
+                          onClick={() => navigate(label)}
+                        >
+                          <Icon size={19} />
+                          <span className="nav-label">{pageDisplayName(label)}</span>
+                        </Button>
+                        <button
+                          type="button"
+                          className="nav-expand-btn"
+                          onClick={() => setOthersNavOpen((prev) => !prev)}
+                          aria-expanded={othersNavOpen}
+                          aria-label={
+                            othersNavOpen
+                              ? "Close Others subtabs"
+                              : "Open Others subtabs"
+                          }
+                          title={
+                            othersNavOpen
+                              ? "Close Others subtabs"
+                              : "Open Others subtabs"
+                          }
+                        >
+                          {othersNavOpen ? (
+                            <ChevronDown size={15} />
+                          ) : (
+                            <ChevronRight size={15} />
+                          )}
+                        </button>
+                      </div>
+                      {othersNavOpen && (
+                        <div className="nav-sublist" role="group" aria-label="Others subtabs">
+                          {OTHERS_TABS.map((sub) => {
+                            const SubIcon = sub.icon;
+                            const isSubActive =
+                              activePage === "Others" && othersTab === sub.id;
+                            return (
+                              <button
+                                key={sub.id}
+                                type="button"
+                                disabled={workflowBusy}
+                                className={
+                                  isSubActive
+                                    ? "nav-subitem active"
+                                    : "nav-subitem"
+                                }
+                                aria-current={isSubActive ? "page" : undefined}
+                                onClick={() => {
+                                  setOthersTab(sub.id);
+                                  navigate("Others");
+                                }}
+                              >
+                                <SubIcon size={15} />
+                                <span className="nav-label">{sub.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+                return (
+                  <Button
+                    key={label}
+                    disabled={workflowBusy}
+                    aria-current={activePage === label ? "page" : undefined}
+                    className={
+                      activePage === label
+                        ? "nav-item active"
+                        : "nav-item"
+                    }
+                    title={sidebarCollapsed ? pageDisplayName(label) : undefined}
+                    onClick={() => navigate(label)}
+                  >
+                    <Icon size={19} />
+                    <span className="nav-label">{pageDisplayName(label)}</span>
+                  </Button>
+                );
+              })}
           </nav>
           <div className="sidebar-bottom">
             <Button
@@ -652,6 +737,7 @@ function App() {
                     <Dashboard
                       data={d}
                       owner={owner}
+                      isOwner={isOwner}
                       setAction={openCommand}
                       setPage={navigate}
                       onStatement={(id) => {
@@ -722,6 +808,8 @@ function App() {
                     masters={md}
                     owner={owner}
                     onSelect={openDocument}
+                    activeTab={othersTab}
+                    onTabChange={setOthersTab}
                   />
                 ) : page === "Cash & Bank" ? (
                   <>
@@ -794,6 +882,7 @@ function App() {
                     activeTab={reportTab}
                     setActiveTab={setReportTab}
                     reportDate={reportDate}
+                    owner={owner}
                   />
                 ) : (
                   <SettingsPage
@@ -948,7 +1037,8 @@ function App() {
 function Dashboard({
   data: d,
   owner,
-  setAction: _setAction,
+  isOwner,
+  setAction,
   setPage,
   onStatement: _onStatement,
   onDrafts: _onDrafts,
@@ -956,6 +1046,7 @@ function Dashboard({
 }: {
   data: Row;
   owner: boolean;
+  isOwner: boolean;
   setAction: (name: CommandName) => void;
   setPage: (page: string) => void;
   onStatement: (id: string) => void;
@@ -983,6 +1074,9 @@ function Dashboard({
   const [closeBusy, setCloseBusy] = useState(false);
   const [closeError, setCloseError] = useState("");
   const [closeSuccess, setCloseSuccess] = useState("");
+  const [closeDiffBusyId, setCloseDiffBusyId] = useState("");
+  const [closeDiffError, setCloseDiffError] = useState("");
+  const [closeDiffSuccess, setCloseDiffSuccess] = useState("");
 
   useEffect(() => {
     if (!closeSuccess) return;
@@ -1548,6 +1642,226 @@ function Dashboard({
               </div>
             )}
           </section>
+          {(arr(d.exceptions).length > 0 || closeDiffSuccess) && (
+            <section
+              className="panel"
+              style={{
+                minHeight: "auto",
+                margin: 0,
+                padding: "16px 20px",
+                borderLeft: "4px solid #d97706",
+              }}
+            >
+              <div className="section-title" style={{ marginBottom: 10 }}>
+                <div>
+                  <h2 style={{ fontSize: 17, margin: 0 }}>
+                    Cash Close Differences · Owner Approval
+                  </h2>
+                  <p className="cash-subtitle" style={{ fontSize: 12, margin: "2px 0 0" }}>
+                    Unmatched daily closes awaiting owner settlement to Cash Over / Short or rejection
+                  </p>
+                </div>
+                <span
+                  className="badge"
+                  style={{
+                    background: arr(d.exceptions).length > 0 ? "#fef3c7" : "#dcfce7",
+                    color: arr(d.exceptions).length > 0 ? "#92400e" : "#166534",
+                    fontWeight: 700,
+                    fontSize: 11,
+                    padding: "3px 8px",
+                  }}
+                >
+                  {arr(d.exceptions).length} Open
+                </span>
+              </div>
+
+              {closeDiffSuccess && (
+                <div className="notice success" role="status" style={{ marginBottom: 10 }}>
+                  {closeDiffSuccess}
+                </div>
+              )}
+              {closeDiffError && (
+                <div className="error" role="alert" style={{ marginBottom: 10 }}>
+                  {closeDiffError}
+                </div>
+              )}
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                {arr(d.exceptions).map((ex) => {
+                  const exId = str(ex.id);
+                  const reqId = str(ex.request_id);
+                  const reqState = str(ex.request_state);
+                  const diffStr = str(ex.difference);
+                  const isNegative = diffStr.startsWith("-");
+                  const busy = closeDiffBusyId === exId;
+
+                  return (
+                    <div
+                      key={exId}
+                      style={{
+                        padding: "12px 14px",
+                        borderRadius: 10,
+                        border: "1px solid #e2e8f0",
+                        background: "#fffbeb",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 8,
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "flex-start",
+                          flexWrap: "wrap",
+                          gap: 8,
+                        }}
+                      >
+                        <div>
+                          <strong style={{ fontSize: 14 }}>
+                            {dateLabel(ex.date)} · {str(ex.account)}
+                          </strong>
+                          <div style={{ fontSize: 12, color: "#475569", marginTop: 2 }}>
+                            Expected: {rupees(ex.expected)} · Counted: {rupees(ex.counted)}
+                          </div>
+                        </div>
+                        <span
+                          style={{
+                            fontWeight: 700,
+                            fontSize: 15,
+                            color: isNegative ? "#b91c1c" : "#15803d",
+                          }}
+                        >
+                          {isNegative ? "" : "+"}
+                          {rupees(diffStr)}
+                        </span>
+                      </div>
+
+                      <div
+                        style={{
+                          fontSize: 12,
+                          color: "#334155",
+                          background: "#ffffff",
+                          padding: "8px 10px",
+                          borderRadius: 6,
+                          border: "1px solid #e2e8f0",
+                        }}
+                      >
+                        <strong>Notes:</strong> {str(ex.reason) || "—"}
+                      </div>
+
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          flexWrap: "wrap",
+                          gap: 8,
+                        }}
+                      >
+                        {reqState === "rejected" ? (
+                          <>
+                            <span style={{ fontSize: 12, color: "#92400e", fontWeight: 600 }}>
+                              Auto-settle rejected — record the real entry today and link it.
+                            </span>
+                            {isOwner && (
+                              <Button
+                                type="button"
+                                className="secondary"
+                                style={{ padding: "5px 12px", fontSize: 12 }}
+                                onClick={() => setAction("resolveCloseException")}
+                              >
+                                Link Real Entry / Resolve
+                              </Button>
+                            )}
+                          </>
+                        ) : isOwner ? (
+                          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                            <Button
+                              type="button"
+                              className="primary"
+                              style={{ padding: "5px 12px", fontSize: 12 }}
+                              disabled={busy}
+                              onClick={async () => {
+                                setCloseDiffBusyId(exId);
+                                setCloseDiffError("");
+                                setCloseDiffSuccess("");
+                                try {
+                                  if (reqId) {
+                                    await api(
+                                      `requests/${reqId}/approve`,
+                                      rowSchema,
+                                      {},
+                                      "POST",
+                                      `approve-close-${reqId}`,
+                                    );
+                                  } else {
+                                    await api(
+                                      "commands/settleCloseDifference",
+                                      rowSchema,
+                                      { closeId: exId, note: str(ex.reason) },
+                                      "POST",
+                                      `settle-close-${exId}`,
+                                    );
+                                  }
+                                  await qc.invalidateQueries();
+                                  setCloseDiffSuccess(
+                                    `Settled ${rupees(diffStr)} (${str(ex.account)} · ${dateLabel(ex.date)}) to Cash Over / Short.`,
+                                  );
+                                } catch (e) {
+                                  setCloseDiffError((e as Error).message);
+                                } finally {
+                                  setCloseDiffBusyId("");
+                                }
+                              }}
+                            >
+                              {busy ? "Settling…" : "Approve & Settle (Cash Over/Short)"}
+                            </Button>
+                            {reqId && (
+                              <Button
+                                type="button"
+                                className="secondary"
+                                style={{ padding: "5px 12px", fontSize: 12 }}
+                                disabled={busy}
+                                onClick={async () => {
+                                  setCloseDiffBusyId(exId);
+                                  setCloseDiffError("");
+                                  setCloseDiffSuccess("");
+                                  try {
+                                    await api(
+                                      `requests/${reqId}/reject`,
+                                      rowSchema,
+                                      {},
+                                      "POST",
+                                      `reject-close-${reqId}`,
+                                    );
+                                    await qc.invalidateQueries();
+                                    setCloseDiffSuccess(
+                                      `Rejected auto-settle for ${dateLabel(ex.date)}. Record the real entry and link it to resolve.`,
+                                    );
+                                  } catch (e) {
+                                    setCloseDiffError((e as Error).message);
+                                  } finally {
+                                    setCloseDiffBusyId("");
+                                  }
+                                }}
+                              >
+                                Reject
+                              </Button>
+                            )}
+                          </div>
+                        ) : (
+                          <span style={{ fontSize: 12, color: "#92400e", fontWeight: 600 }}>
+                            Pending Owner Approval
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
           <section className="panel inbound-handovers-panel" style={{ minHeight: "auto", margin: 0, padding: "16px 20px" }}>
             <div className="section-title" style={{ marginBottom: 12 }}>
               <div>
@@ -2073,9 +2387,55 @@ function ReceiveMoneyPage({
             </Field>
           </div>
           {error && (
-            <p role="alert" className="error">
-              {error}
-            </p>
+            <div role="alert" className="error">
+              <div>{error}</div>
+              {dateClosedTarget && owner && name !== "reopen" && (
+                <div style={{ marginTop: 10, padding: "10px 12px", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 8, color: "#78350f" }}>
+                  <div style={{ fontSize: 12.5, marginBottom: 8 }}>
+                    <strong>Reopen closed dates from {dateLabel(dateClosedTarget)}:</strong>{" "}
+                    This unlocks {dateLabel(dateClosedTarget)} and any later closed dates (marking affected closes stale) so you can post this entry.
+                  </div>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                    <input
+                      value={quickReopenReason}
+                      onChange={(e) => setQuickReopenReason(e.target.value)}
+                      placeholder="Reason for reopening (min 3 chars)"
+                      style={{ flex: 1, minWidth: 200, fontSize: 13 }}
+                      disabled={quickReopenBusy}
+                    />
+                    <Button
+                      type="button"
+                      className="primary"
+                      disabled={quickReopenBusy || quickReopenReason.trim().length < 3}
+                      style={{ background: "#b45309", borderColor: "#92400e", fontSize: 12.5 }}
+                      onClick={async () => {
+                        setQuickReopenBusy(true);
+                        try {
+                          await api(
+                            "commands/reopen",
+                            commandResult,
+                            { date: dateClosedTarget, reason: quickReopenReason.trim() },
+                            "POST",
+                            crypto.randomUUID(),
+                          );
+                          setDateClosedTarget("");
+                          setQuickReopenReason("");
+                          setError("");
+                          setNotice(`Reopened dates from ${dateLabel(dateClosedTarget)}. Click "Confirm & save" to retry.`);
+                          await qc.invalidateQueries();
+                        } catch (reopenErr) {
+                          setError("Reopen failed: " + (reopenErr as Error).message);
+                        } finally {
+                          setQuickReopenBusy(false);
+                        }
+                      }}
+                    >
+                      {quickReopenBusy ? "Reopening…" : `Reopen from ${dateLabel(dateClosedTarget)}`}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
           )}
           {success && (
             <div
@@ -2558,6 +2918,7 @@ const labels: Record<CommandName, string> = {
   reverse: "Reverse a posted record",
   close: "Close today",
   resolveCloseException: "Resolve a cash difference",
+  settleCloseDifference: "Settle cash close difference",
   reopen: "Reopen a business date",
   reconcile: "Bank reconciliation",
   reallocate: "Review allocations",
@@ -2880,7 +3241,10 @@ function CommandPage({
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [key, setKey] = useState(crypto.randomUUID()),
-    [draft, setDraft] = useState<{ id: string; version: number } | null>(null);
+    [draft, setDraft] = useState<{ id: string; version: number } | null>(null),
+    [dateClosedTarget, setDateClosedTarget] = useState(""),
+    [quickReopenReason, setQuickReopenReason] = useState(""),
+    [quickReopenBusy, setQuickReopenBusy] = useState(false);
 
   useEffect(() => {
     if (!notice) return;
@@ -4146,9 +4510,55 @@ function CommandPage({
             </p>
           )}
           {error && (
-            <p role="alert" className="error">
-              {error}
-            </p>
+            <div role="alert" className="error">
+              <div>{error}</div>
+              {dateClosedTarget && owner && name !== "reopen" && (
+                <div style={{ marginTop: 10, padding: "10px 12px", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 8, color: "#78350f" }}>
+                  <div style={{ fontSize: 12.5, marginBottom: 8 }}>
+                    <strong>Reopen closed dates from {dateLabel(dateClosedTarget)}:</strong>{" "}
+                    This unlocks {dateLabel(dateClosedTarget)} and any later closed dates (marking affected closes stale) so you can post this entry.
+                  </div>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                    <input
+                      value={quickReopenReason}
+                      onChange={(e) => setQuickReopenReason(e.target.value)}
+                      placeholder="Reason for reopening (min 3 chars)"
+                      style={{ flex: 1, minWidth: 200, fontSize: 13 }}
+                      disabled={quickReopenBusy}
+                    />
+                    <Button
+                      type="button"
+                      className="primary"
+                      disabled={quickReopenBusy || quickReopenReason.trim().length < 3}
+                      style={{ background: "#b45309", borderColor: "#92400e", fontSize: 12.5 }}
+                      onClick={async () => {
+                        setQuickReopenBusy(true);
+                        try {
+                          await api(
+                            "commands/reopen",
+                            commandResult,
+                            { date: dateClosedTarget, reason: quickReopenReason.trim() },
+                            "POST",
+                            crypto.randomUUID(),
+                          );
+                          setDateClosedTarget("");
+                          setQuickReopenReason("");
+                          setError("");
+                          setNotice(`Reopened dates from ${dateLabel(dateClosedTarget)}. Click "Confirm & save" to retry.`);
+                          await qc.invalidateQueries();
+                        } catch (reopenErr) {
+                          setError("Reopen failed: " + (reopenErr as Error).message);
+                        } finally {
+                          setQuickReopenBusy(false);
+                        }
+                      }}
+                    >
+                      {quickReopenBusy ? "Reopening…" : `Reopen from ${dateLabel(dateClosedTarget)}`}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
           )}
           <div className="workflow-actions">
             {step === "entry" ? (
@@ -4217,6 +4627,7 @@ function CommandPage({
                   onClick={async () => {
                     setBusy(true);
                     setError("");
+                    setDateClosedTarget("");
                     try {
                       const r = onlyRequest
                         ? await api("requests", rowSchema, {
@@ -4249,6 +4660,12 @@ function CommandPage({
                         (e as Error).message +
                         ". Keep this page open and retry the same action.",
                       );
+                      if (e instanceof ApiError && e.code === "DATE_CLOSED" && owner && name !== "reopen") {
+                        const targetDate = str((payload as Row | undefined)?.date) || str(values.date) || date;
+                        setDateClosedTarget(targetDate);
+                      } else {
+                        setDateClosedTarget("");
+                      }
                     } finally {
                       setBusy(false);
                     }

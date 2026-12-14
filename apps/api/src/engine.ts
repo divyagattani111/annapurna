@@ -422,17 +422,24 @@ async function checkDate(t: Tx, a: Actor, date: string, name?: CommandName) {
     t,
     sql`select id from periods where org=${a.org} and date=${date} and closed=true`,
   );
-  ensure(!closed.length, "This business date is closed", "DATE_CLOSED", 409);
-  const later = await rows(
+  ensure(!closed.length, `Business date ${date} is closed. Reopen it before posting.`, "DATE_CLOSED", 409);
+  const later = await rows<{ date: string }>(
     t,
-    sql`select id from periods where org=${a.org} and date>${date} and closed=true`,
+    sql`select date::text as date from periods where org=${a.org} and date>${date} and closed=true order by date asc`,
   );
-  ensure(
-    !later.length,
-    "Reopen affected later closes before historical posting",
-    "DATE_CLOSED",
-    409,
-  );
+  if (later.length) {
+    const laterDates = later.map((r) => r.date);
+    const laterSummary =
+      laterDates.length <= 4
+        ? laterDates.join(", ")
+        : `${laterDates.slice(0, 3).join(", ")} (+${laterDates.length - 3} more, through ${laterDates[laterDates.length - 1]})`;
+    ensure(
+      false,
+      `Reopen affected later closes (${laterSummary}) before historical posting on ${date}`,
+      "DATE_CLOSED",
+      409,
+    );
+  }
 }
 type Item = {
   id: string;
@@ -732,6 +739,7 @@ export async function command<K extends CommandName>(
       "reopen",
       "adjustment",
       "resolveCloseException",
+      "settleCloseDifference",
     ];
     if (ownerCommands.includes(name)) owner(a);
     if (name === "loan") {
@@ -819,7 +827,8 @@ export async function command<K extends CommandName>(
       "LIVE_SETUP_REQUIRED",
       409,
     );
-    const date = "date" in p ? String(p.date) : businessDate();
+    const date =
+      "date" in p && p.date ? String(p.date) : businessDate();
     if (
       name !== "reopen" &&
       name !== "reject" &&
@@ -867,7 +876,7 @@ async function execute<K extends CommandName>(
       ensure(salesman.active, "Inactive salesman cannot receive new bills");
       let total = D(0);
       const lines = [];
-      for (const l of b.lines) {
+      for (const [lineOrder, l] of b.lines.entries()) {
         if (l.productId) {
           const [prod] = await rows<{
             id: string;
@@ -898,6 +907,7 @@ async function execute<K extends CommandName>(
             amount: pricing.amount,
             snapshot: {
               ...prod,
+              lineOrder,
               masterRate: prod.rate,
               masterBasis: prod.basis,
               rate: pricing.rate,
@@ -951,6 +961,7 @@ async function execute<K extends CommandName>(
             amount: netAmt,
             snapshot: {
               id: null,
+              lineOrder,
               name: l.name!,
               code: l.code || "MANUAL",
               category: l.category || "CF-05 CONFECTIONERY",
@@ -1876,7 +1887,82 @@ async function execute<K extends CommandName>(
         );
       }
       await auditEvent(t, a, "close_exception_resolved", r.closeId, r);
+      await t.execute(
+        sql`update requests set state='resolved' where org=${a.org} and state='pending' and payload->>'command'='settleCloseDifference' and payload->'payload'->>'closeId'=${r.closeId}`,
+      );
       return { id: r.closeId, state: "owner_resolution_recorded" };
+    }
+    case "settleCloseDifference": {
+      owner(a);
+      const r = p as Inputs["settleCloseDifference"];
+      const [close] = await rows<{
+        id: string;
+        date: string;
+        account_id: string;
+        expected: string;
+        counted: string;
+        difference: string;
+        reason: string;
+      }>(
+        t,
+        sql`select id,date::text,account_id,expected::text,counted::text,difference::text,reason from closes where org=${a.org} and id=${r.closeId} and state='closed' for update`,
+      );
+      ensure(
+        close && !D(close.difference).isZero(),
+        "Select an effective cash difference",
+      );
+      const prior = await rows(
+        t,
+        sql`select u.id from audit u where u.org=${a.org} and u.action='close_exception_resolved' and u.target=${r.closeId} and (u.data->>'resolution'='recount_confirmed' or not exists(select 1 from documents d where d.org=u.org and d.reverses=(u.data->>'documentId')::uuid))`,
+      );
+      ensure(!prior.length, "This exception already has an owner resolution");
+      const diff = D(close.difference);
+      const amount = money(diff.abs());
+      const direction = diff.gt(0) ? "increase" : "decrease";
+      const target = "money:" + close.account_id;
+      const combinedReason = [
+        `Close difference (${close.date})`,
+        close.reason,
+        r.note?.trim() && r.note.trim() !== close.reason
+          ? `Owner note: ${r.note.trim()}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const adjPayload: Inputs["adjustment"] = {
+        date,
+        note: combinedReason,
+        target: "money",
+        targetId: close.account_id,
+        direction,
+        amount,
+        category: "cash_over_short",
+        reason: combinedReason,
+      };
+      const saved = await post(
+        t,
+        a,
+        "adjustment",
+        date,
+        amount,
+        adjPayload,
+        direction === "increase"
+          ? [
+              { account: target, debit: amount },
+              { account: "adjustment:cash_over_short", credit: amount },
+            ]
+          : [
+              { account: "adjustment:cash_over_short", debit: amount },
+              { account: target, credit: amount },
+            ],
+      );
+      await auditEvent(t, a, "close_exception_resolved", r.closeId, {
+        closeId: r.closeId,
+        resolution: "linked_correction",
+        documentId: saved.id,
+        reason: combinedReason,
+      });
+      return { id: saved.id, closeId: r.closeId, state: "settled" };
     }
     case "close": {
       const c = p as Inputs["close"];
@@ -1914,9 +2000,9 @@ async function execute<K extends CommandName>(
       const id = crypto.randomUUID();
       for (const x of c.counts) {
         // Validate account belongs to this org (cash or bank)
-        const [acc] = await rows<{ id: string; type: string }>(
+        const [acc] = await rows<{ id: string; type: string; name: string }>(
           t,
-          sql`select id, type from money_accounts where org=${a.org} and id=${x.accountId} and active=true`,
+          sql`select id, type, name from money_accounts where org=${a.org} and id=${x.accountId} and active=true`,
         );
         ensure(acc, `Account ${x.accountId} not found or inactive`);
 
@@ -1926,9 +2012,19 @@ async function execute<K extends CommandName>(
           D(difference).isZero() || x.reason.length >= 3,
           `${acc.type === 'cash' ? 'Cash' : 'Bank'} difference requires an explanation (min 3 chars)`,
         );
+        const closeId = crypto.randomUUID();
         await t.execute(
-          sql`insert into closes(org,date,account_id,expected,counted,difference,reason,state,actor) values(${a.org},${date},${x.accountId},${expected},${x.counted},${difference},${x.reason},'closed',${a.id})`,
+          sql`insert into closes(id,org,date,account_id,expected,counted,difference,reason,state,actor) values(${closeId},${a.org},${date},${x.accountId},${expected},${x.counted},${difference},${x.reason},'closed',${a.id})`,
         );
+        if (!D(difference).isZero()) {
+          const reqReason = `${date} · ${acc.name} · Difference ${D(difference).gt(0) ? "+" : ""}${difference} (${x.reason})`;
+          await t.execute(
+            sql`insert into requests(org,actor,payload,reason) values(${a.org},${a.id},${JSON.stringify({
+              command: "settleCloseDifference",
+              payload: { closeId, note: x.reason },
+            })}::jsonb,${reqReason})`,
+          );
+        }
       }
       await t.execute(
         sql`insert into periods(org,date,closed) values(${a.org},${date},true) on conflict(org,date) do update set closed=true`,
@@ -1945,6 +2041,9 @@ async function execute<K extends CommandName>(
       );
       await t.execute(
         sql`update closes set state='stale' where org=${a.org} and date>=${date} and state='closed'`,
+      );
+      await t.execute(
+        sql`update requests set state='cancelled' where org=${a.org} and state='pending' and payload->>'command'='settleCloseDifference' and (payload->'payload'->>'closeId')::uuid in (select id from closes where org=${a.org} and date>=${date} and state='stale')`,
       );
       await t.execute(
         sql`update reconciliations set state='stale' where org=${a.org} and date>=${date}`,

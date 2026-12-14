@@ -10,6 +10,8 @@ import {
   Printer,
   ChevronDown,
   ChevronUp,
+  ChevronRight,
+  Check,
   Building2,
   Wallet,
   ArrowRight,
@@ -63,11 +65,53 @@ function pickManagerAccounts(accounts: Row[]) {
   };
 }
 
+export type OthersTabId = "foods" | "sony" | "receive" | "expense" | "transfer";
+
+export const OTHERS_TABS: ReadonlyArray<{
+  id: OthersTabId;
+  label: string;
+  icon: typeof Utensils;
+  color: string;
+}> = [
+  {
+    id: "foods",
+    label: "Foods Collection",
+    icon: Utensils,
+    color: "#16a34a",
+  },
+  {
+    id: "sony",
+    label: "Sony Collection",
+    icon: Tv,
+    color: "#7c3aed",
+  },
+  {
+    id: "receive",
+    label: "Other Collections",
+    icon: HandCoins,
+    color: "#8b5cf6",
+  },
+  {
+    id: "expense",
+    label: "Expenses & Staff Salary",
+    icon: Receipt,
+    color: "#ea580c",
+  },
+  {
+    id: "transfer",
+    label: "Cash to Bank Transfer",
+    icon: ArrowLeftRight,
+    color: "#0284c7",
+  },
+];
+
 interface OthersPageProps {
   date: string;
   masters: Row;
   owner: boolean;
   onSelect: (id: string) => void;
+  activeTab?: OthersTabId;
+  onTabChange?: (tab: OthersTabId) => void;
 }
 
 export function OthersPage({
@@ -75,10 +119,15 @@ export function OthersPage({
   masters,
   owner,
   onSelect,
+  activeTab: controlledTab,
+  onTabChange,
 }: OthersPageProps) {
-  const [activeTab, setActiveTab] = useState<
-    "foods" | "sony" | "expense" | "transfer" | "receive"
-  >("foods");
+  const [internalTab, setInternalTab] = useState<OthersTabId>("foods");
+  const activeTab = controlledTab ?? internalTab;
+  const setActiveTab = (tab: OthersTabId) => {
+    setInternalTab(tab);
+    onTabChange?.(tab);
+  };
 
   return (
     <>
@@ -93,38 +142,7 @@ export function OthersPage({
             paddingBottom: 4,
           }}
         >
-          {[
-            {
-              id: "foods" as const,
-              label: "Foods Collection",
-              icon: Utensils,
-              color: "#16a34a",
-            },
-            {
-              id: "sony" as const,
-              label: "Sony Collection",
-              icon: Tv,
-              color: "#7c3aed",
-            },
-            {
-              id: "receive" as const,
-              label: "Other Collections",
-              icon: HandCoins,
-              color: "#8b5cf6",
-            },
-            {
-              id: "expense" as const,
-              label: "Expenses & Staff Salary",
-              icon: Receipt,
-              color: "#ea580c",
-            },
-            {
-              id: "transfer" as const,
-              label: "Cash to Bank Transfer",
-              icon: ArrowLeftRight,
-              color: "#0284c7",
-            },
-          ].map((tab) => {
+          {OTHERS_TABS.map((tab) => {
             const Icon = tab.icon;
             const isSelected = activeTab === tab.id;
             return (
@@ -1715,6 +1733,7 @@ function ExpensesAndSalaryTab({
   const [salaryPeriod, setSalaryPeriod] = useState("");
   const [notes, setNotes] = useState("");
   const [payoutDate, setPayoutDate] = useState(date);
+  const [staffQuickOpen, setStaffQuickOpen] = useState(false);
   useEffect(() => {
     setPayoutDate(date);
   }, [date]);
@@ -1889,8 +1908,272 @@ function ExpensesAndSalaryTab({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <section className="panel" style={{ paddingBottom: 16 }}>
-        {/* Header with Title and Current Date */}
+      <div
+        className="form-grid-mobile"
+        style={{
+          display: "grid",
+          gridTemplateColumns: "minmax(260px, 1fr) minmax(360px, 2fr)",
+          gap: 16,
+          alignItems: "start",
+        }}
+      >
+        {/* Left Permanent Quick-Select Box */}
+        <section className="panel" style={{ margin: 0, padding: "14px 16px" }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              marginBottom: 12,
+              borderBottom: "1px solid #f5f5f4",
+              paddingBottom: 10,
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <Receipt size={16} style={{ color: "#ea580c" }} />
+              <div>
+                <h3 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: "#292524" }}>
+                  Quick Select
+                </h3>
+                <div style={{ fontSize: 11, color: "#78716c", marginTop: 1 }}>
+                  Tap to fill payout category
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            {/* Staff & Employee */}
+            <div>
+              <div
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  textTransform: "uppercase",
+                  letterSpacing: "0.05em",
+                  color: "#78716c",
+                  marginBottom: 7,
+                }}
+              >
+                Staff &amp; Employee
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                {[
+                  { id: "staff_advance", label: "Staff Advance" },
+                  { id: "staff_salary", label: "Staff Salary" },
+                ].map((opt) => {
+                  const isSelected = category === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setCategory(opt.id);
+                        setNotes("");
+                        setPayee("");
+                        setStaffMember("");
+                        setSalaryPeriod("");
+                        setError("");
+                        setSuccess("");
+                      }}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 6,
+                        width: "100%",
+                        minHeight: 34,
+                        padding: "6px 10px",
+                        borderRadius: 8,
+                        border: isSelected ? "1.5px solid #ea580c" : "1px solid #e7e5e4",
+                        background: isSelected ? "#fff7ed" : "#fafaf9",
+                        color: isSelected ? "#c2410c" : "#292524",
+                        fontWeight: isSelected ? 700 : 500,
+                        fontSize: 12.5,
+                        textAlign: "left",
+                        cursor: "pointer",
+                        transition: "all 0.15s ease",
+                      }}
+                    >
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {opt.label}
+                      </span>
+                      {isSelected && <Check size={14} style={{ color: "#ea580c", flexShrink: 0 }} />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Collapsible Quick Select Staff (closed by default) */}
+            {!isOperatingExpense && allStaffRecipients.length > 0 && (
+              <div
+                style={{
+                  border: "1px solid #e7e5e4",
+                  borderRadius: 8,
+                  background: "#fafaf9",
+                  overflow: "hidden",
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setStaffQuickOpen((prev) => !prev)}
+                  aria-expanded={staffQuickOpen}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    width: "100%",
+                    minHeight: 36,
+                    padding: "7px 10px",
+                    border: "none",
+                    background: "transparent",
+                    color: "#292524",
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <Users size={14} style={{ color: "#ea580c" }} />
+                    <span>Quick Select Staff</span>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        background: "#ffedd5",
+                        color: "#c2410c",
+                        padding: "1px 7px",
+                        borderRadius: 9999,
+                      }}
+                    >
+                      {allStaffRecipients.length}
+                    </span>
+                  </span>
+                  {staffQuickOpen ? (
+                    <ChevronDown size={15} style={{ color: "#78716c" }} />
+                  ) : (
+                    <ChevronRight size={15} style={{ color: "#78716c" }} />
+                  )}
+                </button>
+                {staffQuickOpen && (
+                  <div
+                    style={{
+                      display: "flex",
+                      flexWrap: "wrap",
+                      gap: 5,
+                      padding: "8px 10px 10px",
+                      borderTop: "1px solid #e7e5e4",
+                      background: "#ffffff",
+                      maxHeight: 190,
+                      overflowY: "auto",
+                    }}
+                  >
+                    {allStaffRecipients.map((r) => {
+                      const isSelected = staffMember === r.id;
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          onClick={() => setStaffMember(r.id)}
+                          style={{
+                            minHeight: 26,
+                            padding: "3px 9px",
+                            borderRadius: 9999,
+                            border: isSelected ? "1.5px solid #ea580c" : "1px solid #e7e5e4",
+                            background: isSelected ? "#fff7ed" : "#fafaf9",
+                            color: isSelected ? "#c2410c" : "#44403c",
+                            fontWeight: isSelected ? 700 : 500,
+                            fontSize: 11.5,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {r.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Operating Expenses */}
+            <div>
+              <div
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  textTransform: "uppercase",
+                  letterSpacing: "0.05em",
+                  color: "#78716c",
+                  marginBottom: 7,
+                }}
+              >
+                Operating Expenses
+              </div>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr",
+                  gap: 5,
+                }}
+              >
+                {EXPENSE_CATEGORIES.map((cat) => {
+                  const isSelected = category === cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => {
+                        setCategory(cat);
+                        setNotes("");
+                        setPayee("");
+                        setStaffMember("");
+                        setSalaryPeriod("");
+                        setError("");
+                        setSuccess("");
+                      }}
+                      title={cat}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 4,
+                        width: "100%",
+                        minHeight: 32,
+                        padding: "5px 9px",
+                        borderRadius: 7,
+                        border: isSelected ? "1.5px solid #ea580c" : "1px solid #e7e5e4",
+                        background: isSelected ? "#fff7ed" : "#ffffff",
+                        color: isSelected ? "#c2410c" : "#44403c",
+                        fontWeight: isSelected ? 600 : 500,
+                        fontSize: 12,
+                        textAlign: "left",
+                        cursor: "pointer",
+                        transition: "all 0.15s ease",
+                      }}
+                    >
+                      <span
+                        style={{
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {cat}
+                      </span>
+                      {isSelected && <Check size={13} style={{ color: "#ea580c", flexShrink: 0 }} />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Right Side: Unified Form */}
+        <section className="panel" style={{ margin: 0, paddingBottom: 16 }}>
+          {/* Header with Title and Current Date */}
         <div
           style={{
             display: "flex",
@@ -2120,7 +2403,8 @@ function ExpensesAndSalaryTab({
             </div>
           )}
         </form>
-      </section>
+        </section>
+      </div>
 
       {/* Relevant register table */}
       <Documents
@@ -2582,18 +2866,104 @@ function ReceiveFromStaffTab({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <section className="panel" style={{ paddingBottom: 16 }}>
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            marginBottom: 16,
-            borderBottom: "1px solid #f5f5f4",
-            paddingBottom: 8,
-          }}
-        >
-          <HandCoins size={18} style={{ color: "#8b5cf6" }} />
+      <div
+        className="form-grid-mobile"
+        style={{
+          display: "grid",
+          gridTemplateColumns: "minmax(260px, 1fr) minmax(360px, 2fr)",
+          gap: 16,
+          alignItems: "start",
+        }}
+      >
+        {/* Left Permanent Quick-Select Box */}
+        <section className="panel" style={{ margin: 0, padding: "14px 16px" }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              marginBottom: 12,
+              borderBottom: "1px solid #f5f5f4",
+              paddingBottom: 8,
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <HandCoins size={16} style={{ color: "#8b5cf6" }} />
+              <div>
+                <h3 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: "#292524" }}>
+                  Quick Select Source
+                </h3>
+                <div style={{ fontSize: 11, color: "#6d28d9", marginTop: 1 }}>
+                  Click to select in form
+                </div>
+              </div>
+            </div>
+            <span
+              style={{
+                fontSize: 11,
+                fontWeight: 700,
+                background: "#f5f3ff",
+                color: "#6d28d9",
+                padding: "2px 8px",
+                borderRadius: 12,
+              }}
+            >
+              {RECEIVE_FROM_OPTIONS.length} sources
+            </span>
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {RECEIVE_FROM_OPTIONS.map((opt) => {
+              const isSelected = empName === opt;
+              return (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => {
+                    setEmpName(opt);
+                    if (opt !== "others") {
+                      setOtherName("");
+                    }
+                  }}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    width: "100%",
+                    minHeight: 34,
+                    padding: "7px 11px",
+                    borderRadius: 8,
+                    border: isSelected ? "1.5px solid #8b5cf6" : "1px solid #e7e5e4",
+                    background: isSelected ? "#f5f3ff" : "#fafaf9",
+                    color: isSelected ? "#6d28d9" : "#292524",
+                    fontWeight: isSelected ? 700 : 500,
+                    fontSize: 12.5,
+                    textAlign: "left",
+                    cursor: "pointer",
+                    transition: "all 0.15s ease",
+                  }}
+                >
+                  <span>{opt}</span>
+                  {isSelected && <Check size={14} style={{ color: "#8b5cf6", flexShrink: 0 }} />}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Right Side: Other Collections Form */}
+        <section className="panel" style={{ margin: 0, paddingBottom: 16 }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              marginBottom: 16,
+              borderBottom: "1px solid #f5f5f4",
+              paddingBottom: 8,
+            }}
+          >
+            <HandCoins size={18} style={{ color: "#8b5cf6" }} />
           <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: "#292524" }}>
             Other Collections
           </h3>
@@ -2803,7 +3173,8 @@ function ReceiveFromStaffTab({
             </Button>
           </div>
         </form>
-      </section>
+        </section>
+      </div>
 
       {/* Relevant register table */}
       <Documents

@@ -1779,6 +1779,8 @@ aside {
 .app-shell.sidebar-collapsed .brand-copy,
 .app-shell.sidebar-collapsed .workspace-profile,
 .app-shell.sidebar-collapsed .nav-label,
+.app-shell.sidebar-collapsed .nav-expand-btn,
+.app-shell.sidebar-collapsed .nav-sublist,
 .app-shell.sidebar-collapsed .sidebar-bottom .nav-label {
   display: none !important;
 }
@@ -1947,6 +1949,109 @@ nav {
 .nav-item.active:hover {
   background: #e89208;
   color: white;
+}
+
+.nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nav-item-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.nav-item-row .nav-item {
+  padding-right: 38px;
+}
+
+.nav-expand-btn {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: #78716c;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.nav-expand-btn:hover {
+  background: rgba(0, 0, 0, 0.06);
+  color: #292524;
+}
+
+.nav-item-row.active .nav-expand-btn {
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.nav-item-row.active .nav-expand-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+
+.nav-sublist {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-left: 18px;
+  padding-left: 10px;
+  border-left: 1.5px solid #e7e5e4;
+}
+
+.nav-subitem {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  width: 100%;
+  min-height: 34px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: #57534e;
+  font-size: clamp(12.5px, 0.84vw, 14px);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.nav-subitem svg {
+  width: 15px;
+  height: 15px;
+  color: #847d76;
+  flex-shrink: 0;
+}
+
+.nav-subitem:hover {
+  background: #fff4df;
+  color: #92400e;
+}
+
+.nav-subitem:hover svg {
+  color: #92400e;
+}
+
+.nav-subitem.active {
+  background: #fef3c7;
+  color: #92400e;
+  font-weight: 600;
+}
+
+.nav-subitem.active svg {
+  color: #d97706;
 }
 
 .sidebar-bottom {

@@ -23,13 +23,14 @@ import {
   Search,
   Share2,
   ShieldCheck,
+  Unlock,
   X,
 } from "lucide-react";
 import {
   rowsSchema, rowSchema, commandResult, cleanMoney, cleanDecimal,
   encodeCsvRows,
 } from "@ledger/contracts";
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import { Button, Field, Empty, Table, DocLink, NoteTooltip, ActorBadge } from "../components/ui";
 import {
   NoteDenominationCounter,
@@ -1298,6 +1299,94 @@ export function StockVerificationReport({
           )}
         </div>
       </div>
+      {/* REOPEN BUSINESS DATE MODAL OVERLAY */}
+      {isReopenOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 42, 0.65)",
+            backdropFilter: "blur(2px)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 9999,
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              background: "#ffffff",
+              borderRadius: 14,
+              boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.2)",
+              maxWidth: 480,
+              width: "100%",
+              overflow: "hidden",
+            }}
+          >
+            <div style={{ background: "#b45309", padding: "16px 20px", color: "#ffffff", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 16 }}>Reopen Business Date: {dateLabel(selectedDate)}</h3>
+                <small style={{ color: "#fef3c7", fontSize: 12 }}>Owner override to allow historical posting or corrections</small>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsReopenOpen(false)}
+                disabled={closeBusy}
+                style={{ background: "none", border: "none", color: "#ffffff", cursor: "pointer", fontSize: 18 }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleReopenDay} style={{ padding: "20px" }}>
+              <div style={{ background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 8, padding: "10px 12px", marginBottom: 14, fontSize: 12.5, color: "#78350f" }}>
+                Reopening <strong>{dateLabel(selectedDate)}</strong> will also reopen any closed dates on or after{" "}
+                <strong>{dateLabel(selectedDate)}</strong>. Affected cash-close and bank reconciliation snapshots will be marked{" "}
+                <strong>stale</strong> so they can be reviewed and re-closed after your changes.
+              </div>
+
+              {closeError && (
+                <div role="alert" className="error" style={{ marginBottom: 14, fontSize: 13 }}>
+                  {closeError}
+                </div>
+              )}
+
+              <Field label="Reason for reopening (min 3 chars) *">
+                <input
+                  value={reopenReason}
+                  onChange={(e) => setReopenReason(e.target.value)}
+                  placeholder="e.g. Post missed bill or correct cash entry"
+                  required
+                  minLength={3}
+                  autoFocus
+                />
+              </Field>
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 16 }}>
+                <Button
+                  type="button"
+                  className="secondary"
+                  onClick={() => setIsReopenOpen(false)}
+                  disabled={closeBusy}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  className="primary"
+                  disabled={closeBusy}
+                  style={{ background: "#b45309", borderColor: "#92400e" }}
+                >
+                  {closeBusy ? "Reopening…" : "Confirm Reopen"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
@@ -1306,10 +1395,12 @@ export function DailyDayLedgerReport({
   masters,
   onSelect,
   defaultDate,
+  owner = false,
 }: {
   masters: Row;
   onSelect?: (id: string) => void;
   defaultDate: string;
+  owner?: boolean;
 }) {
   const qc = useQueryClient();
   const [selectedDate, setSelectedDate] = useState(defaultDate);
@@ -1323,6 +1414,9 @@ export function DailyDayLedgerReport({
   const [closeBusy, setCloseBusy] = useState(false);
   const [closeError, setCloseError] = useState("");
   const [closeSuccess, setCloseSuccess] = useState("");
+  const [closeNeedsReopen, setCloseNeedsReopen] = useState(false);
+  const [isReopenOpen, setIsReopenOpen] = useState(false);
+  const [reopenReason, setReopenReason] = useState("");
 
   const today = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata",
@@ -1341,6 +1435,9 @@ export function DailyDayLedgerReport({
   useEffect(() => {
     setCloseSuccess("");
     setCloseError("");
+    setCloseNeedsReopen(false);
+    setIsReopenOpen(false);
+    setReopenReason("");
     setDenomCounts(emptyDenominationCounts());
     setExtraModalDenoms({});
     setModalDenomOpen({});
@@ -1382,6 +1479,7 @@ export function DailyDayLedgerReport({
   const handleOpenCloseModal = (overrideTotal?: string) => {
     setCloseError("");
     setCloseSuccess("");
+    setCloseNeedsReopen(false);
     const initialCounts: Record<string, string> = {};
     const denomTotal = hasAnyDenominationInput(denomCounts)
       ? formatCents(computeDenominationTotalCents(denomCounts))
@@ -1404,6 +1502,7 @@ export function DailyDayLedgerReport({
     setCloseBusy(true);
     setCloseError("");
     setCloseSuccess("");
+    setCloseNeedsReopen(false);
     try {
       for (const acc of accountsToClose) {
         const id = acc.account_id;
@@ -1436,6 +1535,42 @@ export function DailyDayLedgerReport({
       await api("commands/close", commandResult, payload, "POST", crypto.randomUUID());
       setCloseSuccess(`Day ${selectedDate} closed successfully.`);
       setIsClosingOpen(false);
+      await qc.invalidateQueries({ queryKey: ["day-ledger"] });
+      await qc.invalidateQueries({ queryKey: ["report"] });
+      await qc.invalidateQueries({ queryKey: ["unclosed_check"] });
+      await qc.invalidateQueries({ queryKey: ["dashboard"] });
+    } catch (err: unknown) {
+      setCloseError(err instanceof Error ? err.message : String(err));
+      if (err instanceof ApiError && err.code === "DATE_CLOSED") {
+        setCloseNeedsReopen(true);
+      }
+    } finally {
+      setCloseBusy(false);
+    }
+  };
+
+  const handleReopenDay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCloseBusy(true);
+    setCloseError("");
+    setCloseSuccess("");
+    try {
+      if (reopenReason.trim().length < 3) {
+        throw new Error("Reason for reopening must be at least 3 characters.");
+      }
+      await api(
+        "commands/reopen",
+        commandResult,
+        { date: selectedDate, reason: reopenReason.trim() },
+        "POST",
+        crypto.randomUUID(),
+      );
+      setCloseSuccess(
+        `Day ${dateLabel(selectedDate)} (and any later closed days) reopened. Affected close snapshots are now marked stale.`,
+      );
+      setIsReopenOpen(false);
+      setReopenReason("");
+      setCloseNeedsReopen(false);
       await qc.invalidateQueries({ queryKey: ["day-ledger"] });
       await qc.invalidateQueries({ queryKey: ["report"] });
       await qc.invalidateQueries({ queryKey: ["unclosed_check"] });
@@ -1629,6 +1764,31 @@ export function DailyDayLedgerReport({
               <span>Close Cash Day</span>
             </Button>
           )}
+
+          {d && d.is_closed && owner && (
+            <Button
+              className="secondary"
+              onClick={() => {
+                setCloseError("");
+                setCloseSuccess("");
+                setReopenReason("");
+                setIsReopenOpen(true);
+              }}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                fontSize: 13,
+                padding: "7px 16px",
+                background: "#fffbeb",
+                borderColor: "#f59e0b",
+                color: "#92400e",
+              }}
+            >
+              <Unlock size={15} />
+              <span>Reopen Date</span>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -1730,7 +1890,32 @@ export function DailyDayLedgerReport({
             <form onSubmit={handleCloseDay} style={{ padding: "20px" }}>
               {closeError && (
                 <div role="alert" className="error" style={{ marginBottom: 16, fontSize: 13 }}>
-                  {closeError}
+                  <div>{closeError}</div>
+                  {closeNeedsReopen && owner && (
+                    <div style={{ marginTop: 10 }}>
+                      <Button
+                        type="button"
+                        className="secondary"
+                        disabled={closeBusy}
+                        onClick={() => {
+                          setIsClosingOpen(false);
+                          setCloseError("");
+                          setCloseNeedsReopen(false);
+                          setReopenReason("");
+                          setIsReopenOpen(true);
+                        }}
+                        style={{
+                          fontSize: 12,
+                          padding: "5px 12px",
+                          background: "#fffbeb",
+                          borderColor: "#f59e0b",
+                          color: "#92400e",
+                        }}
+                      >
+                        <Unlock size={13} /> Reopen affected closes from {dateLabel(selectedDate)}
+                      </Button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1848,6 +2033,94 @@ export function DailyDayLedgerReport({
                   style={{ background: "#0f766e", borderColor: "#0d9488" }}
                 >
                   {closeBusy ? "Closing & Locking..." : "Confirm & Lock Day Close"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* REOPEN BUSINESS DATE MODAL OVERLAY */}
+      {isReopenOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 42, 0.65)",
+            backdropFilter: "blur(2px)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 9999,
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              background: "#ffffff",
+              borderRadius: 14,
+              boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.2)",
+              maxWidth: 480,
+              width: "100%",
+              overflow: "hidden",
+            }}
+          >
+            <div style={{ background: "#b45309", padding: "16px 20px", color: "#ffffff", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 16 }}>Reopen Business Date: {dateLabel(selectedDate)}</h3>
+                <small style={{ color: "#fef3c7", fontSize: 12 }}>Owner override to allow historical posting or corrections</small>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsReopenOpen(false)}
+                disabled={closeBusy}
+                style={{ background: "none", border: "none", color: "#ffffff", cursor: "pointer", fontSize: 18 }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleReopenDay} style={{ padding: "20px" }}>
+              <div style={{ background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 8, padding: "10px 12px", marginBottom: 14, fontSize: 12.5, color: "#78350f" }}>
+                Reopening <strong>{dateLabel(selectedDate)}</strong> will also reopen any closed dates on or after{" "}
+                <strong>{dateLabel(selectedDate)}</strong>. Affected cash-close and bank reconciliation snapshots will be marked{" "}
+                <strong>stale</strong> so they can be reviewed and re-closed after your changes.
+              </div>
+
+              {closeError && (
+                <div role="alert" className="error" style={{ marginBottom: 14, fontSize: 13 }}>
+                  {closeError}
+                </div>
+              )}
+
+              <Field label="Reason for reopening (min 3 chars) *">
+                <input
+                  value={reopenReason}
+                  onChange={(e) => setReopenReason(e.target.value)}
+                  placeholder="e.g. Post missed bill or correct cash entry"
+                  required
+                  minLength={3}
+                  autoFocus
+                />
+              </Field>
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 16 }}>
+                <Button
+                  type="button"
+                  className="secondary"
+                  onClick={() => setIsReopenOpen(false)}
+                  disabled={closeBusy}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  className="primary"
+                  disabled={closeBusy}
+                  style={{ background: "#b45309", borderColor: "#92400e" }}
+                >
+                  {closeBusy ? "Reopening…" : "Confirm Reopen"}
                 </Button>
               </div>
             </form>
@@ -2744,6 +3017,94 @@ export function OnlineVerificationReport({
           </Button>
         </div>
       )}
+      {/* REOPEN BUSINESS DATE MODAL OVERLAY */}
+      {isReopenOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 42, 0.65)",
+            backdropFilter: "blur(2px)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 9999,
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              background: "#ffffff",
+              borderRadius: 14,
+              boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.2)",
+              maxWidth: 480,
+              width: "100%",
+              overflow: "hidden",
+            }}
+          >
+            <div style={{ background: "#b45309", padding: "16px 20px", color: "#ffffff", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 16 }}>Reopen Business Date: {dateLabel(selectedDate)}</h3>
+                <small style={{ color: "#fef3c7", fontSize: 12 }}>Owner override to allow historical posting or corrections</small>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsReopenOpen(false)}
+                disabled={closeBusy}
+                style={{ background: "none", border: "none", color: "#ffffff", cursor: "pointer", fontSize: 18 }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleReopenDay} style={{ padding: "20px" }}>
+              <div style={{ background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 8, padding: "10px 12px", marginBottom: 14, fontSize: 12.5, color: "#78350f" }}>
+                Reopening <strong>{dateLabel(selectedDate)}</strong> will also reopen any closed dates on or after{" "}
+                <strong>{dateLabel(selectedDate)}</strong>. Affected cash-close and bank reconciliation snapshots will be marked{" "}
+                <strong>stale</strong> so they can be reviewed and re-closed after your changes.
+              </div>
+
+              {closeError && (
+                <div role="alert" className="error" style={{ marginBottom: 14, fontSize: 13 }}>
+                  {closeError}
+                </div>
+              )}
+
+              <Field label="Reason for reopening (min 3 chars) *">
+                <input
+                  value={reopenReason}
+                  onChange={(e) => setReopenReason(e.target.value)}
+                  placeholder="e.g. Post missed bill or correct cash entry"
+                  required
+                  minLength={3}
+                  autoFocus
+                />
+              </Field>
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 16 }}>
+                <Button
+                  type="button"
+                  className="secondary"
+                  onClick={() => setIsReopenOpen(false)}
+                  disabled={closeBusy}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  className="primary"
+                  disabled={closeBusy}
+                  style={{ background: "#b45309", borderColor: "#92400e" }}
+                >
+                  {closeBusy ? "Reopening…" : "Confirm Reopen"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
@@ -2754,12 +3115,14 @@ export function ReportExplorer({
   activeTab: propActiveTab,
   setActiveTab: propSetActiveTab,
   reportDate,
+  owner = false,
 }: {
   masters: Row;
   onSelect?: (id: string) => void;
   activeTab?: string;
   setActiveTab?: (tab: string) => void;
   reportDate?: string;
+  owner?: boolean;
 }) {
   const today = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata",
@@ -3130,7 +3493,7 @@ export function ReportExplorer({
       </div>
 
       {activeTab === "day_ledger" ? (
-        <DailyDayLedgerReport masters={masters} onSelect={onSelect} defaultDate={reportDate || to || today} />
+        <DailyDayLedgerReport masters={masters} onSelect={onSelect} defaultDate={reportDate || to || today} owner={owner} />
       ) : activeTab === "online_verification" ? (
         <OnlineVerificationReport masters={masters} onSelect={onSelect} defaultDate={to || today} />
       ) : activeTab === "stock_verification" ? (
@@ -3740,7 +4103,95 @@ export function ReportExplorer({
               </>
             )}
           </div>
-        </section>
+          {/* REOPEN BUSINESS DATE MODAL OVERLAY */}
+      {isReopenOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 42, 0.65)",
+            backdropFilter: "blur(2px)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 9999,
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              background: "#ffffff",
+              borderRadius: 14,
+              boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.2)",
+              maxWidth: 480,
+              width: "100%",
+              overflow: "hidden",
+            }}
+          >
+            <div style={{ background: "#b45309", padding: "16px 20px", color: "#ffffff", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 16 }}>Reopen Business Date: {dateLabel(selectedDate)}</h3>
+                <small style={{ color: "#fef3c7", fontSize: 12 }}>Owner override to allow historical posting or corrections</small>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsReopenOpen(false)}
+                disabled={closeBusy}
+                style={{ background: "none", border: "none", color: "#ffffff", cursor: "pointer", fontSize: 18 }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleReopenDay} style={{ padding: "20px" }}>
+              <div style={{ background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 8, padding: "10px 12px", marginBottom: 14, fontSize: 12.5, color: "#78350f" }}>
+                Reopening <strong>{dateLabel(selectedDate)}</strong> will also reopen any closed dates on or after{" "}
+                <strong>{dateLabel(selectedDate)}</strong>. Affected cash-close and bank reconciliation snapshots will be marked{" "}
+                <strong>stale</strong> so they can be reviewed and re-closed after your changes.
+              </div>
+
+              {closeError && (
+                <div role="alert" className="error" style={{ marginBottom: 14, fontSize: 13 }}>
+                  {closeError}
+                </div>
+              )}
+
+              <Field label="Reason for reopening (min 3 chars) *">
+                <input
+                  value={reopenReason}
+                  onChange={(e) => setReopenReason(e.target.value)}
+                  placeholder="e.g. Post missed bill or correct cash entry"
+                  required
+                  minLength={3}
+                  autoFocus
+                />
+              </Field>
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 16 }}>
+                <Button
+                  type="button"
+                  className="secondary"
+                  onClick={() => setIsReopenOpen(false)}
+                  disabled={closeBusy}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  className="primary"
+                  disabled={closeBusy}
+                  style={{ background: "#b45309", borderColor: "#92400e" }}
+                >
+                  {closeBusy ? "Reopening…" : "Confirm Reopen"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </section>
       )}
     </div>
   );
@@ -3865,6 +4316,94 @@ export function BookExplorer({
         </>
       ) : (
         <p>Loading account book…</p>
+      )}
+      {/* REOPEN BUSINESS DATE MODAL OVERLAY */}
+      {isReopenOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 42, 0.65)",
+            backdropFilter: "blur(2px)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 9999,
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              background: "#ffffff",
+              borderRadius: 14,
+              boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.2)",
+              maxWidth: 480,
+              width: "100%",
+              overflow: "hidden",
+            }}
+          >
+            <div style={{ background: "#b45309", padding: "16px 20px", color: "#ffffff", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 16 }}>Reopen Business Date: {dateLabel(selectedDate)}</h3>
+                <small style={{ color: "#fef3c7", fontSize: 12 }}>Owner override to allow historical posting or corrections</small>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsReopenOpen(false)}
+                disabled={closeBusy}
+                style={{ background: "none", border: "none", color: "#ffffff", cursor: "pointer", fontSize: 18 }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleReopenDay} style={{ padding: "20px" }}>
+              <div style={{ background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 8, padding: "10px 12px", marginBottom: 14, fontSize: 12.5, color: "#78350f" }}>
+                Reopening <strong>{dateLabel(selectedDate)}</strong> will also reopen any closed dates on or after{" "}
+                <strong>{dateLabel(selectedDate)}</strong>. Affected cash-close and bank reconciliation snapshots will be marked{" "}
+                <strong>stale</strong> so they can be reviewed and re-closed after your changes.
+              </div>
+
+              {closeError && (
+                <div role="alert" className="error" style={{ marginBottom: 14, fontSize: 13 }}>
+                  {closeError}
+                </div>
+              )}
+
+              <Field label="Reason for reopening (min 3 chars) *">
+                <input
+                  value={reopenReason}
+                  onChange={(e) => setReopenReason(e.target.value)}
+                  placeholder="e.g. Post missed bill or correct cash entry"
+                  required
+                  minLength={3}
+                  autoFocus
+                />
+              </Field>
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 16 }}>
+                <Button
+                  type="button"
+                  className="secondary"
+                  onClick={() => setIsReopenOpen(false)}
+                  disabled={closeBusy}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  className="primary"
+                  disabled={closeBusy}
+                  style={{ background: "#b45309", borderColor: "#92400e" }}
+                >
+                  {closeBusy ? "Reopening…" : "Confirm Reopen"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </section>
   );
@@ -4081,6 +4620,94 @@ export function ItcExportPage({
               })}
             </tbody>
           </table>
+        </div>
+      )}
+      {/* REOPEN BUSINESS DATE MODAL OVERLAY */}
+      {isReopenOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 42, 0.65)",
+            backdropFilter: "blur(2px)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 9999,
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              background: "#ffffff",
+              borderRadius: 14,
+              boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.2)",
+              maxWidth: 480,
+              width: "100%",
+              overflow: "hidden",
+            }}
+          >
+            <div style={{ background: "#b45309", padding: "16px 20px", color: "#ffffff", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 16 }}>Reopen Business Date: {dateLabel(selectedDate)}</h3>
+                <small style={{ color: "#fef3c7", fontSize: 12 }}>Owner override to allow historical posting or corrections</small>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsReopenOpen(false)}
+                disabled={closeBusy}
+                style={{ background: "none", border: "none", color: "#ffffff", cursor: "pointer", fontSize: 18 }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleReopenDay} style={{ padding: "20px" }}>
+              <div style={{ background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 8, padding: "10px 12px", marginBottom: 14, fontSize: 12.5, color: "#78350f" }}>
+                Reopening <strong>{dateLabel(selectedDate)}</strong> will also reopen any closed dates on or after{" "}
+                <strong>{dateLabel(selectedDate)}</strong>. Affected cash-close and bank reconciliation snapshots will be marked{" "}
+                <strong>stale</strong> so they can be reviewed and re-closed after your changes.
+              </div>
+
+              {closeError && (
+                <div role="alert" className="error" style={{ marginBottom: 14, fontSize: 13 }}>
+                  {closeError}
+                </div>
+              )}
+
+              <Field label="Reason for reopening (min 3 chars) *">
+                <input
+                  value={reopenReason}
+                  onChange={(e) => setReopenReason(e.target.value)}
+                  placeholder="e.g. Post missed bill or correct cash entry"
+                  required
+                  minLength={3}
+                  autoFocus
+                />
+              </Field>
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 16 }}>
+                <Button
+                  type="button"
+                  className="secondary"
+                  onClick={() => setIsReopenOpen(false)}
+                  disabled={closeBusy}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  className="primary"
+                  disabled={closeBusy}
+                  style={{ background: "#b45309", borderColor: "#92400e" }}
+                >
+                  {closeBusy ? "Reopening…" : "Confirm Reopen"}
+                </Button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </section>

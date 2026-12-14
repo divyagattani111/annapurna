@@ -339,6 +339,13 @@ export const commands = {
       reason: z.string().min(3).max(2000),
     })
     .strict(),
+  settleCloseDifference: z
+    .object({
+      closeId: id,
+      note,
+      date: date.optional(),
+    })
+    .strict(),
   close: z
     .object({
       date,

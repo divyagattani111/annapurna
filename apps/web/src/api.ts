@@ -11,6 +11,17 @@ import {
 } from "@ledger/contracts";
 import { type Row } from "./utils/helpers";
 
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public code?: string,
+    public status?: number,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
 export async function api<T = Row>(
   path: string,
   schema: z.ZodType<T> = rowSchema as z.ZodType<T>,
@@ -31,7 +42,9 @@ export async function api<T = Row>(
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.message ?? "Request failed");
+  if (!response.ok) {
+    throw new ApiError(data.message ?? "Request failed", data.code, response.status);
+  }
   const resource = path.split("?")[0];
   const validated =
     resource === "dashboard"
