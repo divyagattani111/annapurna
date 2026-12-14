@@ -319,7 +319,11 @@ async function post(
           ? "SONY-RECEIPT"
           : kind === "employee_receipt"
             ? "EMP-RECEIPT"
-            : kind.toUpperCase(),
+            : kind === "hamali_online"
+              ? "HAMALI-ONL"
+              : kind === "hamali_cash"
+                ? "HAMALI-CASH"
+                : kind.toUpperCase(),
     number = `${series.documentPrefix ?? ""}${prefix}-${issued.padStart(6, "0")}`;
 
   let customerId: string | null = null;
@@ -1225,6 +1229,37 @@ async function execute<K extends CommandName>(
         await t.execute(
           sql`update receipt_claims set state='confirmed',document_id=${r.id} where id=${v.claimId} and org=${a.org}`,
         );
+      } else if (String(c.reference || "").startsWith("HAMALI:")) {
+        // Verification of a Hamali online collection claim
+        positive(String(c.amount));
+        await account(t, a, String(c.account_id), "bank");
+        const partyLabel = String(c.reference || "").slice(7).trim() || "Hamali Online";
+        r = await post(
+          t,
+          a,
+          "hamali_online",
+          date,
+          money(String(c.amount)),
+          {
+            party: partyLabel,
+            method: "online",
+            cashAmount: "0.00",
+            bankAmount: money(String(c.amount)),
+            bankAccountId: String(c.account_id),
+            claimId: v.claimId,
+            reference: v.bankIdentity,
+            note: v.evidence || "",
+            verified: true,
+          },
+          [
+            { account: cash(String(c.account_id)), debit: money(String(c.amount)) },
+            { account: "revenue:hamali", credit: money(String(c.amount)) },
+          ],
+        );
+        await bankIdentity(t, a, String(c.account_id), v.bankIdentity, r.id);
+        await t.execute(
+          sql`update receipt_claims set state='confirmed',document_id=${r.id} where id=${v.claimId} and org=${a.org}`,
+        );
       } else {
         r = await receive(t, a, {
           salesmanId: String(c.salesman_id),
@@ -1842,7 +1877,7 @@ async function execute<K extends CommandName>(
         original.salesman_id ? String(original.salesman_id) : undefined,
         r.documentId,
       );
-      if (original.kind === "receipt" || original.kind === "foods_receipt" || original.kind === "sony_receipt") {
+      if (original.kind === "receipt" || original.kind === "foods_receipt" || original.kind === "sony_receipt" || original.kind === "hamali_online") {
         await t.execute(
           sql`update receipt_claims set state='reversed', reason=coalesce(reason || ' · ', '') || 'Reversed: ' || ${r.reason} where org=${a.org} and document_id=${r.documentId}`,
         );
@@ -2232,6 +2267,92 @@ async function execute<K extends CommandName>(
         [
           { account: cash(r.accountId), debit: r.amount },
           { account: "liability:staff", credit: r.amount },
+        ],
+      );
+    }
+    case "hamaliOnline": {
+      const r = p as Inputs["hamaliOnline"];
+      positive(r.amount);
+      let bankAccId = r.bankAccountId;
+      if (!bankAccId) {
+        const [bankAcc] = await rows(
+          t,
+          sql`select id from money_accounts where org=${a.org} and type='bank' and active order by name limit 1`,
+        );
+        ensure(bankAcc, "No active bank account configured");
+        bankAccId = String(bankAcc.id);
+      } else {
+        await account(t, a, bankAccId, "bank");
+      }
+      const party = r.party?.trim() || "Hamali Online";
+      if (r.verified === false) {
+        const claimId = crypto.randomUUID();
+        const refLabel = `HAMALI:${(r.reference?.trim() || r.note?.trim() || party).slice(0, 180)}`;
+        await t.execute(
+          sql`insert into receipt_claims(id, org, salesman_id, foods_salesman_id, amount, account_id, actual_date, reference, state, actor)
+              values(${claimId}, ${a.org}, null, null, ${money(r.amount)}, ${bankAccId}, ${date}, ${refLabel}, 'pending', ${a.id})`,
+        );
+        await auditEvent(t, a, "hamali_online_claim", claimId, {
+          ...r,
+          bankAccountId: bankAccId,
+          party,
+        });
+        return { id: claimId, state: "pending", amount: money(r.amount) };
+      }
+      return post(
+        t,
+        a,
+        "hamali_online",
+        date,
+        money(r.amount),
+        {
+          party,
+          method: "online",
+          cashAmount: "0.00",
+          bankAmount: money(r.amount),
+          bankAccountId: bankAccId,
+          reference: r.reference?.trim() || "",
+          note: r.note?.trim() || "",
+          verified: true,
+        },
+        [
+          { account: cash(bankAccId), debit: money(r.amount) },
+          { account: "revenue:hamali", credit: money(r.amount) },
+        ],
+      );
+    }
+    case "hamaliCash": {
+      const r = p as Inputs["hamaliCash"];
+      positive(r.amount);
+      let cashAccId = r.cashAccountId;
+      if (!cashAccId) {
+        const [cashAcc] = await rows(
+          t,
+          sql`select id from money_accounts where org=${a.org} and type='cash' and active order by name limit 1`,
+        );
+        ensure(cashAcc, "No active cash account configured");
+        cashAccId = String(cashAcc.id);
+      } else {
+        await account(t, a, cashAccId, "cash");
+      }
+      const party = r.party?.trim() || "Hamali Cash";
+      return post(
+        t,
+        a,
+        "hamali_cash",
+        date,
+        money(r.amount),
+        {
+          party,
+          method: "cash",
+          cashAmount: money(r.amount),
+          bankAmount: "0.00",
+          cashAccountId: cashAccId,
+          note: r.note?.trim() || "",
+        },
+        [
+          { account: "expense:hamali", debit: money(r.amount) },
+          { account: cash(cashAccId), credit: money(r.amount) },
         ],
       );
     }

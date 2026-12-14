@@ -51,6 +51,25 @@ describe("Exact decimal domain rules", () => {
     expect(commands.receipt.safeParse({ amount: 4000 }).success).toBe(false);
     expect(commands.bill.safeParse({ amount: "4000.00" }).success).toBe(false);
     expect(commands.receiveSalesmanCash.safeParse({ amount: 500 }).success).toBe(false);
+    expect(
+      commands.hamaliOnline.safeParse({
+        date: "2026-12-14",
+        amount: "1250.00",
+        verified: true,
+      }).success,
+    ).toBe(true);
+    expect(
+      commands.hamaliCash.safeParse({
+        date: "2026-12-14",
+        amount: "500.00",
+      }).success,
+    ).toBe(true);
+    expect(
+      commands.hamaliCash.safeParse({
+        date: "2026-12-14",
+        amount: "abc",
+      }).success,
+    ).toBe(false);
   });
   test("Direct route salesman identification via route === 'Direct to Customers'", () => {
     expect(isDirectRouteSalesman({ route: "Direct to Customers" })).toBe(true);

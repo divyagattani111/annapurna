@@ -767,7 +767,8 @@ export function MasterRecordsManager({
           {salesmen.map((s) => {
             const isEditing = editingItem?.type === "salesmen" && editingItem?.id === str(s.id);
             const phone = str(s.phone || (s.details as Row | undefined)?.phone);
-            const route = str((s.details as Row | undefined)?.route);
+            const rawRoute = str((s.details as Row | undefined)?.route || s.route);
+            const route = rawRoute === "In Office" ? "Retail" : rawRoute;
             const limit = s.credit_limit !== null && s.credit_limit !== undefined
               ? `₹${str(s.credit_limit)}`
               : "No limit set";
@@ -1507,7 +1508,10 @@ export function SalesmanPolicyEditor({
   const [phone, setPhone] = useState(
     str(salesman.phone || (salesman.details as Row | undefined)?.phone),
   );
-  const [route, setRoute] = useState(str((salesman.details as Row | undefined)?.route));
+  const [route, setRoute] = useState(() => {
+    const r = str((salesman.details as Row | undefined)?.route || salesman.route);
+    return r === "In Office" ? "Retail" : r;
+  });
   const [itcId, setItcId] = useState(str((salesman.details as Row | undefined)?.itc_id));
   const [beatCode, setBeatCode] = useState(str((salesman.details as Row | undefined)?.beat_code));
   const [beatName, setBeatName] = useState(str((salesman.details as Row | undefined)?.beat_name));

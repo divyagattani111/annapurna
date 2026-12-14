@@ -172,6 +172,8 @@ const commandSection: Partial<Record<CommandName, string>> = {
   unidentified: "Others",
   identify: "Others",
   foodsReceipt: "Others",
+  hamaliOnline: "Others",
+  hamaliCash: "Others",
 };
 
 function App() {
@@ -2923,6 +2925,8 @@ const labels: Record<CommandName, string> = {
   foodsReceipt: "Foods payment receipt",
   sonyReceipt: "Sony collection receipt",
   employeeReceipt: "Employee advance / recovery receipt",
+  hamaliOnline: "Hamali received online",
+  hamaliCash: "Hamali given cash",
   receiveSalesmanCash: "Receive salesman cash into till",
   initiateCashHandover: "Initiate cash handover to manager",
   confirmCashHandover: "Confirm cash handover into till",

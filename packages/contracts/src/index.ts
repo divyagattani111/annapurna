@@ -410,6 +410,26 @@ export const commands = {
       note: z.string().max(2000).optional(),
     })
     .strict(),
+  hamaliOnline: z
+    .object({
+      ...base,
+      party: z.string().max(200).optional(),
+      amount: money,
+      bankAccountId: id.optional(),
+      reference: z.string().max(200).optional(),
+      verified: z.boolean().default(true),
+      note: z.string().max(2000).optional(),
+    })
+    .strict(),
+  hamaliCash: z
+    .object({
+      ...base,
+      party: z.string().max(200).optional(),
+      amount: money,
+      cashAccountId: id.optional(),
+      note: z.string().max(2000).optional(),
+    })
+    .strict(),
   receiveSalesmanCash: z
     .object({
       ...base,

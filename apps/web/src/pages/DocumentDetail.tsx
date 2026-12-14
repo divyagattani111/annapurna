@@ -326,6 +326,8 @@ export function WhatsAppShareModal({
 
   const isSonyKind = kind === "sony_receipt";
 
+  const isHamaliKind = kind === "hamali_online" || kind === "hamali_cash";
+
   const rawPhone = isEmployeeKind
     ? str(doc.employee_phone || data.employeePhone || "")
     : isFoodsKind
@@ -342,7 +344,9 @@ export function WhatsAppShareModal({
       ? str(data.foodsSalesman ?? doc.foods_salesman_name ?? "Foods Salesman")
       : isSonyKind
         ? str(data.area ? `Sony Area: ${data.area}` : "Sony Collection")
-        : doc.salesman_id
+        : isHamaliKind
+          ? str(data.party ?? (kind === "hamali_online" ? "Hamali Online" : "Hamali Cash"))
+          : doc.salesman_id
           ? str(data.salesmanName ?? "Salesman")
           : "Owner (Business Record)";
 

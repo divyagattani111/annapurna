@@ -3320,11 +3320,13 @@ export function ReportExplorer({
           t === "receipt_online" ||
           t.startsWith("foods_receipt") ||
           t.startsWith("sony_receipt") ||
+          t === "hamali_online" ||
           t === "employee_receipt"
         ) {
           collections = collections.plus(amt);
         } else if (
           t === "expense" ||
+          t === "hamali_cash" ||
           t === "salary" ||
           t === "staff" ||
           t === "given" ||
@@ -3797,6 +3799,8 @@ export function ReportExplorer({
                         <option value="foods_receipt">Foods Receipt (All)</option>
                         <option value="sony_receipt_cash">Sony Receipt Cash</option>
                         <option value="sony_receipt_online">Sony Receipt Online</option>
+                        <option value="hamali_online">Hamali Received Online</option>
+                        <option value="hamali_cash">Hamali Given Cash</option>
                         <option value="sales_return">Sales Return</option>
                         <option value="expense">Expense</option>
                         <option value="salary">Salary</option>

@@ -480,7 +480,7 @@ app.get("/api/v1/dashboard", async (c) =>
         ),
         rows(
           t,
-          sql`select p.*,coalesce(s.name,fs.name,'Foods') salesman_name,m.name account_name from receipt_claims p left join salesmen s on s.id=p.salesman_id left join foods_salesmen fs on fs.id=p.foods_salesman_id join money_accounts m on m.id=p.account_id where p.org=${a.org} and p.state='pending' order by p.created_at limit 100`,
+          sql`select p.*,case when p.reference like 'HAMALI:%' then 'Hamali' else coalesce(s.name,fs.name,'Foods') end salesman_name,m.name account_name from receipt_claims p left join salesmen s on s.id=p.salesman_id left join foods_salesmen fs on fs.id=p.foods_salesman_id join money_accounts m on m.id=p.account_id where p.org=${a.org} and p.state='pending' order by p.created_at limit 100`,
         ),
         rows(
           t,
@@ -3467,6 +3467,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
             when d.kind = 'receipt' then coalesce(s.name, d.data->>'salesmanName', 'Salesman')
             when d.kind = 'transfer' then coalesce(s.name, d.data->>'salesmanName', 'Direct to Customers Online Handover')
             when d.kind = 'employee_receipt' then coalesce(d.data->>'employeeName', d.data->>'payee', 'Staff recovery')
+            when d.kind = 'hamali_online' then coalesce(d.data->>'party', 'Hamali Online')
             when d.kind = 'repay' then coalesce(d.data->>'counterparty', d.data->>'payee', 'Loan / Advance Repaid')
             else coalesce(d.data->>'counterparty', d.data->>'payee', 'Other')
           end as party,
@@ -3488,6 +3489,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
             ))
             or (d.kind = 'foods_receipt' and (coalesce(d.data->>'method', '') = 'online' or coalesce((d.data->>'bankAmount')::numeric, 0) > 0))
             or (d.kind = 'sony_receipt' and (coalesce(d.data->>'method', '') = 'online' or coalesce((d.data->>'bankAmount')::numeric, 0) > 0))
+            or d.kind = 'hamali_online'
             or (d.kind in ('employee_receipt', 'loan', 'repay') and exists(
               select 1 from journal j
               join money_accounts m on j.account = 'money:' || m.id::text and m.org = j.org
@@ -3737,6 +3739,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
   let salariesCashOut = new Decimal(0);
   let depositsCashOut = new Decimal(0);
   let refundsCashOut = new Decimal(0);
+  let hamaliCashOut = new Decimal(0);
   let otherCashOut = new Decimal(0);
 
   const bankAccounts = await rows<{ id: string; name: string }>(
@@ -4045,6 +4048,10 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
         category = "salary";
         party = String(m.data?.counterparty ?? m.data?.employeeName ?? m.data?.payee ?? "Staff wage / advance");
         salariesCashOut = salariesCashOut.plus(credit);
+      } else if (m.kind === "hamali_cash") {
+        category = "expense";
+        party = String(m.data?.party ?? "Hamali Cash");
+        hamaliCashOut = hamaliCashOut.plus(credit);
       } else if (m.kind === "expense") {
         category = "expense";
         party = String(m.data?.category ?? m.data?.payee ?? "Expense");
@@ -4096,7 +4103,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
               : category === "refund"
                 ? "Refund"
                 : category === "expense"
-                  ? "Expense"
+                  ? (m.kind === "hamali_cash" ? "Hamali Cash" : "Expense")
                   : m.kind === "repay"
                     ? "Loan Repayment"
                     : m.kind === "owner"
@@ -4115,6 +4122,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
   let cigOnlineIn = new Decimal(0);
   let foodsOnlineIn = new Decimal(0);
   let sonyOnlineIn = new Decimal(0);
+  let hamaliOnlineIn = new Decimal(0);
   let otherOnlineIn = new Decimal(0);
 
   const handoverOnlineRojmelLeft: RojmelLeftRow[] = [];
@@ -4126,6 +4134,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
     if (div === "Cigarettes") cigOnlineIn = cigOnlineIn.plus(amt);
     else if (div === "Foods") foodsOnlineIn = foodsOnlineIn.plus(amt);
     else if (div === "Sony") sonyOnlineIn = sonyOnlineIn.plus(amt);
+    else if (om.kind === "hamali_online") hamaliOnlineIn = hamaliOnlineIn.plus(amt);
     else otherOnlineIn = otherOnlineIn.plus(amt);
 
     inflowItems.push({
@@ -4169,7 +4178,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
       });
     }
 
-    if (om.kind === "foods_receipt" || om.kind === "sony_receipt" || om.kind === "employee_receipt" || om.kind === "loan" || om.kind === "repay") {
+    if (om.kind === "foods_receipt" || om.kind === "sony_receipt" || om.kind === "hamali_online" || om.kind === "employee_receipt" || om.kind === "loan" || om.kind === "repay") {
       const existing = nonTradeDocMap.get(om.id) ?? {
         id: om.id,
         no: om.no,
@@ -4182,11 +4191,13 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
             ? "Foods"
             : om.kind === "sony_receipt"
               ? "Sony"
-              : om.kind === "employee_receipt"
-                ? "Staff / Route Recovery"
-                : om.kind === "repay"
-                  ? "Loan / Advance Repaid"
-                  : "Loan / Borrowing",
+              : om.kind === "hamali_online"
+                ? "Hamali Online"
+                : om.kind === "employee_receipt"
+                  ? "Staff / Route Recovery"
+                  : om.kind === "repay"
+                    ? "Loan / Advance Repaid"
+                    : "Loan / Borrowing",
         cash: new Decimal(0),
         online: new Decimal(0),
         note: om.note,
@@ -4313,8 +4324,8 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
   outflowItems.sort((x, y) => (x.created_at > y.created_at ? 1 : x.created_at < y.created_at ? -1 : 0));
 
   const totalCashInflows = cigCashIn.plus(foodsCashIn).plus(sonyCashIn).plus(otherCashIn);
-  const totalCashOutflows = expensesCashOut.plus(salariesCashOut).plus(depositsCashOut).plus(refundsCashOut).plus(otherCashOut);
-  const totalOnlineInflows = cigOnlineIn.plus(foodsOnlineIn).plus(sonyOnlineIn).plus(otherOnlineIn);
+  const totalCashOutflows = expensesCashOut.plus(salariesCashOut).plus(depositsCashOut).plus(refundsCashOut).plus(hamaliCashOut).plus(otherCashOut);
+  const totalOnlineInflows = cigOnlineIn.plus(foodsOnlineIn).plus(sonyOnlineIn).plus(hamaliOnlineIn).plus(otherOnlineIn);
   const totalBankOutflows = expensesBankOut.plus(salariesBankOut).plus(refundsBankOut).plus(otherBankOut);
 
   // Expected Closing Cash = openingCash + totalCashInflows - totalCashOutflows
@@ -4599,7 +4610,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
           and coalesce(m.details->>'isDirectRouteAccount', '') != 'true'
           and j.debit > 0
           and d.business_date = ${date}::date
-          and d.kind not in ('receipt', 'identify', 'foods_receipt', 'sony_receipt', 'employee_receipt', 'loan', 'repay')
+          and d.kind not in ('receipt', 'identify', 'foods_receipt', 'sony_receipt', 'employee_receipt', 'hamali_online', 'loan', 'repay')
           and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id and rev.business_date = d.business_date)
           and not exists(select 1 from documents orig where orig.org = d.org and orig.id = d.reverses and orig.business_date = d.business_date)
         order by d.created_at asc`,
@@ -4718,6 +4729,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
       foods_online: foodsOnlineIn.toFixed(2),
       sony_cash: sonyCashIn.toFixed(2),
       sony_online: sonyOnlineIn.toFixed(2),
+      hamali_online: hamaliOnlineIn.toFixed(2),
       others_cash: otherCashIn.toFixed(2),
       others_online: otherOnlineIn.toFixed(2),
       total_cash: totalCashInflows.toFixed(2),
@@ -4726,6 +4738,7 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
     outflows_summary: {
       expenses_cash: expensesCashOut.toFixed(2),
       expenses_bank: expensesBankOut.toFixed(2),
+      hamali_cash: hamaliCashOut.toFixed(2),
       salaries_cash: salariesCashOut.toFixed(2),
       salaries_bank: salariesBankOut.toFixed(2),
       deposits_cash: depositsCashOut.toFixed(2),
@@ -4878,6 +4891,8 @@ app.get("/api/v1/reports/:name", async (c) => {
             when d.kind = 'sony_receipt' and(coalesce(d.data ->> 'method', '') = 'online' or(coalesce((d.data ->> 'bankAmount'):: numeric, 0) > 0 and coalesce((d.data ->> 'cashAmount'):: numeric, 0) = 0)) then 'sony_receipt_online'
             when d.kind = 'sony_receipt' and(coalesce(d.data ->> 'method', '') = 'cash' or(coalesce((d.data ->> 'cashAmount'):: numeric, 0) > 0 and coalesce((d.data ->> 'bankAmount'):: numeric, 0) = 0)) then 'sony_receipt_cash'
             when d.kind = 'sony_receipt' then 'sony_receipt'
+            when d.kind = 'hamali_online' then 'hamali_online'
+            when d.kind = 'hamali_cash' then 'hamali_cash'
             when d.kind = 'expense' then 'expense'
             when d.kind = 'salary' then 'salary'
             when d.kind = 'employee_receipt' then 'employee_receipt'
@@ -4895,6 +4910,8 @@ end as "type",
             when d.kind = 'bill' then coalesce(s.name, '—')
             when d.kind = 'foods_receipt' then coalesce(d.data ->> 'foodsSalesman', 'Foods')
             when d.kind = 'sony_receipt' then coalesce('Sony (' || (d.data ->> 'area') || ')', 'Sony Collection')
+            when d.kind = 'hamali_online' then coalesce(d.data ->> 'party', 'Hamali Online')
+            when d.kind = 'hamali_cash' then coalesce(d.data ->> 'party', 'Hamali Cash')
             when d.kind = 'salary' then coalesce(d.data ->> 'payee', d.data ->> 'employeeName', 'Staff')
             when d.kind = 'employee_receipt' then coalesce(d.data ->> 'employeeName', d.data ->> 'payee', 'Staff')
             when d.kind = 'expense' then coalesce(d.data ->> 'category', 'Operating expense')
@@ -4978,8 +4995,8 @@ end as "subtext",
 select
 count(*):: text as total_count,
   coalesce(sum(case when not reversed and type = 'bill' then amount:: numeric when not reversed and type = 'sales_return' then - amount:: numeric else 0 end), 0):: numeric(18, 2):: text as billed,
-    coalesce(sum(case when not reversed and(type in ('receipt_cash', 'receipt_online', 'employee_receipt') or type like 'foods_receipt%' or type like 'sony_receipt%') then amount:: numeric else 0 end), 0):: numeric(18, 2):: text as collections,
-      coalesce(sum(case when not reversed and type in ('expense', 'salary', 'staff', 'given', 'salesman_refund') then amount:: numeric else 0 end), 0):: numeric(18, 2):: text as outflows,
+    coalesce(sum(case when not reversed and(type in ('receipt_cash', 'receipt_online', 'employee_receipt', 'hamali_online') or type like 'foods_receipt%' or type like 'sony_receipt%') then amount:: numeric else 0 end), 0):: numeric(18, 2):: text as collections,
+      coalesce(sum(case when not reversed and type in ('expense', 'hamali_cash', 'salary', 'staff', 'given', 'salesman_refund') then amount:: numeric else 0 end), 0):: numeric(18, 2):: text as outflows,
         coalesce(sum(case when not reversed and type in ('bank_deposit', 'cash_transfer', 'cash_handover') then amount:: numeric else 0 end), 0):: numeric(18, 2):: text as transfers
         from tx
         where ${ txWhere } `,
@@ -5066,7 +5083,7 @@ select * from tx
     case "claims":
       result = await rows(
         db,
-        sql`select p.id, coalesce(s.name, fs.name, 'Foods') salesman, p.actual_date::text reported_date, p.created_at::text created_at, p.amount, p.reference, p.state, p.reason from receipt_claims p left join salesmen s on s.id = p.salesman_id and s.org = p.org left join foods_salesmen fs on fs.id = p.foods_salesman_id and fs.org = p.org where p.org = ${ a.org } and p.actual_date between ${ from } and ${ to } order by p.created_at desc limit 100 offset ${ offset } `,
+        sql`select p.id, case when p.reference like 'HAMALI:%' then 'Hamali' else coalesce(s.name, fs.name, 'Foods') end salesman, p.actual_date::text reported_date, p.created_at::text created_at, p.amount, p.reference, p.state, p.reason from receipt_claims p left join salesmen s on s.id = p.salesman_id and s.org = p.org left join foods_salesmen fs on fs.id = p.foods_salesman_id and fs.org = p.org where p.org = ${ a.org } and p.actual_date between ${ from } and ${ to } order by p.created_at desc limit 100 offset ${ offset } `,
       );
       break;
     case "ageing":
@@ -5103,6 +5120,8 @@ end as "direction",
             when d.kind = 'sony_receipt' and(coalesce(d.data ->> 'method', '') = 'online' or(coalesce((d.data ->> 'bankAmount'):: numeric, 0) > 0 and coalesce((d.data ->> 'cashAmount'):: numeric, 0) = 0)) then 'sony_receipt_online'
             when d.kind = 'sony_receipt' and(coalesce(d.data ->> 'method', '') = 'cash' or(coalesce((d.data ->> 'cashAmount'):: numeric, 0) > 0 and coalesce((d.data ->> 'bankAmount'):: numeric, 0) = 0)) then 'sony_receipt_cash'
             when d.kind = 'sony_receipt' then 'sony_receipt'
+            when d.kind = 'hamali_online' then 'hamali_online'
+            when d.kind = 'hamali_cash' then 'hamali_cash'
             when d.kind = 'employee_receipt' then 'employee_receipt'
             when d.kind = 'deposit' then 'bank_deposit'
             when d.kind = 'transfer' then 'cash_transfer'
@@ -5120,6 +5139,8 @@ end as "type",
             when d.kind in ('receipt', 'identify') then coalesce(s.name, d.data ->> 'salesmanName', '—')
             when d.kind = 'foods_receipt' then coalesce(d.data ->> 'foodsSalesman', 'Foods')
             when d.kind = 'sony_receipt' then coalesce('Sony (' || (d.data ->> 'area') || ')', 'Sony Collection')
+            when d.kind = 'hamali_online' then coalesce(d.data ->> 'party', 'Hamali Online')
+            when d.kind = 'hamali_cash' then coalesce(d.data ->> 'party', 'Hamali Cash')
             when d.kind = 'employee_receipt' then coalesce(d.data ->> 'employeeName', d.data ->> 'payee', 'Staff')
             when d.kind = 'expense' then coalesce(d.data ->> 'category', d.data ->> 'payee', 'Operating expense')
             when d.kind = 'salary' then coalesce(d.data ->> 'payee', d.data ->> 'employeeName', 'Staff')
@@ -5218,6 +5239,7 @@ and(
             or d.kind = 'identify'
 or(d.kind = 'foods_receipt' and(coalesce(d.data ->> 'method', '') = 'online' or coalesce((d.data ->> 'bankAmount'):: numeric, 0) > 0))
 or(d.kind = 'sony_receipt' and(coalesce(d.data ->> 'method', '') = 'online' or coalesce((d.data ->> 'bankAmount'):: numeric, 0) > 0))
+or d.kind = 'hamali_online'
           )
           and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id)
           and d.business_date between ${ from } and ${ to }
@@ -5249,6 +5271,7 @@ end as "amount",
             when d.kind = 'identify' then 'Direct Bank Credit'
             when d.kind = 'foods_receipt' then 'Foods Collection'
             when d.kind = 'sony_receipt' then 'Sony Collection'
+            when d.kind = 'hamali_online' then 'Hamali Online'
             else 'Online Receipt'
 end as "stream",
           case 
@@ -5257,6 +5280,7 @@ end as "stream",
             when d.kind = 'identify' then coalesce(s.name, 'Direct Bank Credit')
             when d.kind = 'foods_receipt' then coalesce(d.data ->> 'foodsSalesman', 'Foods') || case when d.data ->> 'billNo' is not null and d.data ->> 'billNo' != '' then ' • Bill #' || (d.data ->> 'billNo') else '' end
             when d.kind = 'sony_receipt' then coalesce('Sony (' || (d.data ->> 'area') || ')', 'Sony Collection')
+            when d.kind = 'hamali_online' then coalesce(d.data ->> 'party', 'Hamali Online')
             else coalesce(s.name, d.kind)
 end as "from_detail",
   coalesce(m.name, m2.name, d.data ->> 'accountName', d.data ->> 'bankAccountName', 'Receiving bank') as "account_name",
@@ -5282,6 +5306,7 @@ and(
             or d.kind = 'identify'
 or(d.kind = 'foods_receipt' and(coalesce(d.data ->> 'method', '') = 'online' or coalesce((d.data ->> 'bankAmount'):: numeric, 0) > 0))
 or(d.kind = 'sony_receipt' and(coalesce(d.data ->> 'method', '') = 'online' or coalesce((d.data ->> 'bankAmount'):: numeric, 0) > 0))
+or d.kind = 'hamali_online'
           )
           and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id)
           and d.business_date between ${ from } and ${ to }

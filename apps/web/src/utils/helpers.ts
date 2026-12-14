@@ -281,6 +281,24 @@ export function resolveTransactionType(doc: Row | null | undefined): Transaction
     };
   }
 
+  // Hamali
+  if (rawKind === "hamali_online") {
+    return {
+      key: "hamali_online",
+      label: "Hamali Received Online",
+      group: "hamali_online",
+      badgeStyle: { background: "#f0f9ff", color: "#0284c7" },
+    };
+  }
+  if (rawKind === "hamali_cash") {
+    return {
+      key: "hamali_cash",
+      label: "Hamali Given Cash",
+      group: "hamali_cash",
+      badgeStyle: { background: "#fff7ed", color: "#ea580c" },
+    };
+  }
+
   // 3. Bills
   if (rawKind === "bill") {
     return {

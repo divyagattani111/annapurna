@@ -16,6 +16,7 @@ import {
   Wallet,
   ArrowRight,
   Users,
+  Package,
 } from "lucide-react";
 import {
   commandResult,
@@ -65,7 +66,7 @@ function pickManagerAccounts(accounts: Row[]) {
   };
 }
 
-export type OthersTabId = "foods" | "sony" | "receive" | "expense" | "transfer";
+export type OthersTabId = "foods" | "sony" | "receive" | "expense" | "transfer" | "hamali";
 
 export const OTHERS_TABS: ReadonlyArray<{
   id: OthersTabId;
@@ -102,6 +103,12 @@ export const OTHERS_TABS: ReadonlyArray<{
     label: "Cash to Bank Transfer",
     icon: ArrowLeftRight,
     color: "#0284c7",
+  },
+  {
+    id: "hamali",
+    label: "Hamali",
+    icon: Package,
+    color: "#0d9488",
   },
 ];
 
@@ -216,6 +223,15 @@ export function OthersPage({
       {/* Tab 5: Cash to Bank Transfer */}
       {activeTab === "transfer" && (
         <CashToBankTransferTab
+          date={date}
+          masters={masters}
+          onSelect={onSelect}
+        />
+      )}
+
+      {/* Tab 6: Hamali */}
+      {activeTab === "hamali" && (
+        <HamaliTab
           date={date}
           masters={masters}
           onSelect={onSelect}
@@ -1714,7 +1730,6 @@ function ExpensesAndSalaryTab({
   // Unified Smart Form State
   const EXPENSE_CATEGORIES = [
     "Cig Return Packet",
-    "Hamali",
     "Diesel / Vehicle Fuel",
     "Shop / Godown Rent",
     "Electricity / Utilities",
@@ -2756,7 +2771,6 @@ function ReceiveFromStaffTab({
   const { defaultCash: cashAccountId, defaultBank: bankAccountId } = pickManagerAccounts(accounts);
 
   const RECEIVE_FROM_OPTIONS = [
-    "Humali online",
     "online by cash",
     "reliance",
     "Yash",
@@ -3181,6 +3195,252 @@ function ReceiveFromStaffTab({
         onSelect={onSelect}
         kind="employee_receipt,repay"
         title="Other Collections Register"
+      />
+    </div>
+  );
+}
+
+/* ===================================================================================
+   SUB-TAB 6: HAMALI (RECEIVED ONLINE & GIVEN CASH)
+=================================================================================== */
+
+function HamaliTab({
+  date,
+  masters,
+  onSelect,
+}: {
+  date: string;
+  masters: Row;
+  onSelect: (id: string) => void;
+}) {
+  const qc = useQueryClient();
+  const accounts = arr(masters.accounts);
+  const { defaultCash, defaultBank } = useMemo(
+    () => pickManagerAccounts(accounts),
+    [accounts],
+  );
+
+  // Today's Hamali summary from documents
+  const hamaliDocsQuery = useQuery({
+    queryKey: ["hamali-summary", date],
+    queryFn: () =>
+      api(
+        `documents?kind=hamali_online,hamali_cash&from=${encodeURIComponent(date)}&to=${encodeURIComponent(date)}&limit=100`,
+        rowsSchema,
+      ),
+  });
+
+  const summary = useMemo(() => {
+    const docs = arr(hamaliDocsQuery.data);
+    let onlineIn = new Decimal(0);
+    let cashOut = new Decimal(0);
+    for (const d of docs) {
+      if (d.reversed) continue;
+      const amt = D(str(d.amount || "0"));
+      if (d.kind === "hamali_online") onlineIn = onlineIn.plus(amt);
+      else if (d.kind === "hamali_cash") cashOut = cashOut.plus(amt);
+    }
+    return {
+      onlineIn: onlineIn.toFixed(2),
+      cashOut: cashOut.toFixed(2),
+      net: onlineIn.minus(cashOut).toFixed(2),
+    };
+  }, [hamaliDocsQuery.data]);
+
+  // 3-box compact form state
+  const [onlineAmount, setOnlineAmount] = useState("");
+  const [cashAmount, setCashAmount] = useState("");
+  const [notes, setNotes] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [createdDocId, setCreatedDocId] = useState("");
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setSuccess("");
+    setCreatedDocId("");
+
+    const rawOnline = onlineAmount.trim();
+    const rawCash = cashAmount.trim();
+    const cleanOnline = rawOnline ? cleanMoney(rawOnline) : "0.00";
+    const cleanCash = rawCash ? cleanMoney(rawCash) : "0.00";
+
+    if (rawOnline && (!cleanOnline || D(cleanOnline).lt(0))) {
+      setError("Received Online amount must be a valid non-negative number.");
+      return;
+    }
+    if (rawCash && (!cleanCash || D(cleanCash).lt(0))) {
+      setError("Given Cash amount must be a valid non-negative number.");
+      return;
+    }
+
+    const hasOnline = D(cleanOnline || "0").gt(0);
+    const hasCash = D(cleanCash || "0").gt(0);
+
+    if (!hasOnline && !hasCash) {
+      setError("Enter at least one amount (Received Online or Given Cash).");
+      return;
+    }
+
+    setBusy(true);
+    const messages: string[] = [];
+    let lastDocId = "";
+    try {
+      if (hasOnline) {
+        const res = await api(
+          "commands/hamaliOnline",
+          commandResult,
+          {
+            date,
+            amount: cleanOnline,
+            bankAccountId: defaultBank || undefined,
+            verified: true,
+            note: notes.trim() || undefined,
+          },
+          "POST",
+          crypto.randomUUID(),
+        );
+        if (res?.id) lastDocId = str(res.id);
+        messages.push(`Received Online ${rupees(cleanOnline)} recorded (check later in Online Recheck)`);
+      }
+
+      if (hasCash) {
+        const res = await api(
+          "commands/hamaliCash",
+          commandResult,
+          {
+            date,
+            amount: cleanCash,
+            cashAccountId: defaultCash || undefined,
+            note: notes.trim() || undefined,
+          },
+          "POST",
+          crypto.randomUUID(),
+        );
+        if (res?.id) lastDocId = str(res.id);
+        messages.push(`Given Cash ${rupees(cleanCash)} recorded`);
+      }
+
+      await qc.invalidateQueries();
+      setSuccess(messages.join(" · "));
+      setCreatedDocId(lastDocId);
+      setOnlineAmount("");
+      setCashAmount("");
+      setNotes("");
+    } catch (err: unknown) {
+      setError((err as Error).message || "Failed to record Hamali entry");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+      {/* Today's Hamali Summary Strip */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
+          gap: 12,
+        }}
+      >
+        <div className="panel" style={{ padding: "14px 18px", borderLeft: "4px solid #0284c7" }}>
+          <div className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Received Online ({date})</div>
+          <div style={{ fontSize: 20, fontWeight: 700, color: "#0369a1", marginTop: 4 }}>
+            {rupees(summary.onlineIn)}
+          </div>
+          <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>Bank Inflow (Check in Online Recheck)</div>
+        </div>
+        <div className="panel" style={{ padding: "14px 18px", borderLeft: "4px solid #ea580c" }}>
+          <div className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Given Cash ({date})</div>
+          <div style={{ fontSize: 20, fontWeight: 700, color: "#c2410c", marginTop: 4 }}>
+            {rupees(summary.cashOut)}
+          </div>
+          <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>Cash Outflow</div>
+        </div>
+        <div className="panel" style={{ padding: "14px 18px", borderLeft: "4px solid #0d9488" }}>
+          <div className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Net Hamali ({date})</div>
+          <div style={{ fontSize: 20, fontWeight: 700, color: "#0f766e", marginTop: 4 }}>
+            {rupees(summary.net)}
+          </div>
+          <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>Received Online − Given Cash</div>
+        </div>
+      </div>
+
+      {/* Compact 3-Box Hamali Form */}
+      <section className="panel" style={{ padding: "22px 24px" }}>
+        <h2 style={{ margin: "0 0 14px", fontSize: 17 }}>Hamali Entry</h2>
+        <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+              gap: 14,
+            }}
+          >
+            <Field label="Received Online (Bank In) Amount (₹)">
+              <input
+                type="text"
+                inputMode="decimal"
+                value={onlineAmount}
+                onChange={(e) => setOnlineAmount(e.target.value)}
+                placeholder="0.00"
+              />
+            </Field>
+            <Field label="Given Cash (Cash Out) Amount (₹)">
+              <input
+                type="text"
+                inputMode="decimal"
+                value={cashAmount}
+                onChange={(e) => setCashAmount(e.target.value)}
+                placeholder="0.00"
+              />
+            </Field>
+            <Field label="Notes">
+              <input
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Optional notes"
+              />
+            </Field>
+          </div>
+
+          {error && <p role="alert" className="error">{error}</p>}
+          {success && (
+            <div
+              role="status"
+              className="notice success"
+              style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}
+            >
+              <span>{success}</span>
+              {createdDocId && (
+                <Button
+                  type="button"
+                  className="secondary"
+                  style={{ fontSize: 12, padding: "4px 10px" }}
+                  onClick={() => onSelect(createdDocId)}
+                >
+                  <Printer size={14} style={{ marginRight: 4 }} /> View Voucher
+                </Button>
+              )}
+            </div>
+          )}
+
+          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            <Button className="primary" type="submit" disabled={busy}>
+              {busy ? "Saving…" : "Save Hamali"}
+            </Button>
+          </div>
+        </form>
+      </section>
+
+      {/* Hamali Register */}
+      <Documents
+        onSelect={onSelect}
+        kind="hamali_online,hamali_cash"
+        title="Hamali Register"
       />
     </div>
   );

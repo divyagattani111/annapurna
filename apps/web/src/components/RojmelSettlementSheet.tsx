@@ -150,6 +150,7 @@ export interface DayLedgerData {
     foods_online?: string;
     sony_cash?: string;
     sony_online?: string;
+    hamali_online?: string;
     others_cash?: string;
     others_online?: string;
     total_cash?: string;
@@ -158,6 +159,7 @@ export interface DayLedgerData {
   outflows_summary?: {
     expenses_cash?: string;
     expenses_bank?: string;
+    hamali_cash?: string;
     salaries_cash?: string;
     salaries_bank?: string;
     deposits_cash?: string;
@@ -422,6 +424,12 @@ export function RojmelSettlementSheet({
       primary: `Cash: ${rupees(d?.collections_summary?.sony_cash ?? "0.00")}`,
       secondary: `UPI: ${rupees(d?.collections_summary?.sony_online ?? "0.00")}`,
       color: "#15803d",
+    },
+    {
+      title: "👷 Hamali",
+      primary: `Online In: ${rupees(d?.collections_summary?.hamali_online ?? "0.00")}`,
+      secondary: `Cash Given: ${rupees(d?.outflows_summary?.hamali_cash ?? "0.00")}`,
+      color: "#0284c7",
     },
     {
       title: "💼 Others & Recoveries",
