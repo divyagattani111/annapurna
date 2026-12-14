@@ -242,8 +242,8 @@ app.post("/api/v1/salesmen", async (c) => {
   const result = await db.transaction(async (t) => {
     await lock(t, a.org);
     const routeVal =
-      ((p.details as Record<string, string>)?.route ?? "In Office").trim() ||
-      "In Office";
+      ((p.details as Record<string, string>)?.route ?? "Retail").trim() ||
+      "Retail";
     const [r] = await rows(
       t,
       sql`insert into salesmen(org,code,name,active,credit_limit,route,details) values(${a.org},${p.code},${p.name},${p.active},${p.creditLimit},${routeVal},${JSON.stringify(p.details)}::jsonb) returning *`,

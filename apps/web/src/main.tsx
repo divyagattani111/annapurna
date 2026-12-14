@@ -147,19 +147,17 @@ const nav = [
 const pageDisplayName = (p: string) =>
   p === "Home"
     ? "Dashboard"
-    : p === "Retail"
-      ? "In Office"
-      : p === "Mudashir"
-        ? "Direct to Customers"
-        : p;
+    : p === "Mudashir"
+      ? "Direct to Customers"
+      : p;
 const WorkflowBusyContext = createContext<
   React.Dispatch<React.SetStateAction<boolean>>
 >(() => { });
 const commandSection: Partial<Record<CommandName, string>> = {
-  bill: "In Office",
+  bill: "Retail",
   close: "Daily Close",
-  receipt: "In Office",
-  receiptBatch: "In Office",
+  receipt: "Retail",
+  receiptBatch: "Retail",
   deposit: "Cash & Bank",
   transfer: "Cash & Bank",
   resolveDeposit: "Cash & Bank",
@@ -1327,7 +1325,7 @@ function Dashboard({
       <div className="quick-actions dashboard-actions">
         {(
           [
-            ["Retail", "In Office", "Salesmen & wholesale", Users, "action-retail"],
+            ["Retail", "Retail", "Salesmen & wholesale", Users, "action-retail"],
             ["Mudashir", "Direct to Customers", "Direct cig sales & beats", Store, "action-mudashir"],
             ["Others", "Others", "Foods, expenses, staff & banking", Layers, "action-other"],
             ["Reports", "Reports", "Statements & ledger views", BarChart3, "action-reports"],
@@ -1349,14 +1347,14 @@ function Dashboard({
         <Metric
           label="Total Outstanding Dues"
           value={totalDues}
-          caption={`In Office: ${rupees(retailDues)} · Direct to Customers: ${rupees(mudashirDues)}`}
+          caption={`Retail: ${rupees(retailDues)} · Direct to Customers: ${rupees(mudashirDues)}`}
           icon={TrendingDown}
           tone="expense"
         />
         <Metric
           label="Todays Sales"
           value={todayBilled}
-          caption={`In Office: ${rupees(todayRetailBilled)} · Direct to Customers: ${rupees(todayMudashirBilled)}`}
+          caption={`Retail: ${rupees(todayRetailBilled)} · Direct to Customers: ${rupees(todayMudashirBilled)}`}
           icon={FileText}
           tone="bills"
         />

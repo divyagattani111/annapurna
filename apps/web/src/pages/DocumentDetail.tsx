@@ -836,6 +836,12 @@ function BillThermalView({
     ? str(data.onlineConfirmed)
     : (onlineFromReceipts.gt(0) ? onlineFromReceipts.toFixed(2) : undefined);
 
+  const totalQty = billLines
+    .reduce((s, l) => s.plus(str(l.quantity || "0") || "0"), D(0))
+    .toFixed(2)
+    .replace(/(\.\d*?)0+$/, "$1")
+    .replace(/\.$/, "");
+
   return (
     <div className="print-template-thermal" style={{ fontSize: "6.8pt" }}>
       <div style={{ textAlign: "center", marginBottom: 3 }}>
@@ -886,6 +892,10 @@ function BillThermalView({
       <div className="dotted-line" />
 
       <div style={{ fontSize: "6.8pt", lineHeight: 1.25 }}>
+        <div style={{ display: "flex", justifyContent: "space-between" }}>
+          <span>Total Qty ({billLines.length} items):</span>
+          <span style={{ fontWeight: 700 }}>{totalQty}</span>
+        </div>
         {Boolean(data?.billDiscount && Number(data.billDiscount) > 0) && (
           <>
             <div style={{ display: "flex", justifyContent: "space-between" }}>

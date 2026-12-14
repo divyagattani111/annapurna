@@ -55,7 +55,7 @@ annapurna/
 │           ├── style.css        # Tailwind & custom CSS variables, responsive design
 │           ├── vite-env.d.ts    # Vite TypeScript environment declarations
 │           ├── pages/
-│           │   ├── RetailCigSalesPage.tsx    # In Office billing, receipts, khata & drafts
+│           │   ├── RetailCigSalesPage.tsx    # Retail billing, receipts, khata & drafts
 │           │   ├── DirectCigSalesPage.tsx    # Direct to Customers, ITC customers, loading sheet, handovers
 │           │   ├── OthersPage.tsx            # Foods, Sony, Employee receipts, Expenses, Transfers
 │           │   ├── ReportsPage.tsx           # Day Book, Online Recheck, All Transactions, Stock & Closes
@@ -158,7 +158,7 @@ annapurna/
 - **Pending Queues**: Quick-action visibility into pending online payment claims awaiting statement verification and pending salesman cash handovers.
 - **Rojmel Settlement & Note Denomination Counter**: End-of-day reconciliation sheet (`RojmelSettlementSheet.tsx`) with a physical cash note counter (`NoteDenominationCounter.tsx` for ₹500, ₹200, ₹100, ₹50, ₹20, ₹10 notes) comparing physical cash against book cash.
 
-### 5.2 In Office (`RetailCigSalesPage.tsx`)
+### 5.2 Retail (`RetailCigSalesPage.tsx`)
 - **Salesman Ledger & Summary**: Displays retail cigarette salesmen (`GET /api/v1/retail-cig/summary`), real-time outstanding balances, credit limit alerts, and quick actions.
 - **New Bill Entry**:
   * Multi-item line entry supporting both **Cigarette Products** (with selling unit, conversion factor, base unit rate, `itcMultiple`, `isFocusBrand`) and **Confectionery / Manual Line Items** (custom item name & rate).

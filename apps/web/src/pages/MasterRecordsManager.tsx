@@ -1750,10 +1750,10 @@ export function SalesmanPolicyEditor({
         </Field>
         <Field label="Route / Area">
           <select
-            value={route === "Direct to Customers" ? "Direct to Customers" : "In Office"}
+            value={route === "Direct to Customers" ? "Direct to Customers" : "Retail"}
             onChange={(e) => setRoute(e.target.value)}
           >
-            <option value="In Office">In Office</option>
+            <option value="Retail">Retail</option>
             <option value="Direct to Customers">Direct to Customers</option>
           </select>
         </Field>
@@ -2144,7 +2144,7 @@ export function MasterForm({
 
   const [form, setForm] = useState<Record<string, string>>({
     type: "cash",
-    route: "In Office",
+    route: "Retail",
   });
   const [creditLimitEnabled, setCreditLimitEnabled] = useState(false);
   const [error, setError] = useState("");
@@ -2174,7 +2174,7 @@ export function MasterForm({
               creditLimit: limit || null,
               details: {
                 phone: form.phone?.trim() ?? "",
-                route: form.route?.trim() || "In Office",
+                route: form.route?.trim() || "Retail",
                 itc_id: form.itcId?.trim() ?? "",
                 beat_code: form.beatCode?.trim() ?? "",
                 beat_name: form.beatName?.trim() ?? "",
@@ -2226,10 +2226,10 @@ export function MasterForm({
             </Field>
             <Field label="Route / Area">
               <select
-                value={form.route === "Direct to Customers" ? "Direct to Customers" : "In Office"}
+                value={form.route === "Direct to Customers" ? "Direct to Customers" : "Retail"}
                 onChange={(e) => setForm({ ...form, route: e.target.value })}
               >
-                <option value="In Office">In Office</option>
+                <option value="Retail">Retail</option>
                 <option value="Direct to Customers">Direct to Customers</option>
               </select>
             </Field>

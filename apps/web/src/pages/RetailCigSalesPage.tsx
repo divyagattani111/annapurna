@@ -2710,7 +2710,7 @@ export function RetailCigSalesPage({
           kind="bill,receipt,return,reversal"
           excludeSalesmanId={excludeSalesmanId}
           requireSalesman={true}
-          title="In Office Register"
+          title="Retail Register"
         />
       )}
 
@@ -2718,7 +2718,7 @@ export function RetailCigSalesPage({
         <section className="panel" style={{ padding: "20px 22px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
             <div>
-              <h2 style={{ margin: 0, fontSize: 18, color: "#0f172a" }}>Saved Drafts · In Office Bills</h2>
+              <h2 style={{ margin: 0, fontSize: 18, color: "#0f172a" }}>Saved Drafts · Retail Bills</h2>
               <p className="muted" style={{ margin: "4px 0 0", fontSize: 12 }}>
                 Drafts are kept safely in your ledger workspace without any financial impact. Resume to continue editing or post.
               </p>
@@ -2735,7 +2735,7 @@ export function RetailCigSalesPage({
           )}
 
           {retailBillDrafts.length === 0 ? (
-            <Empty text="No saved drafts for In Office bills." />
+            <Empty text="No saved drafts for Retail bills." />
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               {retailBillDrafts.map((dr) => {

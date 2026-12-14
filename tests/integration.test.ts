@@ -1933,7 +1933,7 @@ test("Direct vs Retail route collection accounts routing guarantee", async () =>
     sql`insert into salesmen(id,org,code,name,route,details) values(${mudhasirSalesmanId},${f.org},'MUD','Mudashir Route','Direct to Customers',${JSON.stringify({ itc_id: "MUD01", route: "Direct to Customers" })})`,
   );
   await db.execute(
-    sql`insert into salesmen(id,org,code,name,route,details) values(${retailSalesmanId},${f.org},'RET','Retail Salesman 1','In Office',${JSON.stringify({ route: "In Office" })})`,
+    sql`insert into salesmen(id,org,code,name,route,details) values(${retailSalesmanId},${f.org},'RET','Retail Salesman 1','Retail',${JSON.stringify({ route: "Retail" })})`,
   );
 
   // Create accounts

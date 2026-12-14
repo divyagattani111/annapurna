@@ -4588,7 +4588,7 @@ export function ItcExportPage({
                     </td>
                     <td style={{ padding: "10px 12px", color: "#475569" }}>
                       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                        <span>{str(b.customer_name || b.beat_name || "In Office Pool")}</span>
+                        <span>{str(b.customer_name || b.beat_name || "Retail Pool")}</span>
                         {b.is_gst ? (
                           <span
                             style={{

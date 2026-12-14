@@ -55,7 +55,7 @@ describe("Exact decimal domain rules", () => {
   test("Direct route salesman identification via route === 'Direct to Customers'", () => {
     expect(isDirectRouteSalesman({ route: "Direct to Customers" })).toBe(true);
     expect(isDirectRouteSalesman({ details: { route: "Direct to Customers" } })).toBe(true);
-    expect(isDirectRouteSalesman({ route: "In Office", details: { route: "In Office" } })).toBe(false);
+    expect(isDirectRouteSalesman({ route: "Retail", details: { route: "Retail" } })).toBe(false);
     expect(isDirectRouteSalesman({ details: { is_direct_route: "true" } })).toBe(false);
     expect(isDirectRouteSalesman(undefined)).toBe(false);
   });

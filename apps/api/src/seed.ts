@@ -77,7 +77,7 @@ export async function seedDemo(mode: "demo" | "test" = "demo") {
     for (let i = 1; i <= 12; i++) {
       const [r] = await rows<{ id: string }>(
         db,
-        sql`insert into salesmen(org,code,name,route,details) values(${org},${"D" + String(i).padStart(3, "0")},${"Fictional Salesman " + String(i).padStart(2, "0")},'In Office','{"route":"In Office"}'::jsonb) returning id`,
+        sql`insert into salesmen(org,code,name,route,details) values(${org},${"D" + String(i).padStart(3, "0")},${"Fictional Salesman " + String(i).padStart(2, "0")},'Retail','{"route":"Retail"}'::jsonb) returning id`,
       );
       salesmen.push(r.id);
     }
