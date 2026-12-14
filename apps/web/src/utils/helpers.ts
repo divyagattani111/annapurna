@@ -104,6 +104,40 @@ export function formatBilledCaption(
   return parts.join(" · ");
 }
 
+export const isoToDdmmyyyy = (s: string): string => {
+  const m = str(s).trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : str(s).trim();
+};
+
+export const parseDdmmyyyyToIso = (
+  raw: string,
+  bounds?: { min?: string; max?: string },
+): string | null => {
+  const cleaned = str(raw).trim();
+  const m =
+    cleaned.match(/^(\d{2})[/-](\d{2})[/-](\d{4})$/) ??
+    cleaned.match(/^(\d{2})(\d{2})(\d{4})$/);
+  if (!m) return null;
+  const day = Number(m[1]);
+  const month = Number(m[2]);
+  const year = Number(m[3]);
+  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return null;
+  }
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (
+    dt.getUTCFullYear() !== year ||
+    dt.getUTCMonth() !== month - 1 ||
+    dt.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  const iso = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  if (bounds?.min && iso < bounds.min) return null;
+  if (bounds?.max && iso > bounds.max) return null;
+  return iso;
+};
+
 export const dateLabel = (s: unknown): string => {
   if (!s) return "";
   const raw = str(s).trim();

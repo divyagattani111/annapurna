@@ -1,6 +1,6 @@
-import React, { useState } from "react";
-import { FileText, BookOpen } from "lucide-react";
-import { type Row, str, rupees, formatDateTime, dateLabel, timeOnlyLabel } from "../utils/helpers";
+import React, { useEffect, useRef, useState } from "react";
+import { FileText, BookOpen, Calendar } from "lucide-react";
+import { type Row, str, rupees, formatDateTime, dateLabel, timeOnlyLabel, isoToDdmmyyyy, parseDdmmyyyyToIso } from "../utils/helpers";
 
 export function Button({
   children,
@@ -394,6 +394,143 @@ export function DocLink({
       </button>
       {actorInitial ? <ActorBadge initial={actorInitial} /> : null}
     </span>
+  );
+}
+
+export function DateInput({
+  value,
+  onChange,
+  min,
+  max,
+  style,
+  "aria-label": ariaLabel,
+  title,
+}: {
+  value: string;
+  onChange: (isoDate: string) => void;
+  min?: string;
+  max?: string;
+  style?: React.CSSProperties;
+  "aria-label"?: string;
+  title?: string;
+}) {
+  const [draftText, setDraftText] = useState(() => isoToDdmmyyyy(value));
+  const pickerRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setDraftText(isoToDdmmyyyy(value));
+  }, [value]);
+
+  const commitDraft = () => {
+    const parsed = parseDdmmyyyyToIso(draftText, { min, max });
+    if (parsed) {
+      if (parsed !== value) onChange(parsed);
+      setDraftText(isoToDdmmyyyy(parsed));
+    } else {
+      setDraftText(isoToDdmmyyyy(value));
+    }
+  };
+
+  return (
+    <div
+      title={title}
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 6,
+        border: "1px solid #cbd5e1",
+        borderRadius: 8,
+        padding: "6px 10px",
+        background: "#ffffff",
+        color: "#0f172a",
+        fontSize: 14,
+        fontWeight: 600,
+        ...style,
+      }}
+    >
+      <input
+        type="text"
+        inputMode="numeric"
+        placeholder="dd/mm/yyyy"
+        aria-label={ariaLabel ?? "Date (dd/mm/yyyy)"}
+        maxLength={10}
+        value={draftText}
+        onChange={(e) => {
+          const next = e.target.value.replace(/[^\d/-]/g, "");
+          setDraftText(next);
+          if (/^\d{2}[/-]\d{2}[/-]\d{4}$/.test(next)) {
+            const parsed = parseDdmmyyyyToIso(next, { min, max });
+            if (parsed && parsed !== value) onChange(parsed);
+          }
+        }}
+        onBlur={commitDraft}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            commitDraft();
+          } else if (e.key === "Escape") {
+            setDraftText(isoToDdmmyyyy(value));
+            e.currentTarget.blur();
+          }
+        }}
+        style={{
+          border: "none",
+          background: "transparent",
+          padding: 0,
+          minHeight: 0,
+          minWidth: 0,
+          width: "10ch",
+          fontSize: "inherit",
+          fontWeight: "inherit",
+          color: "inherit",
+          fontVariantNumeric: "tabular-nums",
+          outline: "none",
+        }}
+      />
+      <span
+        style={{
+          position: "relative",
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          width: 20,
+          height: 20,
+          color: "#475569",
+          flexShrink: 0,
+        }}
+      >
+        <Calendar size={15} aria-hidden="true" />
+        <input
+          ref={pickerRef}
+          type="date"
+          value={value}
+          min={min}
+          max={max}
+          aria-label={ariaLabel ? `${ariaLabel} calendar` : "Open calendar"}
+          onChange={(e) => {
+            if (e.target.value) onChange(e.target.value);
+          }}
+          onClick={(e) => {
+            try {
+              e.currentTarget.showPicker?.();
+            } catch {
+              // Ignore if browser restricts programmatic showPicker
+            }
+          }}
+          style={{
+            position: "absolute",
+            inset: 0,
+            opacity: 0,
+            width: "100%",
+            height: "100%",
+            minHeight: 0,
+            padding: 0,
+            border: "none",
+            cursor: "pointer",
+          }}
+        />
+      </span>
+    </div>
   );
 }
 

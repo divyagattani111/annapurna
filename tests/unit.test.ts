@@ -621,4 +621,27 @@ describe("H5 canonical fingerprinting & C4 UUID safety", () => {
     clearLocalBillDraft(RETAIL_BILL_LOCAL_DRAFT_KEY);
     expect(loadLocalBillDraft(RETAIL_BILL_LOCAL_DRAFT_KEY)).toBeNull();
   });
+
+  test("DD/MM/YYYY date input helpers format, parse, validate calendar dates, and enforce bounds", async () => {
+    const { isoToDdmmyyyy, parseDdmmyyyyToIso } = await import("../apps/web/src/utils/helpers");
+
+    expect(isoToDdmmyyyy("2026-12-14")).toBe("14/12/2026");
+    expect(isoToDdmmyyyy("2024-02-29")).toBe("29/02/2024");
+    expect(isoToDdmmyyyy("")).toBe("");
+
+    expect(parseDdmmyyyyToIso("14/12/2026")).toBe("2026-12-14");
+    expect(parseDdmmyyyyToIso("14-12-2026")).toBe("2026-12-14");
+    expect(parseDdmmyyyyToIso("14122026")).toBe("2026-12-14");
+    expect(parseDdmmyyyyToIso("29/02/2024")).toBe("2024-02-29");
+
+    // Reject impossible calendar dates (leap day in non-leap year, April 31, month 13)
+    expect(parseDdmmyyyyToIso("29/02/2026")).toBeNull();
+    expect(parseDdmmyyyyToIso("31/04/2026")).toBeNull();
+    expect(parseDdmmyyyyToIso("14/13/2026")).toBeNull();
+
+    // Enforce min/max ISO bounds
+    expect(parseDdmmyyyyToIso("15/12/2026", { max: "2026-12-14" })).toBeNull();
+    expect(parseDdmmyyyyToIso("14/12/2026", { max: "2026-12-14" })).toBe("2026-12-14");
+    expect(parseDdmmyyyyToIso("01/11/2026", { min: "2026-11-15" })).toBeNull();
+  });
 });

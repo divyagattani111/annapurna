@@ -31,7 +31,7 @@ import {
   encodeCsvRows,
 } from "@ledger/contracts";
 import { api, ApiError } from "../api";
-import { Button, Field, Empty, Table, DocLink, NoteTooltip, ActorBadge } from "../components/ui";
+import { Button, Field, Empty, Table, DocLink, NoteTooltip, ActorBadge, DateInput } from "../components/ui";
 import {
   NoteDenominationCounter,
   emptyDenominationCounts,
@@ -1591,14 +1591,14 @@ export function DailyDayLedgerReport({
             >
               <ArrowLeft size={14} /> Prev
             </Button>
-            <input
-              type="date"
+            <DateInput
               value={selectedDate}
               max={today}
-              onChange={(e) => setSelectedDate(e.target.value)}
+              onChange={setSelectedDate}
+              aria-label="Daily Day Book date (dd/mm/yyyy)"
               style={{
                 fontSize: 14,
-                padding: "6px 12px",
+                padding: "6px 10px",
                 borderRadius: 8,
                 border: "1px solid #cbd5e1",
                 fontWeight: 600,
