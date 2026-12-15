@@ -436,13 +436,15 @@ export function ProductSearchableSelect({
   selectedId,
   onSelect,
   disabledIds,
+  autoOpen,
 }: {
   products: Row[];
   selectedId: string;
   onSelect: (productId: string) => void;
   disabledIds?: string[] | Set<string>;
+  autoOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(Boolean(autoOpen));
   const [search, setSearch] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
 

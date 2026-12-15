@@ -183,6 +183,13 @@ export function buildBillEscPos(d: Row, data: Row | undefined, billLines: Row[])
   builder.line(divider("-"));
 
   // Totals
+  const totalQty = billLines
+    .reduce((s, l) => s.plus(str(l.quantity || "0") || "0"), D(0))
+    .toFixed(2)
+    .replace(/(\.\d*?)0+$/, "$1")
+    .replace(/\.$/, "");
+  builder.line(row2(`Total Qty (${billLines.length} items):`, totalQty));
+
   if (data?.billDiscount && Number(data.billDiscount) > 0) {
     builder.line(row2("Subtotal:", formatMoneyPlain(data?.subtotal ?? d.amount)));
     builder.line(row2("Discount:", `-${formatMoneyPlain(data.billDiscount)}`));

@@ -245,6 +245,7 @@ export function DirectCigSalesPage({
     setBillDate(date);
   }, [date]);
   const [billRowIds, setBillRowIds] = useState<string[]>(() => (initialLocalDraft?.rowIds?.length ? initialLocalDraft.rowIds : [crypto.randomUUID()]));
+  const [autoOpenRowId, setAutoOpenRowId] = useState<string | null>(null);
   const [billRowProducts, setBillRowProducts] = useState<Record<string, string>>(() => initialLocalDraft?.rowProducts || {});
   const billRowProductsRef = useRef(billRowProducts);
   billRowProductsRef.current = billRowProducts;
@@ -1864,8 +1865,17 @@ export function DirectCigSalesPage({
                               products={cigaretteProducts}
                               selectedId={productId}
                               disabledIds={disabledProductIds}
+                              autoOpen={rowId === autoOpenRowId}
                               onSelect={(selectedProdId) => {
                                 setBillRowProducts((prev) => ({ ...prev, [rowId]: selectedProdId }));
+                                if (autoOpenRowId === rowId) setAutoOpenRowId(null);
+                                requestAnimationFrame(() => {
+                                  const qtyInput = document.getElementById(`qty-input-${rowId}`) as HTMLInputElement | null;
+                                  if (qtyInput) {
+                                    qtyInput.focus();
+                                    qtyInput.select();
+                                  }
+                                });
                               }}
                             />
                           </td>
@@ -1929,7 +1939,11 @@ export function DirectCigSalesPage({
                 <Button
                   className="secondary"
                   type="button"
-                  onClick={() => setBillRowIds((prev) => [...prev, crypto.randomUUID()])}
+                  onClick={() => {
+                    const newRowId = crypto.randomUUID();
+                    setAutoOpenRowId(newRowId);
+                    setBillRowIds((prev) => [...prev, newRowId]);
+                  }}
                   style={{ display: "flex", alignItems: "center", gap: 6 }}
                 >
                   <Plus size={16} /> Add Product Line
