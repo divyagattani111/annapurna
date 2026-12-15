@@ -3417,12 +3417,10 @@ function CommandPage({
   const onlyRequest =
     (!owner &&
       [
-        "refund",
         "loan",
         "repay",
         "owner",
         "opening",
-        "reverse",
         "reopen",
         "adjustment",
       ].includes(name)) ||

@@ -735,17 +735,16 @@ export async function command<K extends CommandName>(
     ensure(membership?.active, "Access revoked", "FORBIDDEN", 403);
     a = { ...a, role: membership.role, capabilities: membership.capabilities };
     const ownerCommands: CommandName[] = [
-      "refund",
       "opening",
       "openingBatch",
       "owner",
-      "reverse",
       "reopen",
       "adjustment",
       "resolveCloseException",
       "settleCloseDifference",
     ];
     if (ownerCommands.includes(name)) owner(a);
+    if (name === "refund" || name === "reverse") ownerOrManager(a);
     if (name === "loan") {
       const l = p as Inputs["loan"];
       if (l?.direction === "staff") {
@@ -769,13 +768,6 @@ export async function command<K extends CommandName>(
       ensure(
         a.role === "owner" || a.capabilities.verifyOnline !== false,
         "Online verification permission revoked",
-        "FORBIDDEN",
-        403,
-      );
-    if (name === "bill")
-      ensure(
-        !billPricingNeedsApproval(a, (p as Inputs["bill"]).lines),
-        "Owner approval or explicit bill-pricing permission is required for rate, basis or discount edits",
         "FORBIDDEN",
         403,
       );

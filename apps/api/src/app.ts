@@ -3105,9 +3105,8 @@ app.post("/api/v1/preview/bill", async (c) =>
         p.discount ? money(p.discount) : "0.00",
       ),
       needsOwnerApproval:
-        billPricingNeedsApproval(a, p.lines) ||
-        (salesman.credit_limit !== null &&
-          D(salesmanPrevious).plus(total).minus(confirmed).gt(salesman.credit_limit)),
+        salesman.credit_limit !== null &&
+        D(salesmanPrevious).plus(total).minus(confirmed).gt(salesman.credit_limit),
       lines,
       subtotal: money(subtotal),
       discount: p.discount ? money(p.discount) : "0.00",
