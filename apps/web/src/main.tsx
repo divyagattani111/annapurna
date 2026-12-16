@@ -5231,7 +5231,6 @@ function CustomerStatementPage({
                     color: selectedDate ? "#15803d" : "#334155",
                     outline: "none",
                     cursor: "pointer",
-                    padding: 0,
                   }}
                 />
                 {selectedDate && (
@@ -5566,7 +5565,6 @@ function StatementPage({
                 color: selectedDate ? "#15803d" : "#334155",
                 outline: "none",
                 cursor: "pointer",
-                padding: 0,
               }}
             />
             {selectedDate && (

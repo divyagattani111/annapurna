@@ -23,7 +23,7 @@ import {
   printViaSerial,
 } from "../utils/thermalPrinter";
 import {
-  rowsSchema, commandResult, cleanMoney,
+  rowSchema, rowsSchema, commandResult, cleanMoney,
   cleanIndianPhone, type CommandName,
 } from "@ledger/contracts";
 import { api } from "../api";
