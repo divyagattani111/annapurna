@@ -15,7 +15,7 @@ import { DocumentDetail } from "./pages/DocumentDetail";
 import { MasterRecordsManager, MasterForm } from "./pages/MasterRecordsManager";
 import { api, ApiError, client } from "./api";
 import { usePackPcsSynced } from "./utils/packPcs";
-import { AmountInput, Button, DateInput, Field, Empty, Table, Metric } from "./components/ui";
+import { AmountInput, Button, DateInput, DocLink, Field, Empty, Table, Metric } from "./components/ui";
 import { Documents } from "./components/Documents";
 import { ReportExplorer, BookExplorer, ItcExportPage, PublicDocumentView } from "./pages/ReportsPage";
 import { NoteDenominationCounter, emptyDenominationCounts, type DenominationCounts } from "./components/NoteDenominationCounter";
@@ -751,6 +751,7 @@ function App() {
                         setReportTab(tab);
                         setPage("Reports");
                       }}
+                      onSelect={openDocument}
                     />
                   ) : (
                     <p>Loading balances…</p>
@@ -1044,6 +1045,7 @@ function Dashboard({
   onStatement: _onStatement,
   onDrafts: _onDrafts,
   onOpenReport: _onOpenReport,
+  onSelect,
 }: {
   data: Row;
   owner: boolean;
@@ -1053,6 +1055,7 @@ function Dashboard({
   onStatement: (id: string) => void;
   onDrafts: () => void;
   onOpenReport?: (tab: string) => void;
+  onSelect?: (id: string) => void;
 }) {
   const qc = useQueryClient();
   const cash = arr(d.accounts).filter(
@@ -2269,7 +2272,12 @@ function Dashboard({
                     >
                       <div style={{ display: "grid", gap: 2 }}>
                         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                          <strong style={{ fontSize: 13 }}>{str(item.number)}</strong>
+                          <DocLink
+                            id={str(item.id)}
+                            number={str(item.number)}
+                            onSelect={onSelect}
+                            style={{ fontSize: 13, fontWeight: 700 }}
+                          />
                           <span
                             className="badge"
                             style={{
@@ -2278,9 +2286,29 @@ function Dashboard({
                               fontSize: 11,
                               fontWeight: 700,
                               padding: "2px 7px",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 4,
                             }}
                           >
-                            {typeLabel}
+                            {isReversal ? (
+                              <>
+                                <span>Reversal</span>
+                                {item.original_number ? (
+                                  <>
+                                    <span>of</span>
+                                    <DocLink
+                                      id={str(item.reverses)}
+                                      number={str(item.original_number)}
+                                      onSelect={onSelect}
+                                      style={{ fontSize: 11, fontWeight: 700, color: "#991b1b" }}
+                                    />
+                                  </>
+                                ) : null}
+                              </>
+                            ) : (
+                              typeLabel
+                            )}
                           </span>
                         </div>
                         <span style={{ fontSize: 12, color: "#64748b" }}>
