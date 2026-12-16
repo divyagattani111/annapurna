@@ -66,7 +66,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import "./style.css";
-import { D, type Row, str, arr, parseCents, parseMoneyNumber, formatCents, rupees, dateLabel, isDirectRouteSalesmanRow, isDirectRouteAccountRow } from "./utils/helpers";
+import { D, type Row, str, arr, parseCents, parseMoneyNumber, formatCents, rupees, dateLabel, timeOnlyLabel, resolveTransactionType, isDirectRouteSalesmanRow, isDirectRouteAccountRow } from "./utils/helpers";
 import { clearLocalBillDraft, DIRECT_BILL_LOCAL_DRAFT_KEY, RETAIL_BILL_LOCAL_DRAFT_KEY } from "./utils/localBillDraft";
 function Login() {
   const qc = useQueryClient(),
@@ -2245,80 +2245,161 @@ function Dashboard({
                   {ownerAlerts.length} {ownerAlerts.length === 1 ? "Entry" : "Entries"}
                 </span>
               </div>
-              <div style={{ display: "grid", gap: 8 }}>
-                {ownerAlerts.map((item) => {
-                  const isReversal = Boolean(item.reverses);
-                  const typeLabel = isReversal
-                    ? `Reversal${item.original_number ? ` of ${str(item.original_number)}` : ""}`
-                    : str(item.kind) === "return"
-                      ? "Return"
-                      : str(item.kind) === "deposit"
-                        ? "Bank Deposit"
-                        : "Transfer";
-                  return (
-                    <div
-                      key={str(item.id)}
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        gap: 12,
-                        padding: "10px 12px",
-                        borderRadius: 8,
-                        background: "#fffbeb",
-                        border: "1px solid #fde68a",
-                        flexWrap: "wrap",
-                      }}
-                    >
-                      <div style={{ display: "grid", gap: 2 }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                          <DocLink
-                            id={str(item.id)}
-                            number={str(item.number)}
-                            onSelect={onSelect}
-                            style={{ fontSize: 13, fontWeight: 700 }}
-                          />
-                          <span
-                            className="badge"
-                            style={{
-                              background: isReversal ? "#fee2e2" : str(item.kind) === "return" ? "#ffedd5" : "#e0f2fe",
-                              color: isReversal ? "#991b1b" : str(item.kind) === "return" ? "#9a3412" : "#075985",
-                              fontSize: 11,
-                              fontWeight: 700,
-                              padding: "2px 7px",
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: 4,
-                            }}
-                          >
-                            {isReversal ? (
-                              <>
-                                <span>Reversal</span>
-                                {item.original_number ? (
+              <div className="table-scroll">
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+                  <thead>
+                    <tr style={{ borderBottom: "1px solid #fde68a", textAlign: "left", color: "#64748b", fontSize: 11, textTransform: "uppercase", letterSpacing: "0.03em" }}>
+                      <th style={{ padding: "6px 10px" }}>No.</th>
+                      <th style={{ padding: "6px 10px" }}>Time &amp; User</th>
+                      <th style={{ padding: "6px 10px" }}>Type</th>
+                      <th style={{ padding: "6px 10px" }}>Party / Account</th>
+                      <th className="money-cell" style={{ padding: "6px 10px", textAlign: "right" }}>Amount</th>
+                      <th style={{ padding: "6px 10px" }}>Reason / Note</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ownerAlerts.map((item) => {
+                      const isReversal = Boolean(item.reverses);
+                      const origKind = str(item.original_kind);
+                      const origMeta = origKind
+                        ? resolveTransactionType({
+                            kind: origKind,
+                            method: str(item.original_method),
+                            isHandoverConfirmation: Boolean(item.original_is_handover),
+                          })
+                        : null;
+                      const txMeta = resolveTransactionType({
+                        kind: str(item.kind),
+                        method: str(item.method),
+                        isHandoverConfirmation: Boolean(item.is_handover),
+                      });
+                      const isReturn = str(item.kind) === "return";
+                      const isHandoverTransfer = str(item.kind) === "transfer" && Boolean(item.is_handover);
+                      const typeDisplayLabel = isHandoverTransfer
+                        ? str(item.method).toLowerCase() === "online"
+                          ? "Online Handover Transfer"
+                          : "Cash Handover Transfer"
+                        : txMeta.label;
+                      const badgeBg = isReversal
+                        ? "#fee2e2"
+                        : isHandoverTransfer
+                          ? "#f0fdf4"
+                          : txMeta.badgeStyle.background;
+                      const badgeColor = isReversal
+                        ? "#991b1b"
+                        : isHandoverTransfer
+                          ? "#166534"
+                          : txMeta.badgeStyle.color;
+                      const origDate = str(item.original_business_date);
+                      const showOrigDate = Boolean(isReversal && origDate && origDate !== str(d.date));
+                      return (
+                        <tr key={str(item.id)} style={{ borderBottom: "1px solid #fef3c7", background: "#fffbeb" }}>
+                          <td style={{ padding: "9px 10px", whiteSpace: "nowrap" }}>
+                            <DocLink
+                              id={str(item.id)}
+                              number={str(item.number)}
+                              actorInitial={str(item.actor_initial)}
+                              onSelect={onSelect}
+                              style={{ fontSize: 13, fontWeight: 700 }}
+                            />
+                          </td>
+                          <td style={{ padding: "9px 10px", whiteSpace: "nowrap" }}>
+                            <div style={{ display: "flex", flexDirection: "column" }}>
+                              <span style={{ fontWeight: 600, color: "#0f172a", fontSize: 12 }}>
+                                {str(item.created_by_name) || "Staff"}
+                              </span>
+                              {item.created_at ? (
+                                <span style={{ fontSize: 11, color: "#64748b" }}>
+                                  {timeOnlyLabel(item.created_at)}
+                                </span>
+                              ) : null}
+                            </div>
+                          </td>
+                          <td style={{ padding: "9px 10px" }}>
+                            <div style={{ display: "flex", flexDirection: "column", gap: 3, alignItems: "flex-start" }}>
+                              <span
+                                className="badge"
+                                style={{
+                                  background: badgeBg,
+                                  color: badgeColor,
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  padding: "2px 7px",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 4,
+                                  flexWrap: "wrap",
+                                }}
+                              >
+                                {isReversal ? (
                                   <>
+                                    <span>Reversal{origMeta ? ` (${origMeta.label})` : ""}</span>
+                                    {item.original_number ? (
+                                      <>
+                                        <span>of</span>
+                                        <DocLink
+                                          id={str(item.reverses)}
+                                          number={str(item.original_number)}
+                                          onSelect={onSelect}
+                                          style={{ fontSize: 11, fontWeight: 700, color: "#991b1b" }}
+                                        />
+                                      </>
+                                    ) : null}
+                                  </>
+                                ) : isReturn && item.return_bill_id && item.return_bill_number ? (
+                                  <>
+                                    <span>{typeDisplayLabel}</span>
                                     <span>of</span>
                                     <DocLink
-                                      id={str(item.reverses)}
-                                      number={str(item.original_number)}
+                                      id={str(item.return_bill_id)}
+                                      number={str(item.return_bill_number)}
                                       onSelect={onSelect}
-                                      style={{ fontSize: 11, fontWeight: 700, color: "#991b1b" }}
+                                      style={{ fontSize: 11, fontWeight: 700, color: badgeColor }}
                                     />
                                   </>
-                                ) : null}
-                              </>
-                            ) : (
-                              typeLabel
-                            )}
-                          </span>
-                        </div>
-                        <span style={{ fontSize: 12, color: "#64748b" }}>
-                          By {str(item.created_by_name) || "Staff"}
-                        </span>
-                      </div>
-                      <strong style={{ fontSize: 14 }}>{rupees(str(item.amount))}</strong>
-                    </div>
-                  );
-                })}
+                                ) : (
+                                  typeDisplayLabel
+                                )}
+                              </span>
+                              {showOrigDate ? (
+                                <span style={{ fontSize: 11, color: "#64748b" }}>
+                                  Original date: {dateLabel(origDate)}
+                                </span>
+                              ) : null}
+                            </div>
+                          </td>
+                          <td style={{ padding: "9px 10px" }}>
+                            <div style={{ display: "flex", flexDirection: "column" }}>
+                              <span style={{ fontWeight: 600, color: "#0f172a" }}>
+                                {str(item.category) || "—"}
+                              </span>
+                              {item.subtext ? (
+                                <span style={{ fontSize: 11, color: "#64748b", marginTop: 1 }}>
+                                  {str(item.subtext)}
+                                </span>
+                              ) : null}
+                            </div>
+                          </td>
+                          <td
+                            className="money-cell"
+                            style={{
+                              padding: "9px 10px",
+                              textAlign: "right",
+                              fontWeight: 700,
+                              whiteSpace: "nowrap",
+                              color: isReversal ? "#dc2626" : "#0f172a",
+                            }}
+                          >
+                            {isReversal ? `-${rupees(str(item.amount))}` : rupees(str(item.amount))}
+                          </td>
+                          <td style={{ padding: "9px 10px", color: "#334155", maxWidth: 260 }}>
+                            {str(item.note) || "—"}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             </section>
           )}

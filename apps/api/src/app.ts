@@ -794,13 +794,120 @@ app.get("/api/v1/dashboard", async (c) =>
                   d.kind,
                   d.amount::text,
                   d.reverses,
+                  (coalesce(d.data ->> 'isHandoverConfirmation', 'false') = 'true' or (d.data ? 'reference' and d.data ->> 'reference' like 'Cash handover confirmed%') or (d.data ? 'reference' and d.data ->> 'reference' like 'Route online collection transfer confirmed%')) as is_handover,
+                  coalesce(d.data ->> 'method', '') as method,
+                  ret_bill.id as return_bill_id,
+                  ret_bill.number as return_bill_number,
                   orig.number as original_number,
                   orig.kind as original_kind,
+                  orig.business_date::text as original_business_date,
+                  case
+                    when coalesce(orig.data ->> 'method', '') <> '' then orig.data ->> 'method'
+                    when coalesce(case when (orig.data ->> 'bankAmount') ~ '^[0-9]+(\\.[0-9]+)?$' then (orig.data ->> 'bankAmount')::numeric else 0 end, 0) > 0
+                      and coalesce(case when (orig.data ->> 'cashAmount') ~ '^[0-9]+(\\.[0-9]+)?$' then (orig.data ->> 'cashAmount')::numeric else 0 end, 0) = 0 then 'online'
+                    when coalesce(case when (orig.data ->> 'cashAmount') ~ '^[0-9]+(\\.[0-9]+)?$' then (orig.data ->> 'cashAmount')::numeric else 0 end, 0) > 0
+                      and coalesce(case when (orig.data ->> 'bankAmount') ~ '^[0-9]+(\\.[0-9]+)?$' then (orig.data ->> 'bankAmount')::numeric else 0 end, 0) = 0 then 'cash'
+                    else ''
+                  end as original_method,
+                  (coalesce(orig.data ->> 'isHandoverConfirmation', 'false') = 'true' or (orig.data ? 'reference' and orig.data ->> 'reference' like 'Cash handover confirmed%') or (orig.data ? 'reference' and orig.data ->> 'reference' like 'Route online collection transfer confirmed%')) as original_is_handover,
                   u.name as created_by_name,
-                  d.created_at::text
+                  u.email as actor_email,
+                  upper(substring(coalesce(u.email, u.name, 'U') from 1 for 1)) as actor_initial,
+                  d.created_at::text,
+                  case
+                    when d.reverses is not null then
+                      coalesce(
+                        orig_c.customer_name,
+                        orig.data ->> 'customerName',
+                        case
+                          when orig.kind in ('receipt', 'identify') and (coalesce(orig.data ->> 'isHandoverConfirmation', 'false') = 'true' or (orig.data ? 'reference' and orig.data ->> 'reference' like 'Cash handover confirmed%'))
+                            then coalesce(orig_s.name, orig.data ->> 'salesmanName', 'Salesman')
+                          when orig.kind in ('bill', 'receipt', 'identify', 'return', 'refund') then coalesce(orig_s.name, '—')
+                          when orig.kind = 'foods_receipt' then coalesce(orig.data ->> 'foodsSalesman', 'Foods')
+                          when orig.kind = 'sony_receipt' then coalesce('Sony (' || (orig.data ->> 'area') || ')', 'Sony Collection')
+                          when orig.kind = 'hamali_online' then coalesce(orig.data ->> 'party', 'Hamali Online')
+                          when orig.kind = 'hamali_cash' then coalesce(orig.data ->> 'party', 'Hamali Cash')
+                          when orig.kind = 'salary' then coalesce(orig.data ->> 'payee', orig.data ->> 'employeeName', 'Staff')
+                          when orig.kind = 'employee_receipt' then coalesce(orig.data ->> 'employeeName', orig.data ->> 'payee', 'Staff')
+                          when orig.kind = 'expense' then coalesce(orig.data ->> 'category', 'Operating expense')
+                          when orig.kind = 'loan' then coalesce(orig.data ->> 'counterparty', '—')
+                          when orig.kind = 'repay' then coalesce(orig_loan.data ->> 'counterparty', orig.data ->> 'counterparty', orig_dest.name, 'Loan Repayment')
+                          when orig.kind in ('deposit_credit', 'deposit_return', 'unidentified') then coalesce(orig_dest.name, orig.data ->> 'accountName', 'Bank')
+                          when orig.kind = 'owner' then coalesce(orig_dest.name, orig.data ->> 'accountName', 'Owner')
+                          when orig.kind = 'opening' then coalesce(orig_s.name, orig.data ->> 'counterparty', orig_dest.name, 'Opening Balance')
+                          when orig.kind = 'deposit' then coalesce(
+                            case when orig_dest.name is not null then 'To: ' || orig_dest.name end,
+                            case when orig.data ? 'destinationAccountName' then 'To: ' || (orig.data ->> 'destinationAccountName') end,
+                            orig_dest.name,
+                            'Bank'
+                          )
+                          when orig.kind = 'transfer' then coalesce(
+                            case
+                              when orig_dest.name is not null then 'To: ' || orig_dest.name
+                              when orig_src.name is not null then 'From: ' || orig_src.name
+                            end,
+                            case when orig.data ? 'destinationAccountName' then 'To: ' || (orig.data ->> 'destinationAccountName') end,
+                            case when orig.data ? 'sourceAccountName' then 'From: ' || (orig.data ->> 'sourceAccountName') end,
+                            'Transfer'
+                          )
+                          else coalesce(orig_s.name, orig.data ->> 'category', orig.data ->> 'payee', '—')
+                        end
+                      )
+                    when d.kind = 'return' then coalesce(c.customer_name, d.data ->> 'customerName', s.name, '—')
+                    when d.kind = 'deposit' then coalesce(
+                      case when dest_acc.name is not null then 'To: ' || dest_acc.name end,
+                      case when d.data ? 'destinationAccountName' then 'To: ' || (d.data ->> 'destinationAccountName') end,
+                      'Bank'
+                    )
+                    when d.kind = 'transfer' then coalesce(
+                      case
+                        when dest_acc.name is not null then 'To: ' || dest_acc.name
+                        when src_acc.name is not null then 'From: ' || src_acc.name
+                      end,
+                      case when d.data ? 'destinationAccountName' then 'To: ' || (d.data ->> 'destinationAccountName') end,
+                      case when d.data ? 'sourceAccountName' then 'From: ' || (d.data ->> 'sourceAccountName') end,
+                      'Transfer'
+                    )
+                    else coalesce(s.name, d.data ->> 'category', d.data ->> 'payee', '—')
+                  end as "category",
+                  case
+                    when d.reverses is not null then
+                      case
+                        when coalesce(orig_c.customer_name, orig.data ->> 'customerName') is not null then orig_s.name
+                        when orig.kind in ('receipt', 'identify') and (coalesce(orig.data ->> 'isHandoverConfirmation', 'false') = 'true' or (orig.data ? 'reference' and orig.data ->> 'reference' like 'Cash handover confirmed%'))
+                          then 'Cash Handover'
+                        when orig.kind in ('transfer', 'deposit') and (orig_src.name is not null or orig.data ? 'sourceAccountName')
+                          then 'from ' || coalesce(orig_src.name, orig.data ->> 'sourceAccountName')
+                        when orig.kind = 'owner' then coalesce(orig.data ->> 'classification', null)
+                        else null
+                      end
+                    when d.kind = 'return' and coalesce(c.customer_name, d.data ->> 'customerName') is not null then s.name
+                    when d.kind in ('transfer', 'deposit') and (src_acc.name is not null or d.data ? 'sourceAccountName')
+                      then 'from ' || coalesce(src_acc.name, d.data ->> 'sourceAccountName')
+                    else null
+                  end as "subtext",
+                  coalesce(
+                    nullif(trim(d.data ->> 'reason'), ''),
+                    nullif(trim(d.data ->> 'managerNote'), ''),
+                    nullif(trim(d.data ->> 'note'), ''),
+                    nullif(trim(d.data ->> 'notes'), ''),
+                    nullif(trim(d.data ->> 'remarks'), ''),
+                    nullif(trim(d.data ->> 'reference'), ''),
+                    nullif(trim(d.data ->> 'paperReference'), '')
+                  ) as "note"
                 from documents d
                 left join documents orig on orig.id = d.reverses and orig.org = d.org
+                left join documents ret_bill on ret_bill.org = d.org and d.kind = 'return' and ret_bill.id::text = d.data ->> 'billId'
                 left join "user" u on u.id = d.actor
+                left join salesmen s on s.id = d.salesman_id and s.org = d.org
+                left join itc_customers c on (c.id = d.customer_id or c.id::text = d.data ->> 'customerId') and c.org = d.org
+                left join money_accounts src_acc on src_acc.org = d.org and src_acc.id::text = coalesce(d.data ->> 'sourceId', d.data ->> 'sourceAccountId')
+                left join money_accounts dest_acc on dest_acc.org = d.org and dest_acc.id::text = coalesce(d.data ->> 'destinationId', d.data ->> 'accountId')
+                left join salesmen orig_s on orig_s.id = orig.salesman_id and orig_s.org = orig.org
+                left join itc_customers orig_c on (orig_c.id = orig.customer_id or orig_c.id::text = orig.data ->> 'customerId') and orig_c.org = orig.org
+                left join money_accounts orig_src on orig_src.org = orig.org and orig_src.id::text = coalesce(orig.data ->> 'sourceId', orig.data ->> 'sourceAccountId')
+                left join money_accounts orig_dest on orig_dest.org = orig.org and orig_dest.id::text = coalesce(orig.data ->> 'destinationId', orig.data ->> 'accountId')
+                left join documents orig_loan on orig_loan.org = orig.org and orig.kind = 'repay' and orig_loan.id::text = orig.data ->> 'loanId'
                 where d.org = ${a.org}
                   and d.business_date = ${date}::date
                   and (d.reverses is not null or d.kind in ('return', 'transfer', 'deposit'))

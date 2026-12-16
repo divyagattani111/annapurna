@@ -2905,6 +2905,113 @@ test("Hamali online inflow and cash outflow update balances, day_ledger Rojmel, 
   expect(dash.accounts.find((a) => a.id === f.cash)?.balance).toBe("380.00");
 });
 
+test("Dashboard ownerAlerts returns transaction-level category, subtext, note, and original metadata for reversals and transfers", async () => {
+  const f = await fixture();
+  const ownerCookie = await authCookie(f, "owner");
+  const today = businessDate();
+
+  await f.fund("500.00");
+
+  const billRes = await f.bill("3");
+  const billLinesRows = await rows<{ id: string }>(
+    db,
+    sql`select id from bill_lines where org=${f.org} and document_id=${billRes.id} limit 1`,
+  );
+  await f.run("return", {
+    date: today,
+    lineId: billLinesRows[0]!.id,
+    quantity: "1",
+    reason: "Damaged pack",
+  });
+
+  const foodsRes = await request(ownerCookie, "commands/foodsReceipt", {
+    date: today,
+    foodsSalesman: "Raju Foods",
+    cashAmount: "0.00",
+    bankAmount: "150.00",
+    bankAccountId: f.bank,
+    note: "Foods online",
+  });
+  expect(foodsRes.status).toBe(201);
+  const foodsDoc = (await foodsRes.json()) as { id: string; number: string };
+  await f.run("reverse", {
+    date: today,
+    documentId: foodsDoc.id,
+    reason: "Duplicate foods entry",
+  });
+
+  const rec = (await f.run("receipt", {
+    date: today,
+    actualDate: today,
+    salesmanId: f.s1,
+    amount: "500.00",
+    method: "cash",
+    accountId: f.cash,
+    reference: "REC-CASH-1",
+    verified: true,
+  })) as { id: string; number: string };
+  await f.run("transfer", {
+    date: today,
+    sourceId: f.cash,
+    destinationId: f.bank,
+    amount: "200.00",
+    note: "Evening bank drop",
+  });
+  await f.run("reverse", {
+    date: today,
+    documentId: rec.id,
+    reason: "Wrong salesman selected",
+  });
+
+  const dash = (await (await request(ownerCookie, `dashboard?asOf=${today}`)).json()) as {
+    ownerAlerts: {
+      id: string;
+      number: string;
+      kind: string;
+      reverses: string | null;
+      return_bill_id: string | null;
+      return_bill_number: string | null;
+      original_number: string | null;
+      original_kind: string | null;
+      original_method: string | null;
+      original_business_date: string | null;
+      category: string | null;
+      subtext: string | null;
+      note: string | null;
+      actor_initial: string | null;
+    }[];
+  };
+
+  const returnAlert = dash.ownerAlerts.find((a) => a.kind === "return");
+  expect(returnAlert).toBeDefined();
+  expect(returnAlert?.return_bill_id).toBe(billRes.id);
+  expect(returnAlert?.return_bill_number).toBe(billRes.number);
+  expect(returnAlert?.category).toBe("S1");
+  expect(returnAlert?.note).toBe("Damaged pack");
+
+  const foodsRevAlert = dash.ownerAlerts.find((a) => a.reverses === foodsDoc.id);
+  expect(foodsRevAlert).toBeDefined();
+  expect(foodsRevAlert?.original_kind).toBe("foods_receipt");
+  expect(foodsRevAlert?.original_method).toBe("online");
+  expect(foodsRevAlert?.category).toBe("Raju Foods");
+  expect(foodsRevAlert?.note).toBe("Duplicate foods entry");
+
+  const transferAlert = dash.ownerAlerts.find((a) => a.kind === "transfer");
+  expect(transferAlert).toBeDefined();
+  expect(transferAlert?.category).toBe("To: bank");
+  expect(transferAlert?.subtext).toBe("from cash");
+  expect(transferAlert?.note).toBe("Evening bank drop");
+  expect(transferAlert?.actor_initial).toBeTruthy();
+
+  const revAlert = dash.ownerAlerts.find((a) => a.reverses === rec.id);
+  expect(revAlert).toBeDefined();
+  expect(revAlert?.original_number).toBe(rec.number);
+  expect(revAlert?.original_kind).toBe("receipt");
+  expect(revAlert?.original_business_date).toBe(today);
+  expect(revAlert?.category).toBe("S1");
+  expect(revAlert?.note).toBe("Wrong salesman selected");
+});
+
 
 
 
