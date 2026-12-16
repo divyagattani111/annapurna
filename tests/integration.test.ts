@@ -2950,17 +2950,58 @@ test("Dashboard ownerAlerts returns transaction-level category, subtext, note, a
     reference: "REC-CASH-1",
     verified: true,
   })) as { id: string; number: string };
-  await f.run("transfer", {
+  const trf = (await f.run("transfer", {
     date: today,
     sourceId: f.cash,
     destinationId: f.bank,
     amount: "200.00",
     note: "Evening bank drop",
+  })) as { id: string; number: string };
+  await f.run("reverse", {
+    date: today,
+    documentId: trf.id,
+    reason: "Wrong destination bank",
   });
   await f.run("reverse", {
     date: today,
     documentId: rec.id,
     reason: "Wrong salesman selected",
+  });
+
+  // Multi-salesman identify reversal & money adjustment reversal
+  const unid = (await f.run("unidentified", {
+    date: today,
+    accountId: f.bank,
+    amount: "300.00",
+    bankIdentity: "BANK-ID-1",
+  })) as { id: string };
+  const ident = (await f.run("identify", {
+    date: today,
+    receiptId: unid.id,
+    assignments: [
+      { salesmanId: f.s1, amount: "200.00" },
+      { salesmanId: f.s2, amount: "100.00" },
+    ],
+  })) as { id: string };
+  await f.run("reverse", {
+    date: today,
+    documentId: ident.id,
+    reason: "Reassign split",
+  });
+  const adj = (await f.run("adjustment", {
+    date: today,
+    target: "money",
+    targetId: f.cash,
+    direction: "increase",
+    amount: "50.00",
+    category: "cash_over_short",
+    reason: "Drawer recount",
+    note: "Drawer recount",
+  })) as { id: string };
+  await f.run("reverse", {
+    date: today,
+    documentId: adj.id,
+    reason: "Count matched after all",
   });
 
   const dash = (await (await request(ownerCookie, `dashboard?asOf=${today}`)).json()) as {
@@ -2969,6 +3010,7 @@ test("Dashboard ownerAlerts returns transaction-level category, subtext, note, a
       number: string;
       kind: string;
       reverses: string | null;
+      is_reversed: boolean;
       return_bill_id: string | null;
       return_bill_number: string | null;
       original_number: string | null;
@@ -2984,6 +3026,7 @@ test("Dashboard ownerAlerts returns transaction-level category, subtext, note, a
 
   const returnAlert = dash.ownerAlerts.find((a) => a.kind === "return");
   expect(returnAlert).toBeDefined();
+  expect(returnAlert?.is_reversed).toBe(false);
   expect(returnAlert?.return_bill_id).toBe(billRes.id);
   expect(returnAlert?.return_bill_number).toBe(billRes.number);
   expect(returnAlert?.category).toBe("S1");
@@ -2998,6 +3041,7 @@ test("Dashboard ownerAlerts returns transaction-level category, subtext, note, a
 
   const transferAlert = dash.ownerAlerts.find((a) => a.kind === "transfer");
   expect(transferAlert).toBeDefined();
+  expect(transferAlert?.is_reversed).toBe(true);
   expect(transferAlert?.category).toBe("To: bank");
   expect(transferAlert?.subtext).toBe("from cash");
   expect(transferAlert?.note).toBe("Evening bank drop");
@@ -3010,6 +3054,15 @@ test("Dashboard ownerAlerts returns transaction-level category, subtext, note, a
   expect(revAlert?.original_business_date).toBe(today);
   expect(revAlert?.category).toBe("S1");
   expect(revAlert?.note).toBe("Wrong salesman selected");
+
+  const identRevAlert = dash.ownerAlerts.find((a) => a.reverses === ident.id);
+  expect(identRevAlert).toBeDefined();
+  expect(identRevAlert?.category).toBe("S1 (+1)");
+
+  const adjRevAlert = dash.ownerAlerts.find((a) => a.reverses === adj.id);
+  expect(adjRevAlert).toBeDefined();
+  expect(adjRevAlert?.category).toBe("cash");
+  expect(adjRevAlert?.subtext).toBe("Cash Over / Short");
 });
 
 

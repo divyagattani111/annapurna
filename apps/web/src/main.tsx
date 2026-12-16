@@ -2268,12 +2268,19 @@ function Dashboard({
                             isHandoverConfirmation: Boolean(item.original_is_handover),
                           })
                         : null;
+                      const origDisplayLabel =
+                        origKind === "transfer" && Boolean(item.original_is_handover)
+                          ? str(item.original_method).toLowerCase() === "online"
+                            ? "Online Handover Transfer"
+                            : "Cash Handover Transfer"
+                          : origMeta?.label ?? "";
                       const txMeta = resolveTransactionType({
                         kind: str(item.kind),
                         method: str(item.method),
                         isHandoverConfirmation: Boolean(item.is_handover),
                       });
                       const isReturn = str(item.kind) === "return";
+                      const isReversed = Boolean(item.is_reversed);
                       const isHandoverTransfer = str(item.kind) === "transfer" && Boolean(item.is_handover);
                       const typeDisplayLabel = isHandoverTransfer
                         ? str(item.method).toLowerCase() === "online"
@@ -2317,50 +2324,66 @@ function Dashboard({
                           </td>
                           <td style={{ padding: "9px 10px" }}>
                             <div style={{ display: "flex", flexDirection: "column", gap: 3, alignItems: "flex-start" }}>
-                              <span
-                                className="badge"
-                                style={{
-                                  background: badgeBg,
-                                  color: badgeColor,
-                                  fontSize: 11,
-                                  fontWeight: 700,
-                                  padding: "2px 7px",
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  gap: 4,
-                                  flexWrap: "wrap",
-                                }}
-                              >
-                                {isReversal ? (
-                                  <>
-                                    <span>Reversal{origMeta ? ` (${origMeta.label})` : ""}</span>
-                                    {item.original_number ? (
-                                      <>
-                                        <span>of</span>
-                                        <DocLink
-                                          id={str(item.reverses)}
-                                          number={str(item.original_number)}
-                                          onSelect={onSelect}
-                                          style={{ fontSize: 11, fontWeight: 700, color: "#991b1b" }}
-                                        />
-                                      </>
-                                    ) : null}
-                                  </>
-                                ) : isReturn && item.return_bill_id && item.return_bill_number ? (
-                                  <>
-                                    <span>{typeDisplayLabel}</span>
-                                    <span>of</span>
-                                    <DocLink
-                                      id={str(item.return_bill_id)}
-                                      number={str(item.return_bill_number)}
-                                      onSelect={onSelect}
-                                      style={{ fontSize: 11, fontWeight: 700, color: badgeColor }}
-                                    />
-                                  </>
-                                ) : (
-                                  typeDisplayLabel
-                                )}
-                              </span>
+                              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                                <span
+                                  className="badge"
+                                  style={{
+                                    background: badgeBg,
+                                    color: badgeColor,
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    padding: "2px 7px",
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: 4,
+                                    flexWrap: "wrap",
+                                  }}
+                                >
+                                  {isReversal ? (
+                                    <>
+                                      <span>Reversal{origDisplayLabel ? ` (${origDisplayLabel})` : ""}</span>
+                                      {item.original_number ? (
+                                        <>
+                                          <span>of</span>
+                                          <DocLink
+                                            id={str(item.reverses)}
+                                            number={str(item.original_number)}
+                                            onSelect={onSelect}
+                                            style={{ fontSize: 11, fontWeight: 700, color: "#991b1b" }}
+                                          />
+                                        </>
+                                      ) : null}
+                                    </>
+                                  ) : isReturn && item.return_bill_id && item.return_bill_number ? (
+                                    <>
+                                      <span>{typeDisplayLabel}</span>
+                                      <span>of</span>
+                                      <DocLink
+                                        id={str(item.return_bill_id)}
+                                        number={str(item.return_bill_number)}
+                                        onSelect={onSelect}
+                                        style={{ fontSize: 11, fontWeight: 700, color: badgeColor }}
+                                      />
+                                    </>
+                                  ) : (
+                                    typeDisplayLabel
+                                  )}
+                                </span>
+                                {isReversed ? (
+                                  <span
+                                    className="badge"
+                                    style={{
+                                      background: "#fee2e2",
+                                      color: "#991b1b",
+                                      fontSize: 10,
+                                      fontWeight: 700,
+                                      padding: "2px 6px",
+                                    }}
+                                  >
+                                    Reversed
+                                  </span>
+                                ) : null}
+                              </div>
                               {showOrigDate ? (
                                 <span style={{ fontSize: 11, color: "#64748b" }}>
                                   Original date: {dateLabel(origDate)}

@@ -794,6 +794,7 @@ app.get("/api/v1/dashboard", async (c) =>
                   d.kind,
                   d.amount::text,
                   d.reverses,
+                  exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id) as is_reversed,
                   (coalesce(d.data ->> 'isHandoverConfirmation', 'false') = 'true' or (d.data ? 'reference' and d.data ->> 'reference' like 'Cash handover confirmed%') or (d.data ? 'reference' and d.data ->> 'reference' like 'Route online collection transfer confirmed%')) as is_handover,
                   coalesce(d.data ->> 'method', '') as method,
                   ret_bill.id as return_bill_id,
@@ -818,13 +819,23 @@ app.get("/api/v1/dashboard", async (c) =>
                     when d.reverses is not null then
                       coalesce(
                         orig_c.customer_name,
-                        orig.data ->> 'customerName',
+                        nullif(trim(orig.data ->> 'customerName'), ''),
                         case
                           when orig.kind in ('receipt', 'identify') and (coalesce(orig.data ->> 'isHandoverConfirmation', 'false') = 'true' or (orig.data ? 'reference' and orig.data ->> 'reference' like 'Cash handover confirmed%'))
                             then coalesce(orig_s.name, orig.data ->> 'salesmanName', 'Salesman')
-                          when orig.kind in ('bill', 'receipt', 'identify', 'return', 'refund') then coalesce(orig_s.name, '—')
+                          when orig.kind = 'identify' then coalesce(
+                            orig_s.name,
+                            case
+                              when orig_id_s.name is not null and jsonb_typeof(orig.data -> 'assignments') = 'array' and jsonb_array_length(orig.data -> 'assignments') > 1
+                                then orig_id_s.name || ' (+' || (jsonb_array_length(orig.data -> 'assignments') - 1)::text || ')'
+                              else orig_id_s.name
+                            end,
+                            '—'
+                          )
+                          when orig.kind in ('bill', 'receipt', 'return', 'refund') then coalesce(orig_s.name, '—')
+                          when orig.kind = 'adjustment' then coalesce(orig_s.name, orig_dest.name, orig.data ->> 'category', 'Adjustment')
                           when orig.kind = 'foods_receipt' then coalesce(orig.data ->> 'foodsSalesman', 'Foods')
-                          when orig.kind = 'sony_receipt' then coalesce('Sony (' || (orig.data ->> 'area') || ')', 'Sony Collection')
+                          when orig.kind = 'sony_receipt' then coalesce('Sony (' || nullif(trim(orig.data ->> 'area'), '') || ')', 'Sony Collection')
                           when orig.kind = 'hamali_online' then coalesce(orig.data ->> 'party', 'Hamali Online')
                           when orig.kind = 'hamali_cash' then coalesce(orig.data ->> 'party', 'Hamali Cash')
                           when orig.kind = 'salary' then coalesce(orig.data ->> 'payee', orig.data ->> 'employeeName', 'Staff')
@@ -853,7 +864,7 @@ app.get("/api/v1/dashboard", async (c) =>
                           else coalesce(orig_s.name, orig.data ->> 'category', orig.data ->> 'payee', '—')
                         end
                       )
-                    when d.kind = 'return' then coalesce(c.customer_name, d.data ->> 'customerName', s.name, '—')
+                    when d.kind = 'return' then coalesce(c.customer_name, nullif(trim(d.data ->> 'customerName'), ''), s.name, '—')
                     when d.kind = 'deposit' then coalesce(
                       case when dest_acc.name is not null then 'To: ' || dest_acc.name end,
                       case when d.data ? 'destinationAccountName' then 'To: ' || (d.data ->> 'destinationAccountName') end,
@@ -873,15 +884,17 @@ app.get("/api/v1/dashboard", async (c) =>
                   case
                     when d.reverses is not null then
                       case
-                        when coalesce(orig_c.customer_name, orig.data ->> 'customerName') is not null then orig_s.name
+                        when coalesce(orig_c.customer_name, nullif(trim(orig.data ->> 'customerName'), '')) is not null then orig_s.name
                         when orig.kind in ('receipt', 'identify') and (coalesce(orig.data ->> 'isHandoverConfirmation', 'false') = 'true' or (orig.data ? 'reference' and orig.data ->> 'reference' like 'Cash handover confirmed%'))
                           then 'Cash Handover'
                         when orig.kind in ('transfer', 'deposit') and (orig_src.name is not null or orig.data ? 'sourceAccountName')
                           then 'from ' || coalesce(orig_src.name, orig.data ->> 'sourceAccountName')
+                        when orig.kind = 'adjustment' and orig.data ->> 'category' = 'cash_over_short' then 'Cash Over / Short'
+                        when orig.kind = 'adjustment' then nullif(trim(orig.data ->> 'category'), '')
                         when orig.kind = 'owner' then coalesce(orig.data ->> 'classification', null)
                         else null
                       end
-                    when d.kind = 'return' and coalesce(c.customer_name, d.data ->> 'customerName') is not null then s.name
+                    when d.kind = 'return' and coalesce(c.customer_name, nullif(trim(d.data ->> 'customerName'), '')) is not null then s.name
                     when d.kind in ('transfer', 'deposit') and (src_acc.name is not null or d.data ? 'sourceAccountName')
                       then 'from ' || coalesce(src_acc.name, d.data ->> 'sourceAccountName')
                     else null
@@ -904,9 +917,14 @@ app.get("/api/v1/dashboard", async (c) =>
                 left join money_accounts src_acc on src_acc.org = d.org and src_acc.id::text = coalesce(d.data ->> 'sourceId', d.data ->> 'sourceAccountId')
                 left join money_accounts dest_acc on dest_acc.org = d.org and dest_acc.id::text = coalesce(d.data ->> 'destinationId', d.data ->> 'accountId')
                 left join salesmen orig_s on orig_s.id = orig.salesman_id and orig_s.org = orig.org
+                left join salesmen orig_id_s on orig.kind = 'identify' and orig_id_s.org = orig.org and jsonb_typeof(orig.data -> 'assignments') = 'array' and orig_id_s.id::text = orig.data -> 'assignments' -> 0 ->> 'salesmanId'
                 left join itc_customers orig_c on (orig_c.id = orig.customer_id or orig_c.id::text = orig.data ->> 'customerId') and orig_c.org = orig.org
                 left join money_accounts orig_src on orig_src.org = orig.org and orig_src.id::text = coalesce(orig.data ->> 'sourceId', orig.data ->> 'sourceAccountId')
-                left join money_accounts orig_dest on orig_dest.org = orig.org and orig_dest.id::text = coalesce(orig.data ->> 'destinationId', orig.data ->> 'accountId')
+                left join money_accounts orig_dest on orig_dest.org = orig.org and orig_dest.id::text = coalesce(
+                  orig.data ->> 'destinationId',
+                  orig.data ->> 'accountId',
+                  case when orig.kind = 'adjustment' and orig.data ->> 'target' = 'money' then orig.data ->> 'targetId' end
+                )
                 left join documents orig_loan on orig_loan.org = orig.org and orig.kind = 'repay' and orig_loan.id::text = orig.data ->> 'loanId'
                 where d.org = ${a.org}
                   and d.business_date = ${date}::date
