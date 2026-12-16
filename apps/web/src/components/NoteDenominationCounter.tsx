@@ -1,5 +1,6 @@
 import React from "react";
 import { Banknote } from "lucide-react";
+import { AmountInput } from "./ui";
 import { formatCents, parseCents, rupees } from "../utils/helpers";
 
 export const NOTE_DENOMINATIONS = [500, 200, 100, 50, 20, 10] as const;
@@ -190,9 +191,7 @@ export function NoteDenominationCounter({
             </td>
             <td style={{ padding: compact ? "4px 8px" : "5px 10px", textAlign: "center" }}>
               {!readOnlyPrint && (
-                <input
-                  type="text"
-                  inputMode="decimal"
+                <AmountInput
                   className="no-print"
                   aria-label="Coins and loose cash amount"
                   value={value.coins ?? ""}

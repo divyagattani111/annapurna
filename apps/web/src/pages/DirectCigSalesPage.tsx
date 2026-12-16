@@ -36,12 +36,12 @@ import {
   parseMultiAmounts,
 } from "@ledger/contracts";
 import { api } from "../api";
-import { Button, Empty, DocLink, Metric } from "../components/ui";
+import { AmountInput, Button, DateInput, Empty, DocLink, Metric } from "../components/ui";
 import { DraftReviewModal } from "../components/DraftReviewModal";
 import { ProductScanDisambiguationModal } from "../components/ProductScanDisambiguationModal";
 import { Documents } from "../components/Documents";
 import {
-  D, str, arr, rupees,
+  D, str, arr, rupees, amountInWords,
   formatBilledCaption, dateLabel, timeOnlyLabel, formatDateTime,
   isDirectRouteSalesmanRow, isDirectRouteAccountRow, type Row,
 } from "../utils/helpers";
@@ -1763,13 +1763,13 @@ export function DirectCigSalesPage({
                 <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "#334155", marginBottom: 6 }}>
                   BILL DATE *
                 </label>
-                <input
-                  type="date"
+                <DateInput
                   value={billDate}
                   max={date}
-                  onChange={(e) => setBillDate(e.target.value)}
+                  onChange={setBillDate}
                   style={{
                     width: "100%",
+                    justifyContent: "space-between",
                     padding: "9px 10px",
                     borderRadius: 8,
                     border: "1px solid #cbd5e1",
@@ -1905,28 +1905,26 @@ export function DirectCigSalesPage({
                             {lineAmount ? rupees(lineAmount) : "—"}
                           </td>
                           <td style={{ textAlign: "center" }}>
-                            {billRowIds.length > 1 && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setBillRowIds((prev) => prev.filter((id) => id !== rowId));
-                                  setBillRowProducts((prev) => {
-                                    const next = { ...prev };
-                                    delete next[rowId];
-                                    return next;
-                                  });
-                                  setQuantities((prev) => {
-                                    const next = { ...prev };
-                                    delete next[rowId];
-                                    return next;
-                                  });
-                                }}
-                                style={{ background: "none", border: "none", color: "#dc2626", cursor: "pointer", padding: 4 }}
-                                title="Delete row"
-                              >
-                                <Trash2 size={16} />
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBillRowIds((prev) => (prev.length <= 1 ? [rowId] : prev.filter((id) => id !== rowId)));
+                                setBillRowProducts((prev) => {
+                                  const next = { ...prev };
+                                  delete next[rowId];
+                                  return next;
+                                });
+                                setQuantities((prev) => {
+                                  const next = { ...prev };
+                                  delete next[rowId];
+                                  return next;
+                                });
+                              }}
+                              style={{ background: "none", border: "none", color: "#dc2626", cursor: "pointer", padding: 4 }}
+                              title="Delete row"
+                            >
+                              <Trash2 size={16} />
+                            </button>
                           </td>
                         </tr>
                       );
@@ -1994,27 +1992,25 @@ export function DirectCigSalesPage({
                       <span style={{ fontSize: 12, fontWeight: 700, color: "#64748b" }}>
                         ITEM #{index + 1}
                       </span>
-                      {billRowIds.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setBillRowIds((prev) => prev.filter((id) => id !== rowId));
-                            setBillRowProducts((prev) => {
-                              const next = { ...prev };
-                              delete next[rowId];
-                              return next;
-                            });
-                            setQuantities((prev) => {
-                              const next = { ...prev };
-                              delete next[rowId];
-                              return next;
-                            });
-                          }}
-                          style={{ background: "none", border: "none", color: "#dc2626", cursor: "pointer", padding: "4px 8px" }}
-                        >
-                          Remove
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBillRowIds((prev) => (prev.length <= 1 ? [rowId] : prev.filter((id) => id !== rowId)));
+                          setBillRowProducts((prev) => {
+                            const next = { ...prev };
+                            delete next[rowId];
+                            return next;
+                          });
+                          setQuantities((prev) => {
+                            const next = { ...prev };
+                            delete next[rowId];
+                            return next;
+                          });
+                        }}
+                        style={{ background: "none", border: "none", color: "#dc2626", cursor: "pointer", padding: "4px 8px" }}
+                      >
+                        Remove
+                      </button>
                     </div>
 
                     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -2455,9 +2451,7 @@ export function DirectCigSalesPage({
                   </p>
                 </div>
                 <div style={{ width: 180 }}>
-                  <input
-                    type="text"
-                    inputMode="decimal"
+                  <AmountInput
                     placeholder="0.00"
                     value={billDiscount}
                     onChange={(e) => setBillDiscount(e.target.value)}
@@ -2546,9 +2540,7 @@ export function DirectCigSalesPage({
                         <Wallet size={15} color="#059669" />
                         <label style={{ fontSize: 12, fontWeight: 700, color: "#0f172a" }}>Cash amount received (₹)</label>
                       </div>
-                      <input
-                        type="text"
-                        inputMode="decimal"
+                      <AmountInput
                         placeholder="0.00"
                         value={billCashPay}
                         onChange={(e) => setBillCashPay(e.target.value)}
@@ -2561,8 +2553,8 @@ export function DirectCigSalesPage({
                         <CreditCard size={15} color="#0284c7" />
                         <label style={{ fontSize: 12, fontWeight: 700, color: "#0f172a" }}>Online / Bank amount(s) (₹)</label>
                       </div>
-                      <input
-                        type="text"
+                      <AmountInput
+                        multi
                         placeholder="0.00 or e.g. 500 + 1,200"
                         value={billOnlinePay}
                         onChange={(e) => setBillOnlinePay(e.target.value)}
@@ -2597,6 +2589,11 @@ export function DirectCigSalesPage({
                         <div style={{ fontSize: 18, fontWeight: 800, color: "#15803d", padding: "4px 0" }}>
                           {rupees(billPayTotalVal.toFixed(2))}
                         </div>
+                        {billPayTotalVal.gt(0) && (
+                          <div style={{ fontSize: 15, color: "#15803d", fontWeight: 600, marginBottom: 4, lineHeight: 1.35 }}>
+                            {amountInWords(billPayTotalVal.toFixed(2))}
+                          </div>
+                        )}
                       </div>
                       <div style={{ fontSize: 11, color: "#166534" }}>
                         Cash: {rupees(billPayCashVal.toFixed(2))} + Online: {rupees(billPayOnlineVal.toFixed(2))}
@@ -2839,13 +2836,13 @@ export function DirectCigSalesPage({
                 <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "#334155", marginBottom: 6 }}>
                   PAYMENT DATE *
                 </label>
-                <input
-                  type="date"
+                <DateInput
                   value={paymentDate}
                   max={date}
-                  onChange={(e) => setPaymentDate(e.target.value)}
+                  onChange={setPaymentDate}
                   style={{
                     width: "100%",
+                    justifyContent: "space-between",
                     padding: "9px 12px",
                     borderRadius: 10,
                     border: "1px solid #cbd5e1",
@@ -2863,9 +2860,7 @@ export function DirectCigSalesPage({
                   <Wallet size={16} color="#059669" />
                   <label style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>Cash Amount (₹)</label>
                 </div>
-                <input
-                  type="text"
-                  inputMode="decimal"
+                <AmountInput
                   placeholder="0.00"
                   value={cashAmount}
                   onChange={(e) => setCashAmount(e.target.value)}
@@ -2878,8 +2873,8 @@ export function DirectCigSalesPage({
                   <CreditCard size={16} color="#0284c7" />
                   <label style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>Bank / Online Amount (₹)</label>
                 </div>
-                <input
-                  type="text"
+                <AmountInput
+                  multi
                   placeholder="0.00 or e.g. 500 + 1,200"
                   value={bankAmount}
                   onChange={(e) => setBankAmount(e.target.value)}
@@ -2928,6 +2923,11 @@ export function DirectCigSalesPage({
                   <div style={{ fontSize: 24, fontWeight: 800, color: "#15803d", padding: "6px 0" }}>
                     {rupees(receiveTotalVal.toFixed(2))}
                   </div>
+                  {receiveTotalVal.gt(0) && (
+                    <div style={{ fontSize: 15, color: "#15803d", fontWeight: 600, marginBottom: 4, lineHeight: 1.35 }}>
+                      {amountInWords(receiveTotalVal.toFixed(2))}
+                    </div>
+                  )}
                 </div>
                 <div style={{ fontSize: 11, color: "#166534", marginTop: 4 }}>
                   Cash: {rupees(receiveCashVal.toFixed(2))} + Online: {rupees(receiveOnlineVal.toFixed(2))}
@@ -3098,10 +3098,9 @@ export function DirectCigSalesPage({
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <Calendar size={15} style={{ color: "#64748b" }} />
                   <span style={{ fontSize: 12, fontWeight: 700, color: "#475569" }}>From:</span>
-                  <input
-                    type="date"
+                  <DateInput
                     value={loadingSheetFrom}
-                    onChange={(e) => setLoadingSheetFrom(e.target.value)}
+                    onChange={setLoadingSheetFrom}
                     style={{
                       padding: "4px 8px",
                       borderRadius: 6,
@@ -3114,10 +3113,9 @@ export function DirectCigSalesPage({
 
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <span style={{ fontSize: 12, fontWeight: 700, color: "#475569" }}>To:</span>
-                  <input
-                    type="date"
+                  <DateInput
                     value={loadingSheetTo}
-                    onChange={(e) => setLoadingSheetTo(e.target.value)}
+                    onChange={setLoadingSheetTo}
                     style={{
                       padding: "4px 8px",
                       borderRadius: 6,

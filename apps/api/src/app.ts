@@ -784,6 +784,30 @@ app.get("/api/v1/dashboard", async (c) =>
       where d.org = ${a.org} and d.business_date <= ${date}::date
         and not exists(select 1 from documents rev where rev.org = d.org and rev.reverses = d.id)`,
     );
+    const ownerAlerts =
+      a.role === "owner"
+        ? await rows(
+            t,
+            sql`select
+                  d.id,
+                  d.number,
+                  d.kind,
+                  d.amount::text,
+                  d.reverses,
+                  orig.number as original_number,
+                  orig.kind as original_kind,
+                  u.name as created_by_name,
+                  d.created_at::text
+                from documents d
+                left join documents orig on orig.id = d.reverses and orig.org = d.org
+                left join "user" u on u.id = d.actor
+                where d.org = ${a.org}
+                  and d.business_date = ${date}::date
+                  and (d.reverses is not null or d.kind in ('return', 'transfer', 'deposit'))
+                order by d.created_at desc
+                limit 100`,
+          )
+        : [];
     return c.json({
       date,
       refreshedAt: new Date().toISOString(),
@@ -802,6 +826,7 @@ app.get("/api/v1/dashboard", async (c) =>
       dayClosed: period?.closed ?? false,
       backupStatus: "Not connected",
       exceptions,
+      ownerAlerts,
       segments: segments ?? {
         total_billed: "0.00",
         retail_billed: "0.00",
@@ -2930,6 +2955,7 @@ app.get("/api/v1/direct-cig/statement/:customerId", async (c) => {
     id: string;
     number: string;
     kind: string;
+    reverses_kind: string | null;
     business_date: string;
     amount: string;
     data: Record<string, unknown>;
@@ -2941,6 +2967,7 @@ app.get("/api/v1/direct-cig/statement/:customerId", async (c) => {
         d.id, 
         d.number, 
         d.kind, 
+        rev_orig.kind as reverses_kind,
         d.business_date::text, 
         d.amount::text, 
         d.data, 
@@ -2952,18 +2979,22 @@ app.get("/api/v1/direct-cig/statement/:customerId", async (c) => {
         ) as account_name
       from documents d
       left join documents orig on orig.id::text = d.data->>'billId' and orig.org = d.org
+      left join documents rev_orig on rev_orig.id = d.reverses and rev_orig.org = d.org
+      left join documents rev_orig_bill on rev_orig_bill.id::text = rev_orig.data->>'billId' and rev_orig_bill.org = d.org
       left join money_accounts m on m.org = d.org and m.id::text = coalesce(d.data->>'accountId', d.data->>'destinationId')
       where d.org=${a.org}
-        and coalesce(d.customer_id, orig.customer_id) = ${custId}::uuid
-        and d.kind in ('bill', 'opening', 'receipt', 'return')
-        and not exists(select 1 from documents rev where rev.org = ${a.org} and rev.reverses = d.id)
+        and coalesce(d.customer_id, orig.customer_id, rev_orig.customer_id, rev_orig_bill.customer_id) = ${custId}::uuid
+        and d.kind in ('bill', 'opening', 'receipt', 'return', 'reversal')
       order by d.business_date asc, d.created_at asc
     `,
   );
 
   let runningBalance = D(0);
   const ledger = docs.map((d) => {
-    const isDebit = d.kind === "bill" || d.kind === "opening";
+    const isDebit =
+      d.kind === "reversal"
+        ? d.reverses_kind === "receipt" || d.reverses_kind === "return"
+        : d.kind === "bill" || d.kind === "opening";
     const debit = isDebit ? d.amount : "0.00";
     const credit = !isDebit ? d.amount : "0.00";
     if (isDebit) runningBalance = runningBalance.plus(d.amount);
@@ -2978,7 +3009,7 @@ app.get("/api/v1/direct-cig/statement/:customerId", async (c) => {
       debit,
       credit,
       balance: money(runningBalance),
-      note: String(d.data?.note ?? ""),
+      note: String(d.data?.note ?? d.data?.reason ?? ""),
       account: acc,
       details: d.data,
     };

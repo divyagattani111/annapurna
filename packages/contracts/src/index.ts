@@ -190,7 +190,7 @@ export const commands = {
   adjustment: z
     .object({
       ...base,
-      target: z.enum(["trade", "money"]),
+      target: z.enum(["trade", "customer", "money"]),
       targetId: id,
       direction: z.enum(["increase", "decrease"]),
       amount: money,

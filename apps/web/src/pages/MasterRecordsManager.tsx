@@ -17,7 +17,7 @@ import {
   type CommandName,
 } from "@ledger/contracts";
 import { api } from "../api";
-import { Button, Field } from "../components/ui";
+import { AmountInput, Button, DateInput, Field } from "../components/ui";
 import { D, str, arr,
   dateLabel, type Row,
 } from "../utils/helpers";
@@ -1280,12 +1280,11 @@ export function ProductRateEditor({
             <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#475569", marginBottom: 4 }}>
               Effective date *
             </label>
-            <input
-              type="date"
+            <DateInput
               value={effectiveDate}
-              onChange={(e) => setEffectiveDate(e.target.value)}
+              onChange={setEffectiveDate}
               required
-              style={{ width: "100%", padding: "7px 10px", fontSize: 13, borderRadius: 6, border: "1px solid #cbd5e1" }}
+              style={{ width: "100%", justifyContent: "space-between", padding: "7px 10px", fontSize: 13, borderRadius: 6, border: "1px solid #cbd5e1" }}
             />
           </div>
           <div style={{ width: 175, flexShrink: 0 }}>
@@ -1379,8 +1378,7 @@ export function ProductRateEditor({
             <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#475569", marginBottom: 4 }}>
               Rate (₹ / {isConf ? "piece" : "m"}) *
             </label>
-            <input
-              inputMode="decimal"
+            <AmountInput
               value={rate}
               onChange={(e) => setRate(e.target.value)}
               placeholder="e.g. 15.00"
@@ -1806,8 +1804,7 @@ export function SalesmanPolicyEditor({
 
       {enabled && (
         <Field label={`Maximum Outstanding Balance Limit (₹)${!owner ? " (Owner only)" : ""}`}>
-          <input
-            inputMode="decimal"
+          <AmountInput
             value={limit}
             disabled={!owner}
             onChange={(e) => setLimit(e.target.value)}
@@ -2274,8 +2271,7 @@ export function MasterForm({
 
           {creditLimitEnabled && (
             <Field label={`Maximum Outstanding Balance Limit (₹)${!owner ? " (Owner only)" : ""}`}>
-              <input
-                inputMode="decimal"
+              <AmountInput
                 value={form.creditLimit ?? ""}
                 disabled={!owner}
                 onChange={(e) => setForm({ ...form, creditLimit: e.target.value })}

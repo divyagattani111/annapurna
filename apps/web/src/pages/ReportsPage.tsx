@@ -31,7 +31,7 @@ import {
   encodeCsvRows,
 } from "@ledger/contracts";
 import { api, ApiError } from "../api";
-import { Button, Field, Empty, Table, DocLink, NoteTooltip, ActorBadge, DateInput } from "../components/ui";
+import { AmountInput, Button, Field, Empty, Table, DocLink, NoteTooltip, ActorBadge, DateInput } from "../components/ui";
 import {
   NoteDenominationCounter,
   emptyDenominationCounts,
@@ -451,12 +451,10 @@ export function StockVerificationReport({
             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
               <Calendar size={15} style={{ color: "#64748b" }} />
               <span style={{ fontSize: 12, fontWeight: 700, color: "#475569" }}>From:</span>
-              <input
-                type="date"
+              <DateInput
                 max={today}
                 value={loadingSheetFrom}
-                onChange={(e) => {
-                  const val = e.target.value;
+                onChange={(val) => {
                   setLoadingSheetFrom(val);
                   if (val && loadingSheetTo && val > loadingSheetTo) setLoadingSheetTo(val);
                 }}
@@ -472,12 +470,10 @@ export function StockVerificationReport({
 
             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
               <span style={{ fontSize: 12, fontWeight: 700, color: "#475569" }}>To:</span>
-              <input
-                type="date"
+              <DateInput
                 max={today}
                 value={loadingSheetTo}
-                onChange={(e) => {
-                  const val = e.target.value;
+                onChange={(val) => {
                   setLoadingSheetTo(val);
                   if (val && loadingSheetFrom && val < loadingSheetFrom) setLoadingSheetFrom(val);
                 }}
@@ -1887,9 +1883,7 @@ export function DailyDayLedgerReport({
 
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 8 }}>
                       <Field label="Physical Counted Cash (₹) *">
-                        <input
-                          type="text"
-                          inputMode="decimal"
+                        <AmountInput
                           value={closeCounts[id] ?? ""}
                           onChange={(e) => setCloseCounts({ ...closeCounts, [id]: e.target.value })}
                           placeholder="0.00"
@@ -2380,12 +2374,10 @@ export function OnlineVerificationReport({
 
           <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.85rem", color: "#78716c" }}>
             <span>From:</span>
-            <input
-              type="date"
+            <DateInput
               max={today}
               value={from}
-              onChange={(e) => {
-                const val = e.target.value;
+              onChange={(val) => {
                 setFrom(val);
                 if (val && to && val > to) setTo(val);
                 setSelectedIds(new Set());
@@ -2397,12 +2389,10 @@ export function OnlineVerificationReport({
           </label>
           <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.85rem", color: "#78716c" }}>
             <span>To:</span>
-            <input
-              type="date"
+            <DateInput
               max={today}
               value={to}
-              onChange={(e) => {
-                const val = e.target.value;
+              onChange={(val) => {
                 setTo(val);
                 if (val && from && val < from) setFrom(val);
                 setSelectedIds(new Set());
@@ -3368,12 +3358,10 @@ export function ReportExplorer({
               />
               <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.85rem", color: "#78716c" }}>
                 <span>From:</span>
-                <input
-                  type="date"
+                <DateInput
                   max={today}
                   value={from}
-                  onChange={(e) => {
-                    const val = e.target.value;
+                  onChange={(val) => {
                     setFrom(val);
                     if (val && to && val > to) setTo(val);
                     setOffset(0);
@@ -3383,12 +3371,10 @@ export function ReportExplorer({
               </label>
               <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.85rem", color: "#78716c" }}>
                 <span>To / As of:</span>
-                <input
-                  type="date"
+                <DateInput
                   max={today}
                   value={to}
-                  onChange={(e) => {
-                    const val = e.target.value;
+                  onChange={(val) => {
                     setTo(val);
                     if (val && from && val < from) setFrom(val);
                     setOffset(0);
@@ -3983,11 +3969,9 @@ export function BookExplorer({
           </select>
         </Field>
         <Field label="From">
-          <input
-            type="date"
+          <DateInput
             value={from}
-            onChange={(e) => {
-              const val = e.target.value;
+            onChange={(val) => {
               setFrom(val);
               if (val && to && val > to) setTo(val);
               setOffset(0);
@@ -3995,11 +3979,9 @@ export function BookExplorer({
           />
         </Field>
         <Field label="To">
-          <input
-            type="date"
+          <DateInput
             value={to}
-            onChange={(e) => {
-              const val = e.target.value;
+            onChange={(val) => {
               setTo(val);
               if (val && from && val < from) setFrom(val);
               setOffset(0);
@@ -4163,10 +4145,9 @@ export function ItcExportPage({
 
       <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 20 }}>
         <label style={{ fontSize: 13, fontWeight: 600, color: "#334155" }}>Business Date:</label>
-        <input
-          type="date"
+        <DateInput
           value={exportDate}
-          onChange={(e) => setExportDate(e.target.value)}
+          onChange={setExportDate}
           style={{ padding: "6px 12px", borderRadius: 8, border: "1px solid #cbd5e1", fontSize: 13 }}
         />
         <Button

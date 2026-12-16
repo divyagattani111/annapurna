@@ -403,6 +403,10 @@ export function DateInput({
   min,
   max,
   style,
+  className,
+  disabled,
+  id,
+  required,
   "aria-label": ariaLabel,
   title,
 }: {
@@ -411,6 +415,10 @@ export function DateInput({
   min?: string;
   max?: string;
   style?: React.CSSProperties;
+  className?: string;
+  disabled?: boolean;
+  id?: string;
+  required?: boolean;
   "aria-label"?: string;
   title?: string;
 }) {
@@ -434,6 +442,7 @@ export function DateInput({
   return (
     <div
       title={title}
+      className={className}
       style={{
         display: "inline-flex",
         alignItems: "center",
@@ -441,19 +450,23 @@ export function DateInput({
         border: "1px solid #cbd5e1",
         borderRadius: 8,
         padding: "6px 10px",
-        background: "#ffffff",
+        background: disabled ? "#f8fafc" : "#ffffff",
         color: "#0f172a",
         fontSize: 14,
         fontWeight: 600,
+        opacity: disabled ? 0.65 : 1,
         ...style,
       }}
     >
       <input
+        id={id}
         type="text"
         inputMode="numeric"
         placeholder="dd/mm/yyyy"
         aria-label={ariaLabel ?? "Date (dd/mm/yyyy)"}
         maxLength={10}
+        disabled={disabled}
+        required={required}
         value={draftText}
         onChange={(e) => {
           const next = e.target.value.replace(/[^\d/-]/g, "");
@@ -506,6 +519,7 @@ export function DateInput({
           value={value}
           min={min}
           max={max}
+          disabled={disabled}
           aria-label={ariaLabel ? `${ariaLabel} calendar` : "Open calendar"}
           onChange={(e) => {
             if (e.target.value) onChange(e.target.value);
@@ -583,6 +597,74 @@ export function Metric({
       <strong>{isCurrency ? rupees(value) : String(value ?? 0)}</strong>
       <small>{caption}</small>
     </div>
+  );
+}
+
+function formatIndianInput(raw: string): string {
+  const cleaned = raw.replace(/,/g, "").trim();
+  if (!cleaned) return "";
+  const neg = cleaned.startsWith("-") ? "-" : "";
+  const unsigned = neg ? cleaned.slice(1) : cleaned;
+  const dotIdx = unsigned.indexOf(".");
+  const intPart = dotIdx >= 0 ? unsigned.slice(0, dotIdx) : unsigned;
+  const decPart = dotIdx >= 0 ? unsigned.slice(dotIdx) : "";
+  if (!/^\d+$/.test(intPart)) return raw;
+  const formattedInt = new Intl.NumberFormat("en-IN").format(Number(intPart));
+  return `${neg}${formattedInt}${decPart}`;
+}
+
+function formatMultiIndianInput(raw: string): string {
+  return raw.replace(/([^+|/]+)/g, (segment) => {
+    const match = segment.match(/^(\s*)(.*?)(\s*)$/);
+    if (!match) return segment;
+    const [, lead, core, trail] = match;
+    return `${lead}${formatIndianInput(core)}${trail}`;
+  });
+}
+
+export interface AmountInputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "type"> {
+  value: string | number | undefined;
+  onValueChange?: (cleanValue: string) => void;
+  multi?: boolean;
+}
+
+export function AmountInput({
+  value,
+  onValueChange,
+  onChange,
+  onFocus,
+  onBlur,
+  inputMode = "decimal",
+  multi = false,
+  ...rest
+}: AmountInputProps) {
+  const [focused, setFocused] = useState(false);
+  const raw = String(value ?? "").replace(/,/g, "");
+  const displayValue = focused ? raw : (multi ? formatMultiIndianInput(raw) : formatIndianInput(raw));
+
+  return (
+    <input
+      {...rest}
+      type="text"
+      inputMode={inputMode}
+      value={displayValue}
+      onFocus={(e) => {
+        setFocused(true);
+        onFocus?.(e);
+      }}
+      onBlur={(e) => {
+        setFocused(false);
+        onBlur?.(e);
+      }}
+      onChange={(e) => {
+        const clean = e.target.value.replace(/,/g, "");
+        if (clean !== e.target.value) {
+          e.target.value = clean;
+        }
+        onValueChange?.(clean);
+        onChange?.(e);
+      }}
+    />
   );
 }
 

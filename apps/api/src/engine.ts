@@ -1126,12 +1126,36 @@ async function execute<K extends CommandName>(
       owner(a);
       const v = p as Inputs["adjustment"];
       positive(v.amount);
+      let target = "";
+      let effectiveSalesmanId: string | undefined;
       if (v.target === "trade") {
         await scoped(t, a, "salesmen", v.targetId);
         ensure(
           v.category !== "cash_over_short",
           "Cash adjustment requires a money account",
         );
+        target = "trade:" + v.targetId;
+        effectiveSalesmanId = v.targetId;
+      } else if (v.target === "customer") {
+        const [cust] = await rows<{
+          id: string;
+          salesman_id: string | null;
+        }>(
+          t,
+          sql`select id, salesman_id from itc_customers where org=${a.org} and id=${v.targetId}::uuid and active=true`,
+        );
+        ensure(cust, "Customer not found or inactive", "NOT_FOUND", 404);
+        ensure(
+          cust.salesman_id,
+          "Customer must be assigned to a salesman to record adjustment",
+        );
+        await scoped(t, a, "salesmen", cust.salesman_id);
+        ensure(
+          v.category !== "cash_over_short",
+          "Cash adjustment requires a money account",
+        );
+        target = "trade:" + cust.salesman_id;
+        effectiveSalesmanId = cust.salesman_id;
       } else {
         await account(t, a, v.targetId);
         ensure(
@@ -1139,16 +1163,19 @@ async function execute<K extends CommandName>(
           v.category === "opening_correction",
           "Use a specific money correction category",
         );
+        target = "money:" + v.targetId;
       }
-      const target = (v.target === "trade" ? "trade:" : "money:") + v.targetId,
-        amount = money(v.amount);
+      const amount = money(v.amount);
       const saved = await post(
         t,
         a,
         "adjustment",
         date,
         amount,
-        v,
+        {
+          ...v,
+          ...(v.target === "customer" ? { customerId: v.targetId } : {}),
+        },
         v.direction === "increase"
           ? [
             { account: target, debit: amount },
@@ -1158,9 +1185,9 @@ async function execute<K extends CommandName>(
             { account: "adjustment:" + v.category, debit: amount },
             { account: target, credit: amount },
           ],
-        v.target === "trade" ? v.targetId : undefined,
+        effectiveSalesmanId,
       );
-      if (v.target === "trade") await allocate(t, a, v.targetId);
+      if (effectiveSalesmanId) await allocate(t, a, effectiveSalesmanId);
       return saved;
     }
     case "receipt": {
@@ -1811,7 +1838,7 @@ async function execute<K extends CommandName>(
       return saved;
     }
     case "reverse": {
-      owner(a);
+      ownerOrManager(a);
       const r = p as Inputs["reverse"];
       const original = await effective(t, a, r.documentId);
       ensure(

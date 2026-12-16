@@ -15,7 +15,7 @@ import { DocumentDetail } from "./pages/DocumentDetail";
 import { MasterRecordsManager, MasterForm } from "./pages/MasterRecordsManager";
 import { api, ApiError, client } from "./api";
 import { usePackPcsSynced } from "./utils/packPcs";
-import { Button, Field, Empty, Table, Metric } from "./components/ui";
+import { AmountInput, Button, DateInput, Field, Empty, Table, Metric } from "./components/ui";
 import { Documents } from "./components/Documents";
 import { ReportExplorer, BookExplorer, ItcExportPage, PublicDocumentView } from "./pages/ReportsPage";
 import { NoteDenominationCounter, emptyDenominationCounts, type DenominationCounts } from "./components/NoteDenominationCounter";
@@ -1089,6 +1089,7 @@ function Dashboard({
 
   // Inbound Route Collections state on Dashboard
   const pendingHandovers = arr(d.pendingHandovers);
+  const ownerAlerts = arr(d.ownerAlerts);
   const handoverSalesmen = Array.from(
     new Map(
       pendingHandovers.map((h) => [
@@ -1580,9 +1581,7 @@ function Dashboard({
                           )}
                           <div className="form-grid" style={{ gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                             <Field label="Physically Counted Cash (₹) *">
-                              <input
-                                type="text"
-                                inputMode="decimal"
+                              <AmountInput
                                 value={counts[id] ?? ""}
                                 onChange={(e) =>
                                   setCounts({ ...counts, [id]: e.target.value })
@@ -1645,6 +1644,287 @@ function Dashboard({
               </div>
             )}
           </section>
+          <section className="panel inbound-handovers-panel" style={{ minHeight: "auto", margin: 0, padding: "16px 20px" }}>
+            <div className="section-title" style={{ marginBottom: 12 }}>
+              <div>
+                <h2 style={{ fontSize: 17, margin: 0 }}>Inbound Direct to Customers Collections</h2>
+                <p className="cash-subtitle" style={{ fontSize: 12, margin: "2px 0 0" }}>Direct field collections (cash & online UPI) awaiting manager verification into till or bank</p>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span className="badge" style={{ background: pendingHandovers.length > 0 ? "#dbeafe" : "#e2e8f0", color: pendingHandovers.length > 0 ? "#1e40af" : "#475569", fontWeight: 700, fontSize: 11, padding: "3px 8px" }}>
+                  {pendingHandovers.length} Pending
+                </span>
+                <ArrowLeftRight size={20} aria-hidden="true" />
+              </div>
+            </div>
+
+            {handoverSuccess && (
+              <div className="notice success" role="status" style={{ marginBottom: 12 }}>
+                {handoverSuccess}
+              </div>
+            )}
+            {handoverError && (
+              <div className="error" role="alert" style={{ marginBottom: 12 }}>
+                {handoverError}
+              </div>
+            )}
+
+            {pendingHandovers.length === 0 ? (
+              <div style={{ padding: "24px 16px", textAlign: "center", color: "#64748b", background: "#f8fafc", borderRadius: 12, border: "1px dashed #cbd5e1" }}>
+                <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: "#166534" }}>✓ All Direct to Customers collections received.</p>
+                <small style={{ color: "#94a3b8", fontSize: 12, marginTop: 2, display: "block" }}>No pending route cash or online collections awaiting manager confirmation.</small>
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {pendingHandovers.map((h) => {
+                  const hId = str(h.id);
+                  const isOnline = str(h.collection_type) === "online";
+                  return (
+                    <div
+                      className="drawer-card compact-drawer-card"
+                      key={hId}
+                      style={{
+                        padding: "10px 14px",
+                        borderRadius: 10,
+                        marginBottom: 4,
+                        gap: 12,
+                      }}
+                    >
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                          <strong style={{ fontSize: 14, marginBottom: 2 }}>
+                            {str(h.salesman_name)}
+                          </strong>
+                          <span
+                            style={{
+                              fontSize: 10,
+                              fontWeight: 700,
+                              background: isOnline ? "#dbeafe" : "#fef3c7",
+                              color: isOnline ? "#1e40af" : "#b45309",
+                              padding: "2px 6px",
+                              borderRadius: 4,
+                            }}
+                          >
+                            {isOnline ? "ONLINE (UPI)" : "IN HAND"}
+                          </span>
+                        </div>
+                        <small style={{ fontSize: 12, color: "var(--dashboard-muted)", display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {isOnline
+                            ? `${str(h.source_account_name || "Route online account")} ➔ Demo receiving bank`
+                            : `${str(h.source_account_name || "Route cash")} ➔ Demo manager cash`}
+                          {h.date ? ` · ${dateLabel(h.date)}` : ""}
+                        </small>
+                      </div>
+
+                      <div className="drawer-balance" style={{ textAlign: "right", flexShrink: 0 }}>
+                        <b style={{ fontSize: 18, display: "block", color: "#0f172a", fontVariantNumeric: "tabular-nums" }}>
+                          {rupees(h.amount)}
+                        </b>
+                        <small style={{ fontSize: 11, color: "var(--dashboard-muted)" }}>{isOnline ? "Route online" : "Route cash"}</small>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="drawer-footer" style={{ flexDirection: "column", alignItems: "stretch", gap: 8, marginTop: 8, paddingTop: 10, borderTop: "1px solid #f1f5f9" }}>
+              {!isReceivingOpen ? (
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                  <p style={{ margin: 0, fontSize: 12, color: "#64748b" }}>
+                    {pendingHandovers.length > 0
+                      ? "Manager count & verification required to accept route collections."
+                      : "No pending route collections awaiting manager count."}
+                  </p>
+                  <Button
+                    className="primary"
+                    disabled={handoverBusy || isDayClosed || pendingHandovers.length === 0}
+                    style={{ padding: "8px 18px", fontSize: 13, background: "#15803d" }}
+                    onClick={openConsolidatedReceive}
+                    title="Open settlement form to receive route cash into drawer and transfer online to receiving bank"
+                  >
+                    <Check size={14} /> Receive Collections ({rupees(totalPendingAmt)})
+                  </Button>
+                </div>
+              ) : (
+                <div
+                  style={{
+                    padding: 14,
+                    background: "#f0fdf4",
+                    border: "1px solid #86efac",
+                    borderRadius: 10,
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
+                    <div>
+                      <strong style={{ fontSize: 14, color: "#166534" }}>
+                        Receive Route Collections from {str(activeHandoverSalesman?.name ?? "Direct to Customers")}
+                      </strong>
+                      {handoverSalesmen.length > 1 && (
+                        <div style={{ marginTop: 6 }}>
+                          <select
+                            value={activeHandoverSalesmanId}
+                            onChange={(e) => {
+                              const nextId = e.target.value;
+                              setSelectedHandoverSalesmanId(nextId);
+                              const nextCash = pendingHandovers.find((h) => str(h.salesman_id) === nextId && str(h.collection_type) !== "online");
+                              const nextOnline = pendingHandovers.find((h) => str(h.salesman_id) === nextId && str(h.collection_type) === "online");
+                              setSettleCashAmount(nextCash ? cleanMoney(str(nextCash.amount)) || "0" : "0");
+                              setSettleOnlineAmount(nextOnline ? cleanMoney(str(nextOnline.amount)) || "0" : "0");
+                              setHandoverCashKey(crypto.randomUUID());
+                              setHandoverOnlineKey(crypto.randomUUID());
+                            }}
+                            style={{ fontSize: 12, padding: "4px 8px", borderRadius: 6 }}
+                          >
+                            {handoverSalesmen.map((s) => (
+                              <option key={s.id} value={s.id}>{s.name}</option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                      <div style={{ fontSize: 11, color: "#4b5563", marginTop: 4, display: "flex", flexWrap: "wrap", gap: 16 }}>
+                        <span>💵 Cash: <b>{str(pendingCashItem?.source_account_name || "Route cash")} ➔ Demo manager cash</b></span>
+                        <span>📱 Online: <b>{str(pendingOnlineItem?.source_account_name || "Route online account")} ➔ Demo receiving bank</b></span>
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      className="text-link"
+                      style={{ fontSize: 12 }}
+                      onClick={() => setIsReceivingOpen(false)}
+                      disabled={handoverBusy}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    <div className="form-grid" style={{ gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                      <Field label="Actual Counted Cash (₹) * (Supports Partial)">
+                        <AmountInput
+                          value={settleCashAmount}
+                          onChange={(e) => setSettleCashAmount(e.target.value)}
+                          placeholder="0.00"
+                          disabled={handoverBusy}
+                          style={{
+                            fontSize: 13,
+                            padding: "7px 10px",
+                            fontWeight: 600,
+                            borderColor:
+                              parseMoneyNumber(pendingCashAmt) > 0 &&
+                                parseMoneyNumber(settleCashAmount) > parseMoneyNumber(pendingCashAmt)
+                                ? "#dc2626"
+                                : undefined,
+                          }}
+                        />
+                        {parseMoneyNumber(pendingCashAmt) > 0 && (
+                          <small style={{
+                            fontSize: 11, marginTop: 3, display: "block",
+                            color: parseMoneyNumber(settleCashAmount) > parseMoneyNumber(pendingCashAmt) ? "#dc2626" : "#64748b"
+                          }}>
+                            Available cash in account: <b>{rupees(pendingCashAmt)}</b>
+                            {parseMoneyNumber(settleCashAmount) > parseMoneyNumber(pendingCashAmt) && (
+                              <span style={{ color: "#dc2626", marginLeft: 4, fontWeight: 600 }}>
+                                ⚠ Cannot exceed ₹{parseMoneyNumber(pendingCashAmt).toFixed(2)} — server will reject.
+                              </span>
+                            )}
+                            {parseMoneyNumber(settleCashAmount) > 0 && parseMoneyNumber(settleCashAmount) < parseMoneyNumber(pendingCashAmt) && (
+                              <span style={{ color: "#b45309", marginLeft: 4 }}>
+                                (₹{(parseMoneyNumber(pendingCashAmt) - parseMoneyNumber(settleCashAmount)).toFixed(2)} remains with salesman)
+                              </span>
+                            )}
+                          </small>
+                        )}
+                      </Field>
+
+                      <Field label="Online amount (₹) * (Supports Partial)">
+                        <AmountInput
+                          value={settleOnlineAmount}
+                          onChange={(e) => setSettleOnlineAmount(e.target.value)}
+                          placeholder="0.00"
+                          disabled={handoverBusy}
+                          style={{
+                            fontSize: 13,
+                            padding: "7px 10px",
+                            fontWeight: 600,
+                            borderColor:
+                              parseMoneyNumber(pendingOnlineAmt) > 0 &&
+                                parseMoneyNumber(settleOnlineAmount) > parseMoneyNumber(pendingOnlineAmt)
+                                ? "#dc2626"
+                                : undefined,
+                          }}
+                        />
+                        {parseMoneyNumber(pendingOnlineAmt) > 0 && (
+                          <small style={{
+                            fontSize: 11, marginTop: 3, display: "block",
+                            color: parseMoneyNumber(settleOnlineAmount) > parseMoneyNumber(pendingOnlineAmt) ? "#dc2626" : "#64748b"
+                          }}>
+                            Available online in account: <b>{rupees(pendingOnlineAmt)}</b>
+                            {parseMoneyNumber(settleOnlineAmount) > parseMoneyNumber(pendingOnlineAmt) && (
+                              <span style={{ color: "#dc2626", marginLeft: 4, fontWeight: 600 }}>
+                                ⚠ Cannot exceed ₹{parseMoneyNumber(pendingOnlineAmt).toFixed(2)} — server will reject.
+                              </span>
+                            )}
+                            {parseMoneyNumber(settleOnlineAmount) > 0 && parseMoneyNumber(settleOnlineAmount) < parseMoneyNumber(pendingOnlineAmt) && (
+                              <span style={{ color: "#b45309", marginLeft: 4 }}>
+                                (₹{(parseMoneyNumber(pendingOnlineAmt) - parseMoneyNumber(settleOnlineAmount)).toFixed(2)} remains in salesman account)
+                              </span>
+                            )}
+                          </small>
+                        )}
+                      </Field>
+                    </div>
+
+                    <Field label="Manager remarks / count & transfer notes (optional)">
+                      <input
+                        type="text"
+                        placeholder="e.g. Counted physical cash into till and verified bank UPI transfer"
+                        value={settleNote}
+                        onChange={(e) => setSettleNote(e.target.value)}
+                        disabled={handoverBusy}
+                        style={{ fontSize: 13, padding: "6px 10px" }}
+                      />
+                    </Field>
+
+                    <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 4 }}>
+                      <Button
+                        type="button"
+                        className="secondary"
+                        disabled={handoverBusy}
+                        style={{ padding: "6px 14px", fontSize: 12 }}
+                        onClick={() => setIsReceivingOpen(false)}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        type="button"
+                        className="primary"
+                        disabled={
+                          handoverBusy ||
+                          (parseMoneyNumber(settleCashAmount) <= 0 && parseMoneyNumber(settleOnlineAmount) <= 0) ||
+                          (parseMoneyNumber(pendingCashAmt) > 0 && parseMoneyNumber(settleCashAmount) > parseMoneyNumber(pendingCashAmt)) ||
+                          (parseMoneyNumber(pendingOnlineAmt) > 0 && parseMoneyNumber(settleOnlineAmount) > parseMoneyNumber(pendingOnlineAmt))
+                        }
+                        style={{ padding: "6px 16px", fontSize: 12, background: "#15803d" }}
+                        onClick={handleConfirmConsolidatedReceive}
+                      >
+                        <Check size={14} />
+                        {handoverBusy
+                          ? "Processing Receive…"
+                          : `Confirm & Receive (${rupees(
+                            (
+                              (parseMoneyNumber(settleCashAmount) || 0) +
+                              (parseMoneyNumber(settleOnlineAmount) || 0)
+                            ).toFixed(2),
+                          )})`}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
           {(arr(d.exceptions).length > 0 || closeDiffSuccess || closeDiffNeedsReclose) && (
             <section
               className="panel"
@@ -1703,7 +1983,7 @@ function Dashboard({
                     <div style={{ marginTop: 10, padding: "10px 12px", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 8, color: "#78350f" }}>
                       <div style={{ fontSize: 12.5, marginBottom: 8 }}>
                         <strong>Today ({dateLabel(str(d.date))}) is already closed.</strong>{" "}
-                        Step 1: Click <strong>Reopen Today &amp; Settle</strong> to reopen today and post this adjustment. Step 2: Click <strong>Re-close Today</strong> to confirm today&apos;s cash count again.
+                        Click <strong>Reopen &amp; Settle</strong> to automatically reopen today with a settlement note, post this adjustment, and open the cash close confirmation.
                       </div>
                       <Button
                         type="button"
@@ -1721,7 +2001,10 @@ function Dashboard({
                             await api(
                               "commands/reopen",
                               commandResult,
-                              { date: str(d.date), reason: "Settle cash close difference" },
+                              {
+                                date: str(d.date),
+                                reason: `Reopened to settle close difference of ${rupees(diffStr)} (${str(ex.account)} · ${dateLabel(ex.date)})`,
+                              },
                               "POST",
                               crypto.randomUUID(),
                             );
@@ -1745,8 +2028,9 @@ function Dashboard({
                             await qc.invalidateQueries();
                             setCloseDiffNeedsReopenEx(null);
                             setCloseDiffNeedsReclose(true);
+                            setIsClosingOpen(true);
                             setCloseDiffSuccess(
-                              `Reopened today and settled ${rupees(diffStr)} (${str(ex.account)} · ${dateLabel(ex.date)}). Now click "Step 2: Re-close Today" to close today's cash book.`,
+                              `Reopened today and settled ${rupees(diffStr)} (${str(ex.account)} · ${dateLabel(ex.date)}).`,
                             );
                           } catch (reopenErr) {
                             setCloseDiffError("Reopen & settle failed: " + (reopenErr as Error).message);
@@ -1757,7 +2041,7 @@ function Dashboard({
                       >
                         {closeDiffBusyId === str(closeDiffNeedsReopenEx.id)
                           ? "Reopening & Settling…"
-                          : "Step 1: Reopen Today & Settle"}
+                          : "Reopen & Settle"}
                       </Button>
                     </div>
                   )}
@@ -1945,291 +2229,71 @@ function Dashboard({
               </div>
             </section>
           )}
-          <section className="panel inbound-handovers-panel" style={{ minHeight: "auto", margin: 0, padding: "16px 20px" }}>
-            <div className="section-title" style={{ marginBottom: 12 }}>
-              <div>
-                <h2 style={{ fontSize: 17, margin: 0 }}>Inbound Direct to Customers Collections</h2>
-                <p className="cash-subtitle" style={{ fontSize: 12, margin: "2px 0 0" }}>Direct field collections (cash & online UPI) awaiting manager verification into till or bank</p>
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <span className="badge" style={{ background: pendingHandovers.length > 0 ? "#dbeafe" : "#e2e8f0", color: pendingHandovers.length > 0 ? "#1e40af" : "#475569", fontWeight: 700, fontSize: 11, padding: "3px 8px" }}>
-                  {pendingHandovers.length} Pending
+          {isOwner && ownerAlerts.length > 0 && (
+            <section className="panel" style={{ minHeight: "auto", margin: 0, padding: "16px 20px", borderLeft: "4px solid #f59e0b" }}>
+              <div className="section-title" style={{ marginBottom: 12 }}>
+                <div>
+                  <h2 style={{ fontSize: 17, margin: 0 }}>Reversals, Returns &amp; Transfers</h2>
+                  <p className="cash-subtitle" style={{ fontSize: 12, margin: "2px 0 0" }}>
+                    Posted reversals, returns, and transfers for {dateLabel(str(d.date))} (Owner visibility)
+                  </p>
+                </div>
+                <span className="badge" style={{ background: "#fef3c7", color: "#92400e", fontWeight: 700, fontSize: 11, padding: "3px 8px" }}>
+                  {ownerAlerts.length} {ownerAlerts.length === 1 ? "Entry" : "Entries"}
                 </span>
-                <ArrowLeftRight size={20} aria-hidden="true" />
               </div>
-            </div>
-
-            {handoverSuccess && (
-              <div className="notice success" role="status" style={{ marginBottom: 12 }}>
-                {handoverSuccess}
-              </div>
-            )}
-            {handoverError && (
-              <div className="error" role="alert" style={{ marginBottom: 12 }}>
-                {handoverError}
-              </div>
-            )}
-
-            {pendingHandovers.length === 0 ? (
-              <div style={{ padding: "24px 16px", textAlign: "center", color: "#64748b", background: "#f8fafc", borderRadius: 12, border: "1px dashed #cbd5e1" }}>
-                <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: "#166534" }}>✓ All Direct to Customers collections received.</p>
-                <small style={{ color: "#94a3b8", fontSize: 12, marginTop: 2, display: "block" }}>No pending route cash or online collections awaiting manager confirmation.</small>
-              </div>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {pendingHandovers.map((h) => {
-                  const hId = str(h.id);
-                  const isOnline = str(h.collection_type) === "online";
+              <div style={{ display: "grid", gap: 8 }}>
+                {ownerAlerts.map((item) => {
+                  const isReversal = Boolean(item.reverses);
+                  const typeLabel = isReversal
+                    ? `Reversal${item.original_number ? ` of ${str(item.original_number)}` : ""}`
+                    : str(item.kind) === "return"
+                      ? "Return"
+                      : str(item.kind) === "deposit"
+                        ? "Bank Deposit"
+                        : "Transfer";
                   return (
                     <div
-                      className="drawer-card compact-drawer-card"
-                      key={hId}
+                      key={str(item.id)}
                       style={{
-                        padding: "10px 14px",
-                        borderRadius: 10,
-                        marginBottom: 4,
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
                         gap: 12,
+                        padding: "10px 12px",
+                        borderRadius: 8,
+                        background: "#fffbeb",
+                        border: "1px solid #fde68a",
+                        flexWrap: "wrap",
                       }}
                     >
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                          <strong style={{ fontSize: 14, marginBottom: 2 }}>
-                            {str(h.salesman_name)}
-                          </strong>
+                      <div style={{ display: "grid", gap: 2 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                          <strong style={{ fontSize: 13 }}>{str(item.number)}</strong>
                           <span
+                            className="badge"
                             style={{
-                              fontSize: 10,
+                              background: isReversal ? "#fee2e2" : str(item.kind) === "return" ? "#ffedd5" : "#e0f2fe",
+                              color: isReversal ? "#991b1b" : str(item.kind) === "return" ? "#9a3412" : "#075985",
+                              fontSize: 11,
                               fontWeight: 700,
-                              background: isOnline ? "#dbeafe" : "#fef3c7",
-                              color: isOnline ? "#1e40af" : "#b45309",
-                              padding: "2px 6px",
-                              borderRadius: 4,
+                              padding: "2px 7px",
                             }}
                           >
-                            {isOnline ? "ONLINE (UPI)" : "IN HAND"}
+                            {typeLabel}
                           </span>
                         </div>
-                        <small style={{ fontSize: 12, color: "var(--dashboard-muted)", display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                          {isOnline
-                            ? `${str(h.source_account_name || "Route online account")} ➔ Demo receiving bank`
-                            : `${str(h.source_account_name || "Route cash")} ➔ Demo manager cash`}
-                          {h.date ? ` · ${dateLabel(h.date)}` : ""}
-                        </small>
+                        <span style={{ fontSize: 12, color: "#64748b" }}>
+                          By {str(item.created_by_name) || "Staff"}
+                        </span>
                       </div>
-
-                      <div className="drawer-balance" style={{ textAlign: "right", flexShrink: 0 }}>
-                        <b style={{ fontSize: 18, display: "block", color: "#0f172a", fontVariantNumeric: "tabular-nums" }}>
-                          {rupees(h.amount)}
-                        </b>
-                        <small style={{ fontSize: 11, color: "var(--dashboard-muted)" }}>{isOnline ? "Route online" : "Route cash"}</small>
-                      </div>
+                      <strong style={{ fontSize: 14 }}>{rupees(str(item.amount))}</strong>
                     </div>
                   );
                 })}
               </div>
-            )}
-
-            <div className="drawer-footer" style={{ flexDirection: "column", alignItems: "stretch", gap: 8, marginTop: 8, paddingTop: 10, borderTop: "1px solid #f1f5f9" }}>
-              {!isReceivingOpen ? (
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-                  <p style={{ margin: 0, fontSize: 12, color: "#64748b" }}>
-                    {pendingHandovers.length > 0
-                      ? "Manager count & verification required to accept route collections."
-                      : "No pending route collections awaiting manager count."}
-                  </p>
-                  <Button
-                    className="primary"
-                    disabled={handoverBusy || isDayClosed || pendingHandovers.length === 0}
-                    style={{ padding: "8px 18px", fontSize: 13, background: "#15803d" }}
-                    onClick={openConsolidatedReceive}
-                    title="Open settlement form to receive route cash into drawer and transfer online to receiving bank"
-                  >
-                    <Check size={14} /> Receive Collections ({rupees(totalPendingAmt)})
-                  </Button>
-                </div>
-              ) : (
-                <div
-                  style={{
-                    padding: 14,
-                    background: "#f0fdf4",
-                    border: "1px solid #86efac",
-                    borderRadius: 10,
-                  }}
-                >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
-                    <div>
-                      <strong style={{ fontSize: 14, color: "#166534" }}>
-                        Receive Route Collections from {str(activeHandoverSalesman?.name ?? "Direct to Customers")}
-                      </strong>
-                      {handoverSalesmen.length > 1 && (
-                        <div style={{ marginTop: 6 }}>
-                          <select
-                            value={activeHandoverSalesmanId}
-                            onChange={(e) => {
-                              const nextId = e.target.value;
-                              setSelectedHandoverSalesmanId(nextId);
-                              const nextCash = pendingHandovers.find((h) => str(h.salesman_id) === nextId && str(h.collection_type) !== "online");
-                              const nextOnline = pendingHandovers.find((h) => str(h.salesman_id) === nextId && str(h.collection_type) === "online");
-                              setSettleCashAmount(nextCash ? cleanMoney(str(nextCash.amount)) || "0" : "0");
-                              setSettleOnlineAmount(nextOnline ? cleanMoney(str(nextOnline.amount)) || "0" : "0");
-                              setHandoverCashKey(crypto.randomUUID());
-                              setHandoverOnlineKey(crypto.randomUUID());
-                            }}
-                            style={{ fontSize: 12, padding: "4px 8px", borderRadius: 6 }}
-                          >
-                            {handoverSalesmen.map((s) => (
-                              <option key={s.id} value={s.id}>{s.name}</option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-                      <div style={{ fontSize: 11, color: "#4b5563", marginTop: 4, display: "flex", flexWrap: "wrap", gap: 16 }}>
-                        <span>💵 Cash: <b>{str(pendingCashItem?.source_account_name || "Route cash")} ➔ Demo manager cash</b></span>
-                        <span>📱 Online: <b>{str(pendingOnlineItem?.source_account_name || "Route online account")} ➔ Demo receiving bank</b></span>
-                      </div>
-                    </div>
-                    <Button
-                      type="button"
-                      className="text-link"
-                      style={{ fontSize: 12 }}
-                      onClick={() => setIsReceivingOpen(false)}
-                      disabled={handoverBusy}
-                    >
-                      Cancel
-                    </Button>
-                  </div>
-
-                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                    <div className="form-grid" style={{ gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-                      <Field label="Actual Counted Cash (₹) * (Supports Partial)">
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          value={settleCashAmount}
-                          onChange={(e) => setSettleCashAmount(e.target.value)}
-                          placeholder="0.00"
-                          disabled={handoverBusy}
-                          style={{
-                            fontSize: 13,
-                            padding: "7px 10px",
-                            fontWeight: 600,
-                            borderColor:
-                              parseMoneyNumber(pendingCashAmt) > 0 &&
-                                parseMoneyNumber(settleCashAmount) > parseMoneyNumber(pendingCashAmt)
-                                ? "#dc2626"
-                                : undefined,
-                          }}
-                        />
-                        {parseMoneyNumber(pendingCashAmt) > 0 && (
-                          <small style={{
-                            fontSize: 11, marginTop: 3, display: "block",
-                            color: parseMoneyNumber(settleCashAmount) > parseMoneyNumber(pendingCashAmt) ? "#dc2626" : "#64748b"
-                          }}>
-                            Available cash in account: <b>{rupees(pendingCashAmt)}</b>
-                            {parseMoneyNumber(settleCashAmount) > parseMoneyNumber(pendingCashAmt) && (
-                              <span style={{ color: "#dc2626", marginLeft: 4, fontWeight: 600 }}>
-                                ⚠ Cannot exceed ₹{parseMoneyNumber(pendingCashAmt).toFixed(2)} — server will reject.
-                              </span>
-                            )}
-                            {parseMoneyNumber(settleCashAmount) > 0 && parseMoneyNumber(settleCashAmount) < parseMoneyNumber(pendingCashAmt) && (
-                              <span style={{ color: "#b45309", marginLeft: 4 }}>
-                                (₹{(parseMoneyNumber(pendingCashAmt) - parseMoneyNumber(settleCashAmount)).toFixed(2)} remains with salesman)
-                              </span>
-                            )}
-                          </small>
-                        )}
-                      </Field>
-
-                      <Field label="Online amount (₹) * (Supports Partial)">
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          value={settleOnlineAmount}
-                          onChange={(e) => setSettleOnlineAmount(e.target.value)}
-                          placeholder="0.00"
-                          disabled={handoverBusy}
-                          style={{
-                            fontSize: 13,
-                            padding: "7px 10px",
-                            fontWeight: 600,
-                            borderColor:
-                              parseMoneyNumber(pendingOnlineAmt) > 0 &&
-                                parseMoneyNumber(settleOnlineAmount) > parseMoneyNumber(pendingOnlineAmt)
-                                ? "#dc2626"
-                                : undefined,
-                          }}
-                        />
-                        {parseMoneyNumber(pendingOnlineAmt) > 0 && (
-                          <small style={{
-                            fontSize: 11, marginTop: 3, display: "block",
-                            color: parseMoneyNumber(settleOnlineAmount) > parseMoneyNumber(pendingOnlineAmt) ? "#dc2626" : "#64748b"
-                          }}>
-                            Available online in account: <b>{rupees(pendingOnlineAmt)}</b>
-                            {parseMoneyNumber(settleOnlineAmount) > parseMoneyNumber(pendingOnlineAmt) && (
-                              <span style={{ color: "#dc2626", marginLeft: 4, fontWeight: 600 }}>
-                                ⚠ Cannot exceed ₹{parseMoneyNumber(pendingOnlineAmt).toFixed(2)} — server will reject.
-                              </span>
-                            )}
-                            {parseMoneyNumber(settleOnlineAmount) > 0 && parseMoneyNumber(settleOnlineAmount) < parseMoneyNumber(pendingOnlineAmt) && (
-                              <span style={{ color: "#b45309", marginLeft: 4 }}>
-                                (₹{(parseMoneyNumber(pendingOnlineAmt) - parseMoneyNumber(settleOnlineAmount)).toFixed(2)} remains in salesman account)
-                              </span>
-                            )}
-                          </small>
-                        )}
-                      </Field>
-                    </div>
-
-                    <Field label="Manager remarks / count & transfer notes (optional)">
-                      <input
-                        type="text"
-                        placeholder="e.g. Counted physical cash into till and verified bank UPI transfer"
-                        value={settleNote}
-                        onChange={(e) => setSettleNote(e.target.value)}
-                        disabled={handoverBusy}
-                        style={{ fontSize: 13, padding: "6px 10px" }}
-                      />
-                    </Field>
-
-                    <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 4 }}>
-                      <Button
-                        type="button"
-                        className="secondary"
-                        disabled={handoverBusy}
-                        style={{ padding: "6px 14px", fontSize: 12 }}
-                        onClick={() => setIsReceivingOpen(false)}
-                      >
-                        Cancel
-                      </Button>
-                      <Button
-                        type="button"
-                        className="primary"
-                        disabled={
-                          handoverBusy ||
-                          (parseMoneyNumber(settleCashAmount) <= 0 && parseMoneyNumber(settleOnlineAmount) <= 0) ||
-                          (parseMoneyNumber(pendingCashAmt) > 0 && parseMoneyNumber(settleCashAmount) > parseMoneyNumber(pendingCashAmt)) ||
-                          (parseMoneyNumber(pendingOnlineAmt) > 0 && parseMoneyNumber(settleOnlineAmount) > parseMoneyNumber(pendingOnlineAmt))
-                        }
-                        style={{ padding: "6px 16px", fontSize: 12, background: "#15803d" }}
-                        onClick={handleConfirmConsolidatedReceive}
-                      >
-                        <Check size={14} />
-                        {handoverBusy
-                          ? "Processing Receive…"
-                          : `Confirm & Receive (${rupees(
-                            (
-                              (parseMoneyNumber(settleCashAmount) || 0) +
-                              (parseMoneyNumber(settleOnlineAmount) || 0)
-                            ).toFixed(2),
-                          )})`}
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          </section>
-        </div>
+            </section>
+          )}
       </div>
     </div>
   );
@@ -2395,16 +2459,14 @@ function ReceiveMoneyPage({
               </select>
             </Field>
             <Field label="Date">
-              <input
-                type="date"
+              <DateInput
                 value={paymentDate}
-                onChange={(e) => setPaymentDate(e.target.value)}
+                onChange={setPaymentDate}
                 required
               />
             </Field>
             <Field label="Cash amount (₹)">
-              <input
-                inputMode="decimal"
+              <AmountInput
                 placeholder="0.00"
                 value={cashAmount}
                 onChange={(e) => setCashAmount(e.target.value)}
@@ -3014,7 +3076,7 @@ const specs: Partial<Record<CommandName, Spec[]>> = {
   ],
   receiptBatch: [sales],
   adjustment: [
-    { key: "target", label: "Correction target", options: ["trade", "money"] },
+    { key: "target", label: "Correction target", options: ["trade", "customer", "money"] },
     { key: "targetId", label: "Salesman / money account", source: "accounts" },
     {
       key: "direction",
@@ -3788,10 +3850,9 @@ function CommandPage({
                       </select>
                     </Field>
                     <Field label="Date">
-                      <input
-                        type="date"
+                      <DateInput
                         value={values.date}
-                        onChange={(e) => set("date", e.target.value)}
+                        onChange={(val) => set("date", val)}
                       />
                     </Field>
                   </>
@@ -3830,7 +3891,7 @@ function CommandPage({
                               : f.options
                             ).map((o) => {
                               const optLabel =
-                                name === "opening" && f.key === "target" && o === "customer"
+                                (name === "opening" || name === "adjustment") && f.key === "target" && o === "customer"
                                   ? "Direct to Customers Customers"
                                   : name === "adjustment" && f.key === "direction"
                                     ? o === "decrease"
@@ -4070,8 +4131,7 @@ function CommandPage({
                     )}
                   <div className="form-grid">
                     <Field label="Overall Bill Discount (₹) (Optional)">
-                      <input
-                        inputMode="decimal"
+                      <AmountInput
                         placeholder="0.00"
                         value={values.discount ?? ""}
                         onChange={(e) => set("discount", e.target.value)}
@@ -4108,16 +4168,14 @@ function CommandPage({
                   {withPayments && (
                     <div className="form-grid">
                       <Field label="Cash amount received (₹)">
-                        <input
-                          inputMode="decimal"
+                        <AmountInput
                           placeholder="0.00"
                           value={cashPay}
                           onChange={(e) => setCashPay(e.target.value)}
                         />
                       </Field>
                       <Field label="Online amount received (₹)">
-                        <input
-                          inputMode="decimal"
+                        <AmountInput
                           placeholder="0.00"
                           value={onlinePay}
                           onChange={(e) => setOnlinePay(e.target.value)}
@@ -4137,8 +4195,7 @@ function CommandPage({
               {name === "receiptBatch" && (
                 <div className="form-grid">
                   <Field label="Cash amount actually received (₹)">
-                    <input
-                      inputMode="decimal"
+                    <AmountInput
                       value={cashPay}
                       onChange={(e) => setCashPay(e.target.value)}
                     />
@@ -4159,8 +4216,7 @@ function CommandPage({
                     </select>
                   </Field>
                   <Field label="Online claim amount (₹)">
-                    <input
-                      inputMode="decimal"
+                    <AmountInput
                       value={onlinePay}
                       onChange={(e) => setOnlinePay(e.target.value)}
                     />
@@ -4211,9 +4267,8 @@ function CommandPage({
                           </option>
                         ))}
                       </select>
-                      <input
+                      <AmountInput
                         aria-label={"Expense leg amount " + (i + 1)}
-                        inputMode="decimal"
                         value={l.amount}
                         onChange={(e) =>
                           setLegs(
@@ -4313,8 +4368,7 @@ function CommandPage({
                       </p>
                       <div className="form-grid">
                         <Field label="Cash physically counted (₹)">
-                          <input
-                            inputMode="decimal"
+                          <AmountInput
                             value={counts[str(a.id)] ?? ""}
                             onChange={(e) =>
                               setCounts({
@@ -4342,11 +4396,10 @@ function CommandPage({
                 <section className="cash-help">
                   <h3>Match real bank statement entries</h3>
                   <Field label="Show app bank entries from">
-                    <input
-                      type="date"
+                    <DateInput
                       value={values.matchFrom ?? date.slice(0, 7) + "-01"}
-                      onChange={(e) => {
-                        set("matchFrom", e.target.value);
+                      onChange={(val) => {
+                        set("matchFrom", val);
                         setMatchOffset(0);
                       }}
                     />
@@ -5162,17 +5215,17 @@ function CustomerStatementPage({
                 }}
               >
                 <Calendar size={16} color={selectedDate ? "#16a34a" : "#64748b"} />
-                <input
-                  type="date"
+                <DateInput
                   aria-label="Filter customer statement by date"
                   value={selectedDate}
-                  onChange={(e) => {
-                    setSelectedDate(e.target.value);
+                  onChange={(val) => {
+                    setSelectedDate(val);
                     setOffset(0);
                   }}
                   style={{
                     border: "none",
                     background: "transparent",
+                    padding: 0,
                     fontSize: 13,
                     fontWeight: selectedDate ? 600 : 400,
                     color: selectedDate ? "#15803d" : "#334155",
@@ -5497,17 +5550,17 @@ function StatementPage({
             }}
           >
             <Calendar size={16} color={selectedDate ? "#16a34a" : "#64748b"} />
-            <input
-              type="date"
+            <DateInput
               aria-label="Filter statement by date"
               value={selectedDate}
-              onChange={(e) => {
-                setSelectedDate(e.target.value);
+              onChange={(val) => {
+                setSelectedDate(val);
                 setOffset(0);
               }}
               style={{
                 border: "none",
                 background: "transparent",
+                padding: 0,
                 fontSize: 13,
                 fontWeight: selectedDate ? 600 : 400,
                 color: selectedDate ? "#15803d" : "#334155",

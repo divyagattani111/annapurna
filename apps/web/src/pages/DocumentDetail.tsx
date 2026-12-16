@@ -347,8 +347,8 @@ export function WhatsAppShareModal({
         : isHamaliKind
           ? str(data.party ?? (kind === "hamali_online" ? "Hamali Online" : "Hamali Cash"))
           : doc.salesman_id
-          ? str(data.salesmanName ?? "Salesman")
-          : "Owner (Business Record)";
+            ? str(data.salesmanName ?? "Salesman")
+            : "Owner (Business Record)";
 
   // If no party at all (pure internal), route to owner
   const entityType: "salesman" | "employee" | "foods_salesman" | "owner" = isEmployeeKind
@@ -1315,6 +1315,7 @@ function DocumentRecordDetail({
   const [reverseReason, setReverseReason] = useState("");
   const [reverseBusy, setReverseBusy] = useState(false);
   const [reverseError, setReverseError] = useState("");
+  const [reverseNotice, setReverseNotice] = useState("");
 
   const [showReturnModal, setShowReturnModal] = useState(false);
   const [selectedReturnLineId, setSelectedReturnLineId] = useState<string>("");
@@ -1457,18 +1458,35 @@ function DocumentRecordDetail({
     }
     setReverseBusy(true);
     setReverseError("");
+    setReverseNotice("");
+    const reversePayload = {
+      date: currentDate || str(d?.business_date),
+      documentId: id,
+      reason: reverseReason.trim(),
+    };
     try {
-      await api(
-        "commands/reverse",
-        commandResult,
-        {
-          date: currentDate || str(d?.business_date),
-          documentId: id,
-          reason: reverseReason.trim(),
-        },
-        "POST",
-        crypto.randomUUID(),
-      );
+      if (owner) {
+        await api(
+          "commands/reverse",
+          commandResult,
+          reversePayload,
+          "POST",
+          crypto.randomUUID(),
+        );
+      } else {
+        await api(
+          "requests",
+          rowSchema,
+          {
+            command: "reverse",
+            payload: reversePayload,
+            reason: reverseReason.trim(),
+          },
+          "POST",
+          crypto.randomUUID(),
+        );
+        setReverseNotice("Reversal request sent to Owner for approval.");
+      }
       await qc.invalidateQueries();
       await q.refetch();
       setShowReverseModal(false);
@@ -2126,6 +2144,22 @@ function DocumentRecordDetail({
                   </div>
                 </div>
 
+                {reverseNotice && (
+                  <div
+                    style={{
+                      background: "#ecfdf5",
+                      border: "1px solid #a7f3d0",
+                      color: "#065f46",
+                      padding: "10px 14px",
+                      borderRadius: 8,
+                      marginBottom: 12,
+                      fontSize: 13,
+                      fontWeight: 600,
+                    }}
+                  >
+                    {reverseNotice}
+                  </div>
+                )}
                 {Boolean(d.reversed) && (
                   <div
                     style={{
@@ -2340,6 +2374,22 @@ function DocumentRecordDetail({
               <h2 style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <span>{d.kind === "return" ? `Sales Return ${str(d.number)}` : str(d.number)}</span>
                 <ActorBadge initial={str(d.actor_initial)} email={str(d.actor_email)} />
+                {reverseNotice && (
+                  <div
+                    style={{
+                      background: "#ecfdf5",
+                      border: "1px solid #a7f3d0",
+                      color: "#065f46",
+                      padding: "10px 14px",
+                      borderRadius: 8,
+                      marginBottom: 12,
+                      fontSize: 13,
+                      fontWeight: 600,
+                    }}
+                  >
+                    {reverseNotice}
+                  </div>
+                )}
                 {Boolean(d.reversed) && (
                   <span className="badge">
                     Reversed
@@ -2943,7 +2993,7 @@ function DocumentRecordDetail({
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
               <h3 style={{ margin: 0, fontSize: "1.2rem", color: "#b91c1c" }}>
-                Reverse Record #{str(d.number)}
+                {owner ? `Reverse Record #${str(d.number)}` : `Request Reversal for #${str(d.number)}`}
               </h3>
               <Button
                 type="button"
@@ -2957,9 +3007,13 @@ function DocumentRecordDetail({
             </div>
 
             <div style={{ background: "#fef2f2", border: "1px solid #fecaca", borderRadius: 8, padding: 12, marginBottom: 16, fontSize: 13, color: "#991b1b" }}>
-              <p style={{ margin: "0 0 6px", fontWeight: 700 }}>⚠️ Important Accounting Notice:</p>
+              <p style={{ margin: "0 0 6px", fontWeight: 700 }}>
+                {owner ? "⚠️ Important Accounting Notice:" : "ℹ️ Owner Approval Required:"}
+              </p>
               <p style={{ margin: 0 }}>
-                This will post an official offsetting reversal for <b>{rupees(d.amount)}</b> on this {str(d.kind)} ({str(data?.salesmanName || "")}). The original record remains permanently in audit history.
+                {owner
+                  ? <>This will post an official offsetting reversal for <b>{rupees(d.amount)}</b> on this {str(d.kind)} ({str(data?.salesmanName || "")}). The original record remains permanently in audit history.</>
+                  : <>This will send a reversal request for <b>{rupees(d.amount)}</b> on this {str(d.kind)} ({str(data?.salesmanName || "")}) to the Owner&apos;s Approval requests queue. No financial posting happens until the Owner approves.</>}
               </p>
             </div>
 
@@ -3017,7 +3071,9 @@ function DocumentRecordDetail({
                     opacity: reverseBusy ? 0.7 : 1,
                   }}
                 >
-                  {reverseBusy ? "Posting Reversal…" : "Confirm Reversal"}
+                  {reverseBusy
+                    ? (owner ? "Posting Reversal…" : "Sending Request…")
+                    : (owner ? "Confirm Reversal" : "Send for Owner Approval")}
                 </button>
               </div>
             </form>

@@ -25,13 +25,14 @@ import {
   parseMultiAmounts,
 } from "@ledger/contracts";
 import { api } from "../api";
-import { Button, Field } from "../components/ui";
+import { AmountInput, Button, DateInput, Field } from "../components/ui";
 import { Documents, SignaturePad } from "../components/Documents";
 import {
   D,
   str,
   arr,
   rupees,
+  amountInWords,
   isDirectRouteAccountRow,
   type Row,
 } from "../utils/helpers";
@@ -94,7 +95,7 @@ export const OTHERS_TABS: ReadonlyArray<{
   },
   {
     id: "expense",
-    label: "Expenses & Staff Salary",
+    label: "Expenses & Staff",
     icon: Receipt,
     color: "#ea580c",
   },
@@ -210,7 +211,7 @@ export function OthersPage({
         />
       )}
 
-      {/* Tab 4: Expenses & Staff Salary (Money Out) */}
+      {/* Tab 4: Expenses & Staff (Money Out) */}
       {activeTab === "expense" && (
         <ExpensesAndSalaryTab
           date={date}
@@ -959,11 +960,10 @@ function FoodsCollectionTab({
               </Field>
 
               <Field label="Collection Date *">
-                <input
-                  type="date"
+                <DateInput
                   value={collectionDate}
                   max={date}
-                  onChange={(e) => setCollectionDate(e.target.value)}
+                  onChange={setCollectionDate}
                   required
                 />
               </Field>
@@ -1010,8 +1010,7 @@ function FoodsCollectionTab({
                   >
                     💵 Cash Received (₹)
                   </label>
-                  <input
-                    inputMode="decimal"
+                  <AmountInput
                     placeholder="0.00"
                     value={cashAmount}
                     onChange={(e) => setCashAmount(e.target.value)}
@@ -1031,7 +1030,8 @@ function FoodsCollectionTab({
                   >
                     📱 Bank / Online (UPI) (₹)
                   </label>
-                  <input
+                  <AmountInput
+                    multi
                     placeholder="e.g. 500 + 1200"
                     value={bankAmount}
                     onChange={(e) => setBankAmount(e.target.value)}
@@ -1092,6 +1092,11 @@ function FoodsCollectionTab({
                   {rupees(currentTotal.toFixed(2))}
                 </span>
               </div>
+              {currentTotal.gt(0) && (
+                <div style={{ fontSize: 15, color: "#15803d", fontWeight: 600, marginTop: 4, textAlign: "right", lineHeight: 1.35 }}>
+                  {amountInWords(currentTotal.toFixed(2))}
+                </div>
+              )}
             </div>
 
             {/* Optional Collapsible Details */}
@@ -1469,11 +1474,10 @@ function SonyCollectionTab({
             }}
           >
             <Field label="Date *">
-              <input
-                type="date"
+              <DateInput
                 value={collectionDate}
                 max={date}
-                onChange={(e) => setCollectionDate(e.target.value)}
+                onChange={setCollectionDate}
                 required
               />
             </Field>
@@ -1507,8 +1511,7 @@ function SonyCollectionTab({
             }}
           >
             <Field label="💵 Cash Amount (₹)">
-              <input
-                inputMode="decimal"
+              <AmountInput
                 placeholder="0.00"
                 value={cashAmount}
                 onChange={(e) => setCashAmount(e.target.value)}
@@ -1516,7 +1519,8 @@ function SonyCollectionTab({
             </Field>
 
             <Field label="📱 Bank / Online (UPI) Amount (₹)">
-              <input
+              <AmountInput
+                multi
                 placeholder="0.00 or 1500 + 500"
                 value={bankAmount}
                 onChange={(e) => setBankAmount(e.target.value)}
@@ -1599,6 +1603,11 @@ function SonyCollectionTab({
               Total: {rupees(currentTotal.toFixed(2))}
             </span>
           </div>
+          {currentTotal.gt(0) && (
+            <div style={{ fontSize: 15, color: "#6b21a8", fontWeight: 600, marginTop: 4, textAlign: "right", lineHeight: 1.35 }}>
+              {amountInWords(currentTotal.toFixed(2))}
+            </div>
+          )}
 
           {error && <p role="alert" className="error" style={{ marginTop: 12 }}>{error}</p>}
           {success && (
@@ -1758,7 +1767,8 @@ function ExpensesAndSalaryTab({
 
   const isStaffSalary = category === "staff_salary";
   const isStaffAdvance = category === "staff_advance";
-  const isOperatingExpense = !isStaffSalary && !isStaffAdvance;
+  const isStaffCollection = category === "staff_collection";
+  const isOperatingExpense = !isStaffSalary && !isStaffAdvance && !isStaffCollection;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1849,6 +1859,37 @@ function ExpensesAndSalaryTab({
           setSuccess(`Staff advance recorded successfully as #${docResult.number ?? ""}.`);
         } else {
           setSuccess("Staff advance recorded successfully.");
+        }
+      } else if (isStaffCollection) {
+        if (!staffMember.trim()) {
+          setError("Please select the staff member.");
+          setBusy(false);
+          return;
+        }
+        const selectedRecipient = allStaffRecipients.find(
+          (r) => r.id === staffMember || r.name.toLowerCase() === staffMember.trim().toLowerCase()
+        );
+        const empDisplayName = selectedRecipient?.name || staffMember.trim();
+
+        docResult = (await api(
+          "commands/employeeReceipt",
+          commandResult,
+          {
+            date: payoutDate,
+            employeeName: empDisplayName,
+            amount: cleanAmt,
+            accountId: payoutAccount,
+            note: notes.trim(),
+          },
+          "POST",
+          crypto.randomUUID()
+        )) as { id?: string; number?: string; amount?: string } | null;
+
+        if (docResult?.id) {
+          setCreatedDocId(docResult.id);
+          setSuccess(`Staff collection recorded successfully as #${docResult.number ?? ""}.`);
+        } else {
+          setSuccess("Staff collection recorded successfully.");
         }
       } else {
         // Business Operating Expense
@@ -1972,10 +2013,11 @@ function ExpensesAndSalaryTab({
               >
                 Staff &amp; Employee
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
                 {[
                   { id: "staff_advance", label: "Staff Advance" },
                   { id: "staff_salary", label: "Staff Salary" },
+                  { id: "staff_collection", label: "Staff Collection" },
                 ].map((opt) => {
                   const isSelected = category === opt.id;
                   return (
@@ -2202,7 +2244,9 @@ function ExpensesAndSalaryTab({
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <Receipt size={18} style={{ color: "#ea580c" }} />
             <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: "#292524" }}>
-              Record Money Out / Expense / Staff Payout
+              {isStaffCollection
+                ? "Record Money In / Staff Collection"
+                : "Record Money Out / Expense / Staff Payout"}
             </h3>
           </div>
           <span style={{ fontSize: 12, color: "#78716c" }}>
@@ -2237,9 +2281,10 @@ function ExpensesAndSalaryTab({
                 }}
                 required
               >
-                <optgroup label="👥 Staff & Employee Payments">
+                <optgroup label="👥 Staff & Employee">
                   <option value="staff_advance">Staff Advance / Loan</option>
                   <option value="staff_salary">Staff Monthly Salary</option>
+                  <option value="staff_collection">Staff Collection (Money In)</option>
                 </optgroup>
                 <optgroup label="🏢 Business Operating Expenses">
                   {EXPENSE_CATEGORIES.map((cat) => (
@@ -2296,11 +2341,10 @@ function ExpensesAndSalaryTab({
 
             {/* Col 3: Date */}
             <Field label="Date *">
-              <input
-                type="date"
+              <DateInput
                 value={payoutDate}
                 max={date}
-                onChange={(e) => setPayoutDate(e.target.value)}
+                onChange={setPayoutDate}
                 required
               />
             </Field>
@@ -2309,13 +2353,17 @@ function ExpensesAndSalaryTab({
             {/* Col 1 (or Col 1+2 for operating expense): Amount */}
             <div style={{ gridColumn: isOperatingExpense ? "span 2" : "span 1" }}>
               <Field label="Amount (₹) *">
-                <input
-                  inputMode="decimal"
+                <AmountInput
                   placeholder="0.00"
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
                   required
                 />
+                {amountInWords(amount) && (
+                  <small style={{ display: "block", fontSize: 15, color: "#334155", fontWeight: 600, marginTop: 4, lineHeight: 1.35 }}>
+                    {amountInWords(amount)}
+                  </small>
+                )}
               </Field>
             </div>
 
@@ -2334,6 +2382,16 @@ function ExpensesAndSalaryTab({
               <Field label="Advance Purpose / Remarks">
                 <input
                   placeholder="e.g. Medical emergency, festival advance…"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                />
+              </Field>
+            )}
+
+            {isStaffCollection && (
+              <Field label="Notes / Remarks">
+                <input
+                  placeholder="e.g. Cash returned, route collection, remarks…"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                 />
@@ -2361,7 +2419,9 @@ function ExpensesAndSalaryTab({
                     ? "Save Salary"
                     : isStaffAdvance
                       ? (owner ? "Disburse Advance" : "Submit Request")
-                      : "Record Expense"}
+                      : isStaffCollection
+                        ? "Record Collection"
+                        : "Record Expense"}
               </Button>
             </div>
           </div>
@@ -2381,7 +2441,9 @@ function ExpensesAndSalaryTab({
                 ? "Staff Salary Signature Acknowledgment"
                 : isStaffAdvance
                   ? "Staff Advance Signature Acknowledgment"
-                  : "Payee / Employee Signature Acknowledgment (Optional)"}
+                  : isStaffCollection
+                    ? "Staff Collection Signature Acknowledgment"
+                    : "Payee / Employee Signature Acknowledgment (Optional)"}
             </label>
             <SignaturePad
               key={createdDocId ?? `${category}-${payoutDate}`}
@@ -2424,8 +2486,8 @@ function ExpensesAndSalaryTab({
       {/* Relevant register table */}
       <Documents
         onSelect={onSelect}
-        kind="expense,salary,loan"
-        title="Expenses & Salary Register"
+        kind="expense,salary,loan,employee_receipt"
+        title="Expenses & Staff Register"
       />
     </div>
   );
@@ -2541,11 +2603,10 @@ function CashToBankTransferTab({
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <span style={{ fontSize: 12, color: "#78716c" }}>Date:</span>
-            <input
-              type="date"
+            <DateInput
               value={transferDate}
               max={date}
-              onChange={(e) => setTransferDate(e.target.value)}
+              onChange={setTransferDate}
               required
               style={{
                 fontSize: 12,
@@ -2670,8 +2731,7 @@ function CashToBankTransferTab({
                 >
                   ₹
                 </span>
-                <input
-                  inputMode="decimal"
+                <AmountInput
                   placeholder="0.00"
                   value={transferAmount}
                   onChange={(e) => setTransferAmount(e.target.value)}
@@ -2690,6 +2750,11 @@ function CashToBankTransferTab({
                   }}
                 />
               </div>
+              {amountInWords(transferAmount) && (
+                <small style={{ display: "block", fontSize: 15, color: "#334155", fontWeight: 600, marginTop: 4, lineHeight: 1.35 }}>
+                  {amountInWords(transferAmount)}
+                </small>
+              )}
             </div>
           </div>
 
@@ -3096,13 +3161,17 @@ function ReceiveFromStaffTab({
             </Field>
 
             <Field label="Amount Received (₹) *">
-              <input
-                inputMode="decimal"
+              <AmountInput
                 placeholder="0.00"
                 value={empAmount}
                 onChange={(e) => setEmpAmount(e.target.value)}
                 required
               />
+              {amountInWords(empAmount) && (
+                <small style={{ display: "block", fontSize: 15, color: "#334155", fontWeight: 600, marginTop: 4, lineHeight: 1.35 }}>
+                  {amountInWords(empAmount)}
+                </small>
+              )}
             </Field>
           </div>
 
@@ -3117,11 +3186,10 @@ function ReceiveFromStaffTab({
             }}
           >
             <Field label="Date *">
-              <input
-                type="date"
+              <DateInput
                 value={empDate}
                 max={date}
-                onChange={(e) => setEmpDate(e.target.value)}
+                onChange={setEmpDate}
                 required
               />
             </Field>
@@ -3381,18 +3449,14 @@ function HamaliTab({
             }}
           >
             <Field label="Received Online (Bank In) Amount (₹)">
-              <input
-                type="text"
-                inputMode="decimal"
+              <AmountInput
                 value={onlineAmount}
                 onChange={(e) => setOnlineAmount(e.target.value)}
                 placeholder="0.00"
               />
             </Field>
             <Field label="Given Cash (Cash Out) Amount (₹)">
-              <input
-                type="text"
-                inputMode="decimal"
+              <AmountInput
                 value={cashAmount}
                 onChange={(e) => setCashAmount(e.target.value)}
                 placeholder="0.00"
