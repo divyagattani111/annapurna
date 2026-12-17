@@ -1529,7 +1529,7 @@ export function DirectCigSalesPage({
                               style={{
                                 background: "#f8fafc",
                                 border: "1px solid #cbd5e1",
-                                padding: "5px 10px",
+                                padding: "7px 12px",
                                 borderRadius: 6,
                                 fontSize: 11,
                                 fontWeight: 600,
@@ -1548,7 +1548,7 @@ export function DirectCigSalesPage({
                               style={{
                                 background: "#f8fafc",
                                 border: "1px solid #cbd5e1",
-                                padding: "5px 10px",
+                                padding: "7px 12px",
                                 borderRadius: 6,
                                 fontSize: 11,
                                 fontWeight: 600,
@@ -1627,6 +1627,7 @@ export function DirectCigSalesPage({
       {/* VIEW 2: NEW DIRECT BILL */}
       {activeView === "new_bill" && (
         <section
+          className="new-bill-section"
           style={{
             background: "#ffffff",
             border: "1px solid #e2e8f0",
@@ -2450,7 +2451,7 @@ export function DirectCigSalesPage({
                     Optional flat rupee discount deducted from total bill
                   </p>
                 </div>
-                <div style={{ width: 180 }}>
+                <div className="bill-discount-input-wrap" style={{ width: 180 }}>
                   <AmountInput
                     placeholder="0.00"
                     value={billDiscount}
@@ -2773,6 +2774,7 @@ export function DirectCigSalesPage({
       {/* VIEW 3: RECEIVE CUSTOMER MONEY */}
       {activeView === "receive_money" && (
         <section
+          className="new-bill-section"
           style={{
             background: "#ffffff",
             border: "1px solid #e2e8f0",
@@ -2804,6 +2806,7 @@ export function DirectCigSalesPage({
 
           <form onSubmit={handleReceiveMoney} style={{ display: "flex", flexDirection: "column", gap: 18 }}>
             <div
+              className="form-grid-mobile"
               style={{
                 display: "grid",
                 gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
@@ -3715,7 +3718,8 @@ export function DirectCigSalesPage({
                   </div>
 
                   {/* STRUCTURED ITEMIZED BREAKDOWN TABLE */}
-                  <div className="loading-sheet-table-wrap" style={{ overflowX: "auto", border: "1px solid #e2e8f0", borderRadius: 8 }}>
+                  <div className="direct-cig-table-desktop">
+                    <div className="loading-sheet-table-wrap" style={{ overflowX: "auto", border: "1px solid #e2e8f0", borderRadius: 8 }}>
                     <table className="ledger-table loading-sheet-table print-template-loading-sheet" style={{ width: "100%", fontSize: 12 }}>
                       <thead>
                         <tr style={{ background: "#f1f5f9", textAlign: "left" }}>
@@ -3813,6 +3817,39 @@ export function DirectCigSalesPage({
                         </tr>
                       </tfoot>
                     </table>
+                    </div>
+                  </div>
+
+                  {/* MOBILE LOADING SHEET CARDS */}
+                  <div className="direct-cig-cards-mobile">
+                    {aggregatedProducts.map((p, idx) => (
+                      <div key={p.id} className="customer-mobile-card" style={{ padding: "10px 12px" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>
+                              {idx + 1}. {p.name}
+                            </div>
+                            {p.code ? (
+                              <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
+                                Code: {p.code}
+                              </div>
+                            ) : null}
+                          </div>
+                          <div style={{ textAlign: "right", flexShrink: 0 }}>
+                            <div style={{ fontSize: 14, fontWeight: 800, color: p.quantity.isZero() ? "#94a3b8" : "#0369a1" }}>
+                              {p.quantity.toString()} {p.unit}
+                            </div>
+                            <div style={{ fontSize: 12, fontWeight: 700, color: "#166534", marginTop: 2 }}>
+                              {rupees(p.totalValue)}
+                            </div>
+                          </div>
+                        </div>
+                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "#64748b", marginTop: 6, paddingTop: 6, borderTop: "1px solid #f1f5f9" }}>
+                          <span>Rate: {rupees(p.rate)}</span>
+                          <span>In {p.billCount} {p.billCount === 1 ? "bill" : "bills"}</span>
+                        </div>
+                      </div>
+                    ))}
                   </div>
 
                   {/* PRINT-ONLY SIGNATURE FOOTER */}
@@ -3847,7 +3884,7 @@ export function DirectCigSalesPage({
 
       {/* VIEW 5: CASH HANDOVERS & SETTLEMENTS */}
       {activeView === "handovers" && (
-        <section className="panel" style={{ padding: "20px 22px" }}>
+        <section className="panel new-bill-section" style={{ padding: "20px 22px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 14, marginBottom: 18 }}>
             <div>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -3907,7 +3944,9 @@ export function DirectCigSalesPage({
           {handoversHistory.length === 0 ? (
             <Empty text="No cash handover records found for this salesman." />
           ) : (
-            <div style={{ overflowX: "auto" }}>
+            <>
+              <div className="direct-cig-table-desktop">
+                <div style={{ overflowX: "auto" }}>
               <table className="ledger-table" style={{ width: "100%", fontSize: 13 }}>
                 <thead>
                   <tr style={{ background: "#f1f5f9", textAlign: "left" }}>
@@ -4006,14 +4045,55 @@ export function DirectCigSalesPage({
                   })}
                 </tbody>
               </table>
-            </div>
+                </div>
+              </div>
+
+              <div className="direct-cig-cards-mobile">
+                {handoversHistory.map((h) => {
+                  const status = str(h.status);
+                  const accountDisplay = str(
+                    h.source_account_name && h.account_name && h.source_account_name !== h.account_name
+                      ? `${str(h.source_account_name)} ➔ ${str(h.account_name)}`
+                      : str(h.account_name || (str(h.method) === "online" ? "Demo receiving bank" : "Demo manager cash")) || "—"
+                  );
+                  return (
+                    <div key={str(h.id)} className="customer-mobile-card" style={{ padding: "10px 12px" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>
+                            {accountDisplay}
+                          </div>
+                          <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
+                            {formatDateTime(h.created_at)}
+                          </div>
+                        </div>
+                        <span className="badge" style={{ fontSize: 10, flexShrink: 0 }}>
+                          {status || "pending"}
+                        </span>
+                      </div>
+                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginTop: 8, paddingTop: 6, borderTop: "1px solid #f1f5f9" }}>
+                        <span>Handed: <strong>{rupees(h.amount)}</strong></span>
+                        <span>Accepted: <strong>{h.accepted_amount != null ? rupees(h.accepted_amount) : "—"}</strong></span>
+                      </div>
+                      {(str(h.salesman_note) || str(h.manager_note)) && (
+                        <div style={{ fontSize: 11, color: "#475569", marginTop: 6 }}>
+                          {str(h.salesman_note) ? `Note: ${str(h.salesman_note)}` : ""}
+                          {str(h.salesman_note) && str(h.manager_note) ? " · " : ""}
+                          {str(h.manager_note) ? `Manager: ${str(h.manager_note)}` : ""}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </>
           )}
         </section>
       )}
 
       {activeView === "saved_drafts" && (
-        <section className="panel" style={{ padding: "20px 22px" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
+        <section className="panel new-bill-section" style={{ padding: "20px 22px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 18 }}>
             <div>
               <h2 style={{ margin: 0, fontSize: 18, color: "#0f172a" }}>Saved Drafts · Direct to Customers Bills</h2>
               <p className="muted" style={{ margin: "4px 0 0", fontSize: 12 }}>

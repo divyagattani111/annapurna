@@ -206,7 +206,9 @@ function App() {
   const [addSalesmanOpen, setAddSalesmanOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [othersTab, setOthersTab] = useState<OthersTabId>("foods");
-  const [othersNavOpen, setOthersNavOpen] = useState(true);
+  const [othersNavOpen, setOthersNavOpen] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth > 1024 : true
+  );
   const [workflowBusy, setWorkflowBusy] = useState(false);
 
   const openCommand = useCallback(
@@ -1388,7 +1390,7 @@ function Dashboard({
           className="dashboard-cash-row"
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(360px, 1fr))",
+            gridTemplateColumns: "repeat(auto-fit, minmax(min(360px, 100%), 1fr))",
             gap: "20px",
             alignItems: "start",
           }}
@@ -1928,504 +1930,569 @@ function Dashboard({
             </div>
           </section>
         </div>
-          {(arr(d.exceptions).length > 0 || closeDiffSuccess || closeDiffNeedsReclose) && (
-            <section
-              className="panel"
-              style={{
-                minHeight: "auto",
-                margin: 0,
-                padding: "16px 20px",
-                borderLeft: "4px solid #d97706",
-              }}
-            >
-              <div className="section-title" style={{ marginBottom: 10 }}>
-                <div>
-                  <h2 style={{ fontSize: 17, margin: 0 }}>
-                    Cash Close Differences · Owner Approval
-                  </h2>
-                  <p className="cash-subtitle" style={{ fontSize: 12, margin: "2px 0 0" }}>
-                    Unmatched daily closes awaiting owner settlement to Cash Over / Short or rejection
-                  </p>
-                </div>
-                <span
-                  className="badge"
-                  style={{
-                    background: arr(d.exceptions).length > 0 ? "#fef3c7" : "#dcfce7",
-                    color: arr(d.exceptions).length > 0 ? "#92400e" : "#166534",
-                    fontWeight: 700,
-                    fontSize: 11,
-                    padding: "3px 8px",
-                  }}
-                >
-                  {arr(d.exceptions).length} Open
-                </span>
+        {(arr(d.exceptions).length > 0 || closeDiffSuccess || closeDiffNeedsReclose) && (
+          <section
+            className="panel"
+            style={{
+              minHeight: "auto",
+              margin: 0,
+              padding: "16px 20px",
+              borderLeft: "4px solid #d97706",
+            }}
+          >
+            <div className="section-title" style={{ marginBottom: 10 }}>
+              <div>
+                <h2 style={{ fontSize: 17, margin: 0 }}>
+                  Cash Close Differences · Owner Approval
+                </h2>
+                <p className="cash-subtitle" style={{ fontSize: 12, margin: "2px 0 0" }}>
+                  Unmatched daily closes awaiting owner settlement to Cash Over / Short or rejection
+                </p>
               </div>
+              <span
+                className="badge"
+                style={{
+                  background: arr(d.exceptions).length > 0 ? "#fef3c7" : "#dcfce7",
+                  color: arr(d.exceptions).length > 0 ? "#92400e" : "#166534",
+                  fontWeight: 700,
+                  fontSize: 11,
+                  padding: "3px 8px",
+                }}
+              >
+                {arr(d.exceptions).length} Open
+              </span>
+            </div>
 
-              {closeDiffSuccess && (
-                <div className="notice success" role="status" style={{ marginBottom: 10, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-                  <span>{closeDiffSuccess}</span>
-                  {closeDiffNeedsReclose && (
+            {closeDiffSuccess && (
+              <div className="notice success" role="status" style={{ marginBottom: 10, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                <span>{closeDiffSuccess}</span>
+                {closeDiffNeedsReclose && (
+                  <Button
+                    type="button"
+                    className="primary"
+                    style={{ padding: "5px 12px", fontSize: 12 }}
+                    onClick={() => {
+                      setCloseDiffNeedsReclose(false);
+                      setIsClosingOpen(true);
+                    }}
+                  >
+                    Step 2: Re-close Today
+                  </Button>
+                )}
+              </div>
+            )}
+            {closeDiffError && (
+              <div className="error" role="alert" style={{ marginBottom: 10 }}>
+                <div>{closeDiffError}</div>
+                {closeDiffNeedsReopenEx && isOwner && (
+                  <div style={{ marginTop: 10, padding: "10px 12px", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 8, color: "#78350f" }}>
+                    <div style={{ fontSize: 12.5, marginBottom: 8 }}>
+                      <strong>Today ({dateLabel(str(d.date))}) is already closed.</strong>{" "}
+                      Click <strong>Reopen &amp; Settle</strong> to automatically reopen today with a settlement note, post this adjustment, and open the cash close confirmation.
+                    </div>
                     <Button
                       type="button"
                       className="primary"
-                      style={{ padding: "5px 12px", fontSize: 12 }}
-                      onClick={() => {
-                        setCloseDiffNeedsReclose(false);
-                        setIsClosingOpen(true);
+                      style={{ background: "#b45309", borderColor: "#92400e", padding: "5px 12px", fontSize: 12 }}
+                      disabled={closeDiffBusyId === str(closeDiffNeedsReopenEx.id)}
+                      onClick={async () => {
+                        const ex = closeDiffNeedsReopenEx;
+                        const exId = str(ex.id);
+                        const reqId = str(ex.request_id);
+                        const diffStr = str(ex.difference);
+                        setCloseDiffBusyId(exId);
+                        setCloseDiffError("");
+                        try {
+                          await api(
+                            "commands/reopen",
+                            commandResult,
+                            {
+                              date: str(d.date),
+                              reason: `Reopened to settle close difference of ${rupees(diffStr)} (${str(ex.account)} · ${dateLabel(ex.date)})`,
+                            },
+                            "POST",
+                            crypto.randomUUID(),
+                          );
+                          if (reqId) {
+                            await api(
+                              `requests/${reqId}/approve`,
+                              rowSchema,
+                              {},
+                              "POST",
+                              `approve-close-${reqId}`,
+                            );
+                          } else {
+                            await api(
+                              "commands/settleCloseDifference",
+                              rowSchema,
+                              { closeId: exId, note: str(ex.reason) },
+                              "POST",
+                              `settle-close-${exId}`,
+                            );
+                          }
+                          await qc.invalidateQueries();
+                          setCloseDiffNeedsReopenEx(null);
+                          setCloseDiffNeedsReclose(true);
+                          setIsClosingOpen(true);
+                          setCloseDiffSuccess(
+                            `Reopened today and settled ${rupees(diffStr)} (${str(ex.account)} · ${dateLabel(ex.date)}).`,
+                          );
+                        } catch (reopenErr) {
+                          setCloseDiffError("Reopen & settle failed: " + (reopenErr as Error).message);
+                        } finally {
+                          setCloseDiffBusyId("");
+                        }
                       }}
                     >
-                      Step 2: Re-close Today
+                      {closeDiffBusyId === str(closeDiffNeedsReopenEx.id)
+                        ? "Reopening & Settling…"
+                        : "Reopen & Settle"}
                     </Button>
-                  )}
-                </div>
-              )}
-              {closeDiffError && (
-                <div className="error" role="alert" style={{ marginBottom: 10 }}>
-                  <div>{closeDiffError}</div>
-                  {closeDiffNeedsReopenEx && isOwner && (
-                    <div style={{ marginTop: 10, padding: "10px 12px", background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 8, color: "#78350f" }}>
-                      <div style={{ fontSize: 12.5, marginBottom: 8 }}>
-                        <strong>Today ({dateLabel(str(d.date))}) is already closed.</strong>{" "}
-                        Click <strong>Reopen &amp; Settle</strong> to automatically reopen today with a settlement note, post this adjustment, and open the cash close confirmation.
-                      </div>
-                      <Button
-                        type="button"
-                        className="primary"
-                        style={{ background: "#b45309", borderColor: "#92400e", padding: "5px 12px", fontSize: 12 }}
-                        disabled={closeDiffBusyId === str(closeDiffNeedsReopenEx.id)}
-                        onClick={async () => {
-                          const ex = closeDiffNeedsReopenEx;
-                          const exId = str(ex.id);
-                          const reqId = str(ex.request_id);
-                          const diffStr = str(ex.difference);
-                          setCloseDiffBusyId(exId);
-                          setCloseDiffError("");
-                          try {
-                            await api(
-                              "commands/reopen",
-                              commandResult,
-                              {
-                                date: str(d.date),
-                                reason: `Reopened to settle close difference of ${rupees(diffStr)} (${str(ex.account)} · ${dateLabel(ex.date)})`,
-                              },
-                              "POST",
-                              crypto.randomUUID(),
-                            );
-                            if (reqId) {
-                              await api(
-                                `requests/${reqId}/approve`,
-                                rowSchema,
-                                {},
-                                "POST",
-                                `approve-close-${reqId}`,
-                              );
-                            } else {
-                              await api(
-                                "commands/settleCloseDifference",
-                                rowSchema,
-                                { closeId: exId, note: str(ex.reason) },
-                                "POST",
-                                `settle-close-${exId}`,
-                              );
-                            }
-                            await qc.invalidateQueries();
-                            setCloseDiffNeedsReopenEx(null);
-                            setCloseDiffNeedsReclose(true);
-                            setIsClosingOpen(true);
-                            setCloseDiffSuccess(
-                              `Reopened today and settled ${rupees(diffStr)} (${str(ex.account)} · ${dateLabel(ex.date)}).`,
-                            );
-                          } catch (reopenErr) {
-                            setCloseDiffError("Reopen & settle failed: " + (reopenErr as Error).message);
-                          } finally {
-                            setCloseDiffBusyId("");
-                          }
-                        }}
-                      >
-                        {closeDiffBusyId === str(closeDiffNeedsReopenEx.id)
-                          ? "Reopening & Settling…"
-                          : "Reopen & Settle"}
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              )}
+                  </div>
+                )}
+              </div>
+            )}
 
-              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                {arr(d.exceptions).map((ex) => {
-                  const exId = str(ex.id);
-                  const reqId = str(ex.request_id);
-                  const reqState = str(ex.request_state);
-                  const diffStr = str(ex.difference);
-                  const isNegative = diffStr.startsWith("-");
-                  const busy = closeDiffBusyId === exId;
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              {arr(d.exceptions).map((ex) => {
+                const exId = str(ex.id);
+                const reqId = str(ex.request_id);
+                const reqState = str(ex.request_state);
+                const diffStr = str(ex.difference);
+                const isNegative = diffStr.startsWith("-");
+                const busy = closeDiffBusyId === exId;
 
-                  return (
+                return (
+                  <div
+                    key={exId}
+                    style={{
+                      padding: "12px 14px",
+                      borderRadius: 10,
+                      border: "1px solid #e2e8f0",
+                      background: "#fffbeb",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 8,
+                    }}
+                  >
                     <div
-                      key={exId}
                       style={{
-                        padding: "12px 14px",
-                        borderRadius: 10,
-                        border: "1px solid #e2e8f0",
-                        background: "#fffbeb",
                         display: "flex",
-                        flexDirection: "column",
+                        justifyContent: "space-between",
+                        alignItems: "flex-start",
+                        flexWrap: "wrap",
                         gap: 8,
                       }}
                     >
-                      <div
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "flex-start",
-                          flexWrap: "wrap",
-                          gap: 8,
-                        }}
-                      >
-                        <div>
-                          <strong style={{ fontSize: 14 }}>
-                            {dateLabel(ex.date)} · {str(ex.account)}
-                          </strong>
-                          <div style={{ fontSize: 12, color: "#475569", marginTop: 2 }}>
-                            Expected: {rupees(ex.expected)} · Counted: {rupees(ex.counted)}
-                          </div>
+                      <div>
+                        <strong style={{ fontSize: 14 }}>
+                          {dateLabel(ex.date)} · {str(ex.account)}
+                        </strong>
+                        <div style={{ fontSize: 12, color: "#475569", marginTop: 2 }}>
+                          Expected: {rupees(ex.expected)} · Counted: {rupees(ex.counted)}
                         </div>
-                        <span
-                          style={{
-                            fontWeight: 700,
-                            fontSize: 15,
-                            color: isNegative ? "#b91c1c" : "#15803d",
-                          }}
-                        >
-                          {isNegative ? "" : "+"}
-                          {rupees(diffStr)}
-                        </span>
                       </div>
-
-                      <div
+                      <span
                         style={{
-                          fontSize: 12,
-                          color: "#334155",
-                          background: "#ffffff",
-                          padding: "8px 10px",
-                          borderRadius: 6,
-                          border: "1px solid #e2e8f0",
+                          fontWeight: 700,
+                          fontSize: 15,
+                          color: isNegative ? "#b91c1c" : "#15803d",
                         }}
                       >
-                        <strong>Notes:</strong> {str(ex.reason) || "—"}
-                      </div>
+                        {isNegative ? "" : "+"}
+                        {rupees(diffStr)}
+                      </span>
+                    </div>
 
-                      <div
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          flexWrap: "wrap",
-                          gap: 8,
-                        }}
-                      >
-                        {reqState === "rejected" ? (
-                          <>
-                            <span style={{ fontSize: 12, color: "#92400e", fontWeight: 600 }}>
-                              Auto-settle rejected — record the real entry today and link it.
-                            </span>
-                            {isOwner && (
-                              <Button
-                                type="button"
-                                className="secondary"
-                                style={{ padding: "5px 12px", fontSize: 12 }}
-                                onClick={() => setAction("resolveCloseException")}
-                              >
-                                Link Real Entry / Resolve
-                              </Button>
-                            )}
-                          </>
-                        ) : isOwner ? (
-                          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <div
+                      style={{
+                        fontSize: 12,
+                        color: "#334155",
+                        background: "#ffffff",
+                        padding: "8px 10px",
+                        borderRadius: 6,
+                        border: "1px solid #e2e8f0",
+                      }}
+                    >
+                      <strong>Notes:</strong> {str(ex.reason) || "—"}
+                    </div>
+
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: 8,
+                      }}
+                    >
+                      {reqState === "rejected" ? (
+                        <>
+                          <span style={{ fontSize: 12, color: "#92400e", fontWeight: 600 }}>
+                            Auto-settle rejected — record the real entry today and link it.
+                          </span>
+                          {isOwner && (
                             <Button
                               type="button"
-                              className="primary"
+                              className="secondary"
+                              style={{ padding: "5px 12px", fontSize: 12 }}
+                              onClick={() => setAction("resolveCloseException")}
+                            >
+                              Link Real Entry / Resolve
+                            </Button>
+                          )}
+                        </>
+                      ) : isOwner ? (
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                          <Button
+                            type="button"
+                            className="primary"
+                            style={{ padding: "5px 12px", fontSize: 12 }}
+                            disabled={busy}
+                            onClick={async () => {
+                              setCloseDiffBusyId(exId);
+                              setCloseDiffError("");
+                              setCloseDiffSuccess("");
+                              setCloseDiffNeedsReopenEx(null);
+                              setCloseDiffNeedsReclose(false);
+                              try {
+                                if (reqId) {
+                                  await api(
+                                    `requests/${reqId}/approve`,
+                                    rowSchema,
+                                    {},
+                                    "POST",
+                                    `approve-close-${reqId}`,
+                                  );
+                                } else {
+                                  await api(
+                                    "commands/settleCloseDifference",
+                                    rowSchema,
+                                    { closeId: exId, note: str(ex.reason) },
+                                    "POST",
+                                    `settle-close-${exId}`,
+                                  );
+                                }
+                                await qc.invalidateQueries();
+                                setCloseDiffSuccess(
+                                  `Settled ${rupees(diffStr)} (${str(ex.account)} · ${dateLabel(ex.date)}) to Cash Over / Short.`,
+                                );
+                              } catch (e) {
+                                setCloseDiffError((e as Error).message);
+                                if (e instanceof ApiError && e.code === "DATE_CLOSED") {
+                                  setCloseDiffNeedsReopenEx(ex);
+                                }
+                              } finally {
+                                setCloseDiffBusyId("");
+                              }
+                            }}
+                          >
+                            {busy ? "Settling…" : "Approve & Settle (Cash Over/Short)"}
+                          </Button>
+                          {reqId && (
+                            <Button
+                              type="button"
+                              className="secondary"
                               style={{ padding: "5px 12px", fontSize: 12 }}
                               disabled={busy}
                               onClick={async () => {
                                 setCloseDiffBusyId(exId);
                                 setCloseDiffError("");
                                 setCloseDiffSuccess("");
-                                setCloseDiffNeedsReopenEx(null);
-                                setCloseDiffNeedsReclose(false);
                                 try {
-                                  if (reqId) {
-                                    await api(
-                                      `requests/${reqId}/approve`,
-                                      rowSchema,
-                                      {},
-                                      "POST",
-                                      `approve-close-${reqId}`,
-                                    );
-                                  } else {
-                                    await api(
-                                      "commands/settleCloseDifference",
-                                      rowSchema,
-                                      { closeId: exId, note: str(ex.reason) },
-                                      "POST",
-                                      `settle-close-${exId}`,
-                                    );
-                                  }
+                                  await api(
+                                    `requests/${reqId}/reject`,
+                                    rowSchema,
+                                    {},
+                                    "POST",
+                                    `reject-close-${reqId}`,
+                                  );
                                   await qc.invalidateQueries();
                                   setCloseDiffSuccess(
-                                    `Settled ${rupees(diffStr)} (${str(ex.account)} · ${dateLabel(ex.date)}) to Cash Over / Short.`,
+                                    `Rejected auto-settle for ${dateLabel(ex.date)}. Record the real entry and link it to resolve.`,
                                   );
                                 } catch (e) {
                                   setCloseDiffError((e as Error).message);
-                                  if (e instanceof ApiError && e.code === "DATE_CLOSED") {
-                                    setCloseDiffNeedsReopenEx(ex);
-                                  }
                                 } finally {
                                   setCloseDiffBusyId("");
                                 }
                               }}
                             >
-                              {busy ? "Settling…" : "Approve & Settle (Cash Over/Short)"}
+                              Reject
                             </Button>
-                            {reqId && (
-                              <Button
-                                type="button"
-                                className="secondary"
-                                style={{ padding: "5px 12px", fontSize: 12 }}
-                                disabled={busy}
-                                onClick={async () => {
-                                  setCloseDiffBusyId(exId);
-                                  setCloseDiffError("");
-                                  setCloseDiffSuccess("");
-                                  try {
-                                    await api(
-                                      `requests/${reqId}/reject`,
-                                      rowSchema,
-                                      {},
-                                      "POST",
-                                      `reject-close-${reqId}`,
-                                    );
-                                    await qc.invalidateQueries();
-                                    setCloseDiffSuccess(
-                                      `Rejected auto-settle for ${dateLabel(ex.date)}. Record the real entry and link it to resolve.`,
-                                    );
-                                  } catch (e) {
-                                    setCloseDiffError((e as Error).message);
-                                  } finally {
-                                    setCloseDiffBusyId("");
-                                  }
-                                }}
-                              >
-                                Reject
-                              </Button>
-                            )}
-                          </div>
-                        ) : (
-                          <span style={{ fontSize: 12, color: "#92400e", fontWeight: 600 }}>
-                            Pending Owner Approval
-                          </span>
-                        )}
-                      </div>
+                          )}
+                        </div>
+                      ) : (
+                        <span style={{ fontSize: 12, color: "#92400e", fontWeight: 600 }}>
+                          Pending Owner Approval
+                        </span>
+                      )}
                     </div>
-                  );
-                })}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+        {isOwner && ownerAlerts.length > 0 && (
+          <section className="panel" style={{ minHeight: "auto", margin: 0, padding: "16px 20px", borderLeft: "4px solid #f59e0b" }}>
+            <div className="section-title" style={{ marginBottom: 12 }}>
+              <div>
+                <h2 style={{ fontSize: 17, margin: 0 }}>Reversals, Returns &amp; Transfers</h2>
+                <p className="cash-subtitle" style={{ fontSize: 12, margin: "2px 0 0" }}>
+                  Posted reversals, returns, and transfers for {dateLabel(str(d.date))} (Owner visibility)
+                </p>
               </div>
-            </section>
-          )}
-          {isOwner && ownerAlerts.length > 0 && (
-            <section className="panel" style={{ minHeight: "auto", margin: 0, padding: "16px 20px", borderLeft: "4px solid #f59e0b" }}>
-              <div className="section-title" style={{ marginBottom: 12 }}>
-                <div>
-                  <h2 style={{ fontSize: 17, margin: 0 }}>Reversals, Returns &amp; Transfers</h2>
-                  <p className="cash-subtitle" style={{ fontSize: 12, margin: "2px 0 0" }}>
-                    Posted reversals, returns, and transfers for {dateLabel(str(d.date))} (Owner visibility)
-                  </p>
-                </div>
-                <span className="badge" style={{ background: "#fef3c7", color: "#92400e", fontWeight: 700, fontSize: 11, padding: "3px 8px" }}>
-                  {ownerAlerts.length} {ownerAlerts.length === 1 ? "Entry" : "Entries"}
-                </span>
-              </div>
+              <span className="badge" style={{ background: "#fef3c7", color: "#92400e", fontWeight: 700, fontSize: 11, padding: "3px 8px" }}>
+                {ownerAlerts.length} {ownerAlerts.length === 1 ? "Entry" : "Entries"}
+              </span>
+            </div>
+            <div className="direct-cig-table-desktop">
               <div className="table-scroll">
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-                  <thead>
-                    <tr style={{ borderBottom: "1px solid #fde68a", textAlign: "left", color: "#64748b", fontSize: 11, textTransform: "uppercase", letterSpacing: "0.03em" }}>
-                      <th style={{ padding: "6px 10px" }}>No.</th>
-                      <th style={{ padding: "6px 10px" }}>Time &amp; User</th>
-                      <th style={{ padding: "6px 10px" }}>Type</th>
-                      <th style={{ padding: "6px 10px" }}>Party / Account</th>
-                      <th className="money-cell" style={{ padding: "6px 10px", textAlign: "right" }}>Amount</th>
-                      <th style={{ padding: "6px 10px" }}>Reason / Note</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {ownerAlerts.map((item) => {
-                      const isReversal = Boolean(item.reverses);
-                      const origKind = str(item.original_kind);
-                      const origMeta = origKind
-                        ? resolveTransactionType({
-                            kind: origKind,
-                            method: str(item.original_method),
-                            isHandoverConfirmation: Boolean(item.original_is_handover),
-                          })
-                        : null;
-                      const origDisplayLabel =
-                        origKind === "transfer" && Boolean(item.original_is_handover)
-                          ? str(item.original_method).toLowerCase() === "online"
-                            ? "Online Handover Transfer"
-                            : "Cash Handover Transfer"
-                          : origMeta?.label ?? "";
-                      const txMeta = resolveTransactionType({
-                        kind: str(item.kind),
-                        method: str(item.method),
-                        isHandoverConfirmation: Boolean(item.is_handover),
-                      });
-                      const isReturn = str(item.kind) === "return";
-                      const isReversed = Boolean(item.is_reversed);
-                      const isHandoverTransfer = str(item.kind) === "transfer" && Boolean(item.is_handover);
-                      const typeDisplayLabel = isHandoverTransfer
-                        ? str(item.method).toLowerCase() === "online"
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+                <thead>
+                  <tr style={{ borderBottom: "1px solid #fde68a", textAlign: "left", color: "#64748b", fontSize: 11, textTransform: "uppercase", letterSpacing: "0.03em" }}>
+                    <th style={{ padding: "6px 10px" }}>No.</th>
+                    <th style={{ padding: "6px 10px" }}>Time &amp; User</th>
+                    <th style={{ padding: "6px 10px" }}>Type</th>
+                    <th style={{ padding: "6px 10px" }}>Party / Account</th>
+                    <th className="money-cell" style={{ padding: "6px 10px", textAlign: "right" }}>Amount</th>
+                    <th style={{ padding: "6px 10px" }}>Reason / Note</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ownerAlerts.map((item) => {
+                    const isReversal = Boolean(item.reverses);
+                    const origKind = str(item.original_kind);
+                    const origMeta = origKind
+                      ? resolveTransactionType({
+                        kind: origKind,
+                        method: str(item.original_method),
+                        isHandoverConfirmation: Boolean(item.original_is_handover),
+                      })
+                      : null;
+                    const origDisplayLabel =
+                      origKind === "transfer" && Boolean(item.original_is_handover)
+                        ? str(item.original_method).toLowerCase() === "online"
                           ? "Online Handover Transfer"
                           : "Cash Handover Transfer"
-                        : txMeta.label;
-                      const badgeBg = isReversal
-                        ? "#fee2e2"
-                        : isHandoverTransfer
-                          ? "#f0fdf4"
-                          : txMeta.badgeStyle.background;
-                      const badgeColor = isReversal
-                        ? "#991b1b"
-                        : isHandoverTransfer
-                          ? "#166534"
-                          : txMeta.badgeStyle.color;
-                      const origDate = str(item.original_business_date);
-                      const showOrigDate = Boolean(isReversal && origDate && origDate !== str(d.date));
-                      return (
-                        <tr key={str(item.id)} style={{ borderBottom: "1px solid #fef3c7", background: "#fffbeb" }}>
-                          <td style={{ padding: "9px 10px", whiteSpace: "nowrap" }}>
-                            <DocLink
-                              id={str(item.id)}
-                              number={str(item.number)}
-                              actorInitial={str(item.actor_initial)}
-                              onSelect={onSelect}
-                              style={{ fontSize: 13, fontWeight: 700 }}
-                            />
-                          </td>
-                          <td style={{ padding: "9px 10px", whiteSpace: "nowrap" }}>
-                            <div style={{ display: "flex", flexDirection: "column" }}>
-                              <span style={{ fontWeight: 600, color: "#0f172a", fontSize: 12 }}>
-                                {str(item.created_by_name) || "Staff"}
+                        : origMeta?.label ?? "";
+                    const txMeta = resolveTransactionType({
+                      kind: str(item.kind),
+                      method: str(item.method),
+                      isHandoverConfirmation: Boolean(item.is_handover),
+                    });
+                    const isReturn = str(item.kind) === "return";
+                    const isReversed = Boolean(item.is_reversed);
+                    const isHandoverTransfer = str(item.kind) === "transfer" && Boolean(item.is_handover);
+                    const typeDisplayLabel = isHandoverTransfer
+                      ? str(item.method).toLowerCase() === "online"
+                        ? "Online Handover Transfer"
+                        : "Cash Handover Transfer"
+                      : txMeta.label;
+                    const badgeBg = isReversal
+                      ? "#fee2e2"
+                      : isHandoverTransfer
+                        ? "#f0fdf4"
+                        : txMeta.badgeStyle.background;
+                    const badgeColor = isReversal
+                      ? "#991b1b"
+                      : isHandoverTransfer
+                        ? "#166534"
+                        : txMeta.badgeStyle.color;
+                    const origDate = str(item.original_business_date);
+                    const showOrigDate = Boolean(isReversal && origDate && origDate !== str(d.date));
+                    return (
+                      <tr key={str(item.id)} style={{ borderBottom: "1px solid #fef3c7", background: "#fffbeb" }}>
+                        <td style={{ padding: "9px 10px", whiteSpace: "nowrap" }}>
+                          <DocLink
+                            id={str(item.id)}
+                            number={str(item.number)}
+                            actorInitial={str(item.actor_initial)}
+                            onSelect={onSelect}
+                            style={{ fontSize: 13, fontWeight: 700 }}
+                          />
+                        </td>
+                        <td style={{ padding: "9px 10px", whiteSpace: "nowrap" }}>
+                          <div style={{ display: "flex", flexDirection: "column" }}>
+                            <span style={{ fontWeight: 600, color: "#0f172a", fontSize: 12 }}>
+                              {str(item.created_by_name) || "Staff"}
+                            </span>
+                            {item.created_at ? (
+                              <span style={{ fontSize: 11, color: "#64748b" }}>
+                                {timeOnlyLabel(item.created_at)}
                               </span>
-                              {item.created_at ? (
-                                <span style={{ fontSize: 11, color: "#64748b" }}>
-                                  {timeOnlyLabel(item.created_at)}
-                                </span>
-                              ) : null}
-                            </div>
-                          </td>
-                          <td style={{ padding: "9px 10px" }}>
-                            <div style={{ display: "flex", flexDirection: "column", gap: 3, alignItems: "flex-start" }}>
-                              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                            ) : null}
+                          </div>
+                        </td>
+                        <td style={{ padding: "9px 10px" }}>
+                          <div style={{ display: "flex", flexDirection: "column", gap: 3, alignItems: "flex-start" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                              <span
+                                className="badge"
+                                style={{
+                                  background: badgeBg,
+                                  color: badgeColor,
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  padding: "2px 7px",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 4,
+                                  flexWrap: "wrap",
+                                }}
+                              >
+                                {isReversal ? (
+                                  <>
+                                    <span>Reversal{origDisplayLabel ? ` (${origDisplayLabel})` : ""}</span>
+                                    {item.original_number ? (
+                                      <>
+                                        <span>of</span>
+                                        <DocLink
+                                          id={str(item.reverses)}
+                                          number={str(item.original_number)}
+                                          onSelect={onSelect}
+                                          style={{ fontSize: 11, fontWeight: 700, color: "#991b1b" }}
+                                        />
+                                      </>
+                                    ) : null}
+                                  </>
+                                ) : isReturn && item.return_bill_id && item.return_bill_number ? (
+                                  <>
+                                    <span>{typeDisplayLabel}</span>
+                                    <span>of</span>
+                                    <DocLink
+                                      id={str(item.return_bill_id)}
+                                      number={str(item.return_bill_number)}
+                                      onSelect={onSelect}
+                                      style={{ fontSize: 11, fontWeight: 700, color: badgeColor }}
+                                    />
+                                  </>
+                                ) : (
+                                  typeDisplayLabel
+                                )}
+                              </span>
+                              {isReversed ? (
                                 <span
                                   className="badge"
                                   style={{
-                                    background: badgeBg,
-                                    color: badgeColor,
-                                    fontSize: 11,
+                                    background: "#fee2e2",
+                                    color: "#991b1b",
+                                    fontSize: 10,
                                     fontWeight: 700,
-                                    padding: "2px 7px",
-                                    display: "inline-flex",
-                                    alignItems: "center",
-                                    gap: 4,
-                                    flexWrap: "wrap",
+                                    padding: "2px 6px",
                                   }}
                                 >
-                                  {isReversal ? (
-                                    <>
-                                      <span>Reversal{origDisplayLabel ? ` (${origDisplayLabel})` : ""}</span>
-                                      {item.original_number ? (
-                                        <>
-                                          <span>of</span>
-                                          <DocLink
-                                            id={str(item.reverses)}
-                                            number={str(item.original_number)}
-                                            onSelect={onSelect}
-                                            style={{ fontSize: 11, fontWeight: 700, color: "#991b1b" }}
-                                          />
-                                        </>
-                                      ) : null}
-                                    </>
-                                  ) : isReturn && item.return_bill_id && item.return_bill_number ? (
-                                    <>
-                                      <span>{typeDisplayLabel}</span>
-                                      <span>of</span>
-                                      <DocLink
-                                        id={str(item.return_bill_id)}
-                                        number={str(item.return_bill_number)}
-                                        onSelect={onSelect}
-                                        style={{ fontSize: 11, fontWeight: 700, color: badgeColor }}
-                                      />
-                                    </>
-                                  ) : (
-                                    typeDisplayLabel
-                                  )}
-                                </span>
-                                {isReversed ? (
-                                  <span
-                                    className="badge"
-                                    style={{
-                                      background: "#fee2e2",
-                                      color: "#991b1b",
-                                      fontSize: 10,
-                                      fontWeight: 700,
-                                      padding: "2px 6px",
-                                    }}
-                                  >
-                                    Reversed
-                                  </span>
-                                ) : null}
-                              </div>
-                              {showOrigDate ? (
-                                <span style={{ fontSize: 11, color: "#64748b" }}>
-                                  Original date: {dateLabel(origDate)}
+                                  Reversed
                                 </span>
                               ) : null}
                             </div>
-                          </td>
-                          <td style={{ padding: "9px 10px" }}>
-                            <div style={{ display: "flex", flexDirection: "column" }}>
-                              <span style={{ fontWeight: 600, color: "#0f172a" }}>
-                                {str(item.category) || "—"}
+                            {showOrigDate ? (
+                              <span style={{ fontSize: 11, color: "#64748b" }}>
+                                Original date: {dateLabel(origDate)}
                               </span>
-                              {item.subtext ? (
-                                <span style={{ fontSize: 11, color: "#64748b", marginTop: 1 }}>
-                                  {str(item.subtext)}
-                                </span>
-                              ) : null}
-                            </div>
-                          </td>
-                          <td
-                            className="money-cell"
-                            style={{
-                              padding: "9px 10px",
-                              textAlign: "right",
-                              fontWeight: 700,
-                              whiteSpace: "nowrap",
-                              color: isReversal ? "#dc2626" : "#0f172a",
-                            }}
-                          >
-                            {isReversal ? `-${rupees(str(item.amount))}` : rupees(str(item.amount))}
-                          </td>
-                          <td style={{ padding: "9px 10px", color: "#334155", maxWidth: 260 }}>
-                            {str(item.note) || "—"}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                            ) : null}
+                          </div>
+                        </td>
+                        <td style={{ padding: "9px 10px" }}>
+                          <div style={{ display: "flex", flexDirection: "column" }}>
+                            <span style={{ fontWeight: 600, color: "#0f172a" }}>
+                              {str(item.category) || "—"}
+                            </span>
+                            {item.subtext ? (
+                              <span style={{ fontSize: 11, color: "#64748b", marginTop: 1 }}>
+                                {str(item.subtext)}
+                              </span>
+                            ) : null}
+                          </div>
+                        </td>
+                        <td
+                          className="money-cell"
+                          style={{
+                            padding: "9px 10px",
+                            textAlign: "right",
+                            fontWeight: 700,
+                            whiteSpace: "nowrap",
+                            color: isReversal ? "#dc2626" : "#0f172a",
+                          }}
+                        >
+                          {isReversal ? `-${rupees(str(item.amount))}` : rupees(str(item.amount))}
+                        </td>
+                        <td style={{ padding: "9px 10px", color: "#334155", maxWidth: 260 }}>
+                          {str(item.note) || "—"}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
               </div>
-            </section>
-          )}
+            </div>
+
+            <div className="direct-cig-cards-mobile">
+              {ownerAlerts.map((item) => {
+                const isReversal = Boolean(item.reverses);
+                const txMeta = resolveTransactionType({
+                  kind: str(item.kind),
+                  method: str(item.method),
+                  isHandoverConfirmation: Boolean(item.is_handover),
+                });
+                const isHandoverTransfer = str(item.kind) === "transfer" && Boolean(item.is_handover);
+                const typeDisplayLabel = isHandoverTransfer
+                  ? str(item.method).toLowerCase() === "online"
+                    ? "Online Handover Transfer"
+                    : "Cash Handover Transfer"
+                  : txMeta.label;
+                const badgeBg = isReversal
+                  ? "#fee2e2"
+                  : isHandoverTransfer
+                    ? "#f0fdf4"
+                    : txMeta.badgeStyle.background;
+                const badgeColor = isReversal
+                  ? "#991b1b"
+                  : isHandoverTransfer
+                    ? "#166534"
+                    : txMeta.badgeStyle.color;
+                return (
+                  <div key={str(item.id)} className="customer-mobile-card" style={{ padding: "10px 12px", background: "#fffbeb", borderColor: "#fde68a" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                          <DocLink
+                            id={str(item.id)}
+                            number={str(item.number)}
+                            actorInitial={str(item.actor_initial)}
+                            actorEmail={str(item.actor_email)}
+                            onSelect={onSelect}
+                          />
+                          <span className="badge" style={{ background: badgeBg, color: badgeColor, fontSize: 10 }}>
+                            {typeDisplayLabel}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: "#0f172a", marginTop: 4 }}>
+                          {str(item.party_name || item.account_name || "—")}
+                        </div>
+                      </div>
+                      <div style={{ textAlign: "right", flexShrink: 0 }}>
+                        <div style={{ fontSize: 14, fontWeight: 800, color: "#0f172a" }}>
+                          {rupees(item.amount)}
+                        </div>
+                        <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
+                          {item.created_at ? timeOnlyLabel(item.created_at) : ""}
+                        </div>
+                      </div>
+                    </div>
+                    {str(item.note) ? (
+                      <div style={{ fontSize: 11, color: "#475569", marginTop: 6, paddingTop: 6, borderTop: "1px solid #fef3c7" }}>
+                        {str(item.note)}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
       </div>
     </div>
   );

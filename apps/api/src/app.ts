@@ -1729,7 +1729,10 @@ app.get("/api/v1/export", async (c) => {
 });
 app.get("/api/v1/export/itc", async (c) => {
   const a = c.get("actor");
-  const targetDate = c.req.query("date") ?? businessDate();
+  const fallbackDate = c.req.query("date") ?? businessDate();
+  const fromDate = c.req.query("fromDate") ?? fallbackDate;
+  const toDate = c.req.query("toDate") ?? fallbackDate;
+  const dateLabel = fromDate === toDate ? fromDate : `${fromDate}_to_${toDate}`;
   const selectedBillsParam = c.req.query("bills"); // comma-separated document IDs
 
   const selectedIds = selectedBillsParam
@@ -1773,7 +1776,8 @@ app.get("/api/v1/export/itc", async (c) => {
       join salesmen s on s.id = d.salesman_id
       where d.org = ${a.org}
         and d.kind = 'bill'
-        and d.business_date = ${targetDate}
+        and d.business_date >= ${fromDate}
+        and d.business_date <= ${toDate}
         and (${selectedIds === null} or d.id in ${selectedIds && selectedIds.length > 0 ? sql`(${sql.join(selectedIds.map((id) => sql`${id}`), sql`, `)})` : sql`(null)`})
         and not exists(select 1 from documents r where r.org = d.org and r.reverses = d.id)
       order by d.created_at asc
@@ -1825,7 +1829,8 @@ app.get("/api/v1/export/itc", async (c) => {
       ) c on true
       where l.org = ${a.org}
         and d.kind = 'bill'
-        and d.business_date = ${targetDate}
+        and d.business_date >= ${fromDate}
+        and d.business_date <= ${toDate}
         and (${selectedIds === null} or d.id in ${selectedIds && selectedIds.length > 0 ? sql`(${sql.join(selectedIds.map((id) => sql`${id}`), sql`, `)})` : sql`(null)`})
         and not exists(select 1 from documents r where r.org = d.org and r.reverses = d.id)
       group by l.id, d.id, p.id, c.unit
@@ -2281,7 +2286,8 @@ app.get("/api/v1/export/itc", async (c) => {
 
   await db.transaction((t) =>
     auditEvent(t, a, "export", "itc_excel", {
-      date: targetDate,
+      fromDate,
+      toDate,
       billsCount: bills.length,
       linesCount: itcRows.length,
     }),
@@ -2309,8 +2315,8 @@ app.get("/api/v1/export/itc", async (c) => {
   const getPart = (type: string) => kolkataNow.find((p) => p.type === type)?.value ?? "";
   const timeStr = `${getPart("year")}-${getPart("month")}-${getPart("day")}_${getPart("hour")}-${getPart("minute")}-${getPart("second")}`;
 
-  const xlsxFilename = `ITC_Upload_${targetDate}_${timeStr}.xlsx`;
-  const zipFilename = `ITC_Upload_${targetDate}_${timeStr}.zip`;
+  const xlsxFilename = `ITC_Upload_${dateLabel}_${timeStr}.xlsx`;
+  const zipFilename = `ITC_Upload_${dateLabel}_${timeStr}.zip`;
 
   // In-memory pure JS zip compression (zero OS / /usr/bin/zip dependency)
   const { zipSync } = await import("fflate");
@@ -2324,7 +2330,9 @@ app.get("/api/v1/export/itc", async (c) => {
 });
 app.get("/api/v1/itc/bills", async (c) => {
   const a = c.get("actor");
-  const targetDate = c.req.query("date") ?? businessDate();
+  const fallbackDate = c.req.query("date") ?? businessDate();
+  const fromDate = c.req.query("fromDate") ?? fallbackDate;
+  const toDate = c.req.query("toDate") ?? fallbackDate;
 
   const bills = await rows(
     db,
@@ -2373,7 +2381,8 @@ app.get("/api/v1/itc/bills", async (c) => {
       left join bill_lines l on l.document_id = d.id
       where d.org = ${a.org}
         and d.kind = 'bill'
-        and d.business_date = ${targetDate}
+        and d.business_date >= ${fromDate}
+        and d.business_date <= ${toDate}
         and not exists(select 1 from documents r where r.org = d.org and r.reverses = d.id)
       group by d.id, s.id, cust.is_gst
       order by d.created_at asc
@@ -2447,7 +2456,7 @@ app.patch("/api/v1/itc/customers/:id", async (c) => {
   const custId = id.parse(c.req.param("id"));
   const p = z
     .object({
-      customerId: z.string().min(1).max(100).optional(),
+      customerId: z.string().trim().min(1).max(100).optional(),
       customerName: z.string().min(1).max(200).optional(),
       salesmanId: id.optional(),
       beatCode: z.string().optional(),
@@ -2458,7 +2467,16 @@ app.patch("/api/v1/itc/customers/:id", async (c) => {
     .parse(await c.req.json());
 
   const sets: ReturnType<typeof sql>[] = [];
-  if (p.customerId !== undefined) sets.push(sql`customer_id = ${p.customerId}`);
+  if (p.customerId !== undefined) {
+    const [dup] = await rows<{ id: string }>(
+      db,
+      sql`select id from itc_customers where org=${a.org} and customer_id=${p.customerId} and id<>${custId} limit 1`,
+    );
+    if (dup) {
+      return c.json({ error: `Customer ID "${p.customerId}" already exists.` }, 409);
+    }
+    sets.push(sql`customer_id = ${p.customerId}`);
+  }
   if (p.customerName !== undefined) sets.push(sql`customer_name = ${p.customerName}`);
   if (p.salesmanId !== undefined) {
     sets.push(sql`salesman_id = ${p.salesmanId}`);

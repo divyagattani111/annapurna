@@ -10,6 +10,177 @@ import { Button } from "./ui";
 
 
 
+export function SalesmanSearchableSelect({
+  salesmen,
+  selectedId,
+  onSelect,
+  placeholder = "Search and select salesman…",
+}: {
+  salesmen: Row[];
+  selectedId: string;
+  onSelect: (salesmanId: string) => void;
+  placeholder?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const containerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const selectedSalesman = salesmen.find((s) => str(s.id) === selectedId);
+
+  useEffect(() => {
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    if (open) {
+      document.addEventListener("mousedown", handleOutsideClick);
+      setTimeout(() => inputRef.current?.focus(), 50);
+    }
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, [open]);
+
+  const filtered = salesmen.filter((s) => {
+    if (!search.trim()) return true;
+    const q = search.toLowerCase();
+    return str(s.name).toLowerCase().includes(q) || str(s.code).toLowerCase().includes(q);
+  });
+
+  return (
+    <div ref={containerRef} style={{ position: "relative", width: "100%", minWidth: 0 }}>
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        style={{
+          width: "100%",
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          padding: "10px 14px",
+          background: "#ffffff",
+          border: open ? "1.5px solid #ea580c" : "1px solid #cbd5e1",
+          borderRadius: 10,
+          fontSize: 13,
+          fontWeight: 500,
+          color: selectedSalesman ? "#0f172a" : "#94a3b8",
+          cursor: "pointer",
+          textAlign: "left",
+          boxShadow: open ? "0 0 0 3px rgba(234, 88, 12, 0.12)" : "0 1px 2px rgba(0,0,0,0.03)",
+          transition: "all 0.15s ease",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 10, overflow: "hidden", flex: 1, minWidth: 0 }}>
+          <Store size={16} color={selectedSalesman ? "#ea580c" : "#94a3b8"} style={{ flexShrink: 0 }} />
+          {selectedSalesman ? (
+            <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              <span style={{ fontWeight: 600, color: "#0f172a" }}>{str(selectedSalesman.name)}</span>{" "}
+              <span style={{ color: "#64748b", fontSize: 12 }}>({str(selectedSalesman.code)})</span>
+            </div>
+          ) : (
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{placeholder}</span>
+          )}
+        </div>
+        <span style={{ fontSize: 11, color: "#64748b", marginLeft: 8, flexShrink: 0 }}>▼</span>
+      </button>
+
+      {open && (
+        <div
+          style={{
+            position: "absolute",
+            top: "calc(100% + 6px)",
+            left: 0,
+            right: 0,
+            zIndex: 9999,
+            background: "#ffffff",
+            border: "1px solid #e2e8f0",
+            borderRadius: 10,
+            boxShadow: "0 12px 28px -4px rgba(0,0,0,0.12), 0 4px 12px -2px rgba(0,0,0,0.08)",
+            padding: 8,
+            minWidth: 0,
+            maxWidth: "100%",
+            boxSizing: "border-box",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              padding: "6px 10px",
+              background: "#f8fafc",
+              border: "1px solid #e2e8f0",
+              borderRadius: 8,
+              marginBottom: 6,
+            }}
+          >
+            <Search size={15} color="#64748b" />
+            <input
+              ref={inputRef}
+              type="text"
+              placeholder="Search salesman by name or code…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              style={{
+                border: "none",
+                background: "transparent",
+                outline: "none",
+                fontSize: 13,
+                width: "100%",
+                color: "#0f172a",
+              }}
+            />
+          </div>
+          <div style={{ maxHeight: 240, overflowY: "auto", display: "flex", flexDirection: "column", gap: 2 }}>
+            {filtered.length === 0 ? (
+              <div style={{ padding: "12px 10px", textAlign: "center", fontSize: 12, color: "#94a3b8" }}>
+                No matching salesmen
+              </div>
+            ) : (
+              filtered.map((s) => {
+                const isSelected = str(s.id) === selectedId;
+                return (
+                  <button
+                    key={str(s.id)}
+                    type="button"
+                    onClick={() => {
+                      onSelect(str(s.id));
+                      setOpen(false);
+                      setSearch("");
+                    }}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      width: "100%",
+                      padding: "8px 10px",
+                      borderRadius: 6,
+                      border: "none",
+                      background: isSelected ? "#fff7ed" : "transparent",
+                      color: isSelected ? "#c2410c" : "#334155",
+                      fontSize: 13,
+                      fontWeight: isSelected ? 600 : 500,
+                      cursor: "pointer",
+                      textAlign: "left",
+                    }}
+                  >
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {str(s.name)}
+                    </span>
+                    <span style={{ fontSize: 11, color: "#64748b", marginLeft: 8, flexShrink: 0 }}>
+                      {str(s.code)}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function CustomerSearchableSelect({
   customers,
   selectedId,
@@ -106,7 +277,8 @@ export function CustomerSearchableSelect({
             borderRadius: 10,
             boxShadow: "0 12px 28px -4px rgba(0,0,0,0.12), 0 4px 12px -2px rgba(0,0,0,0.08)",
             padding: 8,
-            minWidth: 280,
+            minWidth: "min(280px, 100%)",
+            maxWidth: "100%",
           }}
         >
           <div
@@ -483,10 +655,10 @@ export function ProductSearchableSelect({
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
-          padding: "9px 12px",
+          padding: "10px 14px",
           minHeight: 42,
-          borderRadius: 8,
-          border: "1.5px solid #cbd5e1",
+          borderRadius: 10,
+          border: open ? "1.5px solid #ea580c" : "1px solid #cbd5e1",
           background: selectedProduct ? "#f8fafc" : "#ffffff",
           color: selectedProduct ? "#0f172a" : "#64748b",
           fontWeight: 600,
@@ -494,27 +666,32 @@ export function ProductSearchableSelect({
           cursor: "pointer",
           textAlign: "left",
           boxSizing: "border-box",
+          boxShadow: open ? "0 0 0 3px rgba(234, 88, 12, 0.12)" : "0 1px 2px rgba(0,0,0,0.03)",
+          transition: "all 0.15s ease",
         }}
       >
-        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
+        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1, minWidth: 0 }}>
           {selectedProduct ? str(selectedProduct.name) : "Select product…"}
         </span>
-        <span style={{ fontSize: 11, color: "#64748b", marginLeft: 6 }}>▼</span>
+        <span style={{ fontSize: 11, color: "#64748b", marginLeft: 6, flexShrink: 0 }}>▼</span>
       </button>
 
       {open && (
         <div
           style={{
             position: "absolute",
-            top: "calc(100% + 4px)",
+            top: "calc(100% + 6px)",
             left: 0,
-            width: "min(340px, calc(100vw - 32px))",
-            maxWidth: "calc(100vw - 32px)",
+            right: 0,
+            width: "100%",
+            minWidth: 0,
+            maxWidth: "100%",
+            boxSizing: "border-box",
             background: "#ffffff",
-            border: "1px solid #cbd5e1",
+            border: "1px solid #e2e8f0",
             borderRadius: 10,
-            boxShadow: "0 12px 24px -4px rgba(0,0,0,0.15), 0 4px 6px -2px rgba(0,0,0,0.05)",
-            zIndex: 100,
+            boxShadow: "0 12px 28px -4px rgba(0,0,0,0.12), 0 4px 12px -2px rgba(0,0,0,0.08)",
+            zIndex: 9999,
             padding: 8,
           }}
         >
@@ -927,7 +1104,7 @@ export function BarcodeScannerInput({
         </span>
       </div>
 
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flex: 1, minWidth: 240 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}>
         <input
           ref={inputRef}
           autoFocus={autoFocus}

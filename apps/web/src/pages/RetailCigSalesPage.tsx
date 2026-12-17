@@ -41,6 +41,7 @@ import {
 } from "../utils/barcodeScanner";
 import {
   ProductIdSearchableSelect, ProductSearchableSelect,
+  SalesmanSearchableSelect,
   ConfectionerySearchableSelect, BarcodeScannerInput,
   type ConfectioneryRowItem,
 } from "../components/selectors";
@@ -1194,19 +1195,21 @@ export function RetailCigSalesPage({
                           </span>
                         </div>
 
-                        <div style={{ margin: "8px 0", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                          <span style={{ fontSize: 12, color: "#64748b", fontWeight: 600 }}>
-                            {isAdvance ? "Advance Balance" : "Outstanding Due"}
-                          </span>
-                          <span
-                            style={{
-                              fontSize: 15,
-                              fontWeight: 700,
-                              color: isAdvance ? "#16a34a" : hasDue ? "#dc2626" : "#475569",
-                            }}
-                          >
-                            {rupees(s.balance)}
-                          </span>
+                        <div className="customer-card-stats" style={{ gridTemplateColumns: "1fr", padding: "10px 14px", background: hasDue ? "#fef2f2" : "#f0fdf4", border: `1px solid ${hasDue ? "#fecaca" : "#bbf7d0"}` }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                            <span style={{ fontSize: 12, color: hasDue ? "#991b1b" : "#166534", fontWeight: 600 }}>
+                              {isAdvance ? "Advance Balance" : "Outstanding Due"}
+                            </span>
+                            <span
+                              style={{
+                                fontSize: 16,
+                                fontWeight: 800,
+                                color: isAdvance ? "#16a34a" : hasDue ? "#dc2626" : "#475569",
+                              }}
+                            >
+                              {rupees(s.balance)}
+                            </span>
+                          </div>
                         </div>
 
                         <div
@@ -1228,7 +1231,7 @@ export function RetailCigSalesPage({
                               style={{
                                 background: "#f8fafc",
                                 border: "1px solid #cbd5e1",
-                                padding: "5px 10px",
+                                padding: "7px 12px",
                                 borderRadius: 6,
                                 fontSize: 11,
                                 fontWeight: 600,
@@ -1247,7 +1250,7 @@ export function RetailCigSalesPage({
                               style={{
                                 background: "#f8fafc",
                                 border: "1px solid #cbd5e1",
-                                padding: "5px 10px",
+                                padding: "7px 12px",
                                 borderRadius: 6,
                                 fontSize: 11,
                                 fontWeight: 600,
@@ -1290,6 +1293,7 @@ export function RetailCigSalesPage({
       {/* VIEW 2: NEW BILL */}
       {activeView === "new_bill" && (
         <section
+          className="new-bill-section"
           style={{
             background: "#ffffff",
             border: "1px solid #e2e8f0",
@@ -1411,6 +1415,7 @@ export function RetailCigSalesPage({
             style={{ display: "flex", flexDirection: "column", gap: 18 }}
           >
             <div
+              className="form-grid-mobile"
               style={{
                 display: "grid",
                 gridTemplateColumns: "minmax(220px, 3fr) minmax(130px, 1.2fr) minmax(240px, 4fr)",
@@ -1427,19 +1432,12 @@ export function RetailCigSalesPage({
                 <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "#334155", marginBottom: 6 }}>
                   SALESMAN (DEBTOR) *
                 </label>
-                <select
-                  value={billSalesmanId}
-                  onChange={(e) => setBillSalesmanId(e.target.value)}
-                  required
-                  style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: "1px solid #cbd5e1", fontSize: 14 }}
-                >
-                  <option value="">Select salesman…</option>
-                  {salesmenList.map((s) => (
-                    <option key={str(s.id)} value={str(s.id)}>
-                      {str(s.name)} ({str(s.code)})
-                    </option>
-                  ))}
-                </select>
+                <SalesmanSearchableSelect
+                  salesmen={salesmenList}
+                  selectedId={billSalesmanId}
+                  onSelect={(id) => setBillSalesmanId(id)}
+                  placeholder="Search and select salesman…"
+                />
                 {(() => {
                   if (!billSalesmanId) return null;
                   const sDash = (dashboard ? arr(dashboard.people) : []).find((p) => str(p.id) === billSalesmanId)
@@ -2141,7 +2139,7 @@ export function RetailCigSalesPage({
                     Optional flat rupee discount deducted from total bill
                   </p>
                 </div>
-                <div style={{ width: 180 }}>
+                <div className="bill-discount-input-wrap" style={{ width: 180 }}>
                   <AmountInput
                     placeholder="0.00"
                     value={billDiscount}
@@ -2473,6 +2471,7 @@ export function RetailCigSalesPage({
       {/* VIEW 3: RECEIVE MONEY */}
       {activeView === "receive_money" && (
         <section
+          className="new-bill-section"
           style={{
             background: "#ffffff",
             border: "1px solid #e2e8f0",
@@ -2526,6 +2525,7 @@ export function RetailCigSalesPage({
 
           <form onSubmit={handleReceiveMoney} style={{ display: "flex", flexDirection: "column", gap: 18 }}>
             <div
+              className="form-grid-mobile"
               style={{
                 display: "grid",
                 gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
@@ -2540,19 +2540,12 @@ export function RetailCigSalesPage({
                 <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "#334155", marginBottom: 6 }}>
                   SELECT SALESMAN *
                 </label>
-                <select
-                  value={receiveSalesmanId}
-                  onChange={(e) => setReceiveSalesmanId(e.target.value)}
-                  required
-                  style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: "1px solid #cbd5e1", fontSize: 14 }}
-                >
-                  <option value="">Select salesman…</option>
-                  {salesmenList.map((s) => (
-                    <option key={str(s.id)} value={str(s.id)}>
-                      {str(s.name)} ({str(s.code)})
-                    </option>
-                  ))}
-                </select>
+                <SalesmanSearchableSelect
+                  salesmen={salesmenList}
+                  selectedId={receiveSalesmanId}
+                  onSelect={(id) => setReceiveSalesmanId(id)}
+                  placeholder="Search and select salesman…"
+                />
               </div>
 
               <div>
@@ -2570,6 +2563,7 @@ export function RetailCigSalesPage({
             </div>
 
             <div
+              className="form-grid-mobile"
               style={{
                 display: "grid",
                 gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
@@ -2727,8 +2721,8 @@ export function RetailCigSalesPage({
       )}
 
       {activeView === "saved_drafts" && (
-        <section className="panel" style={{ padding: "20px 22px" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
+        <section className="panel new-bill-section" style={{ padding: "20px 22px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 18 }}>
             <div>
               <h2 style={{ margin: 0, fontSize: 18, color: "#0f172a" }}>Saved Drafts · Retail Bills</h2>
               <p className="muted" style={{ margin: "4px 0 0", fontSize: 12 }}>

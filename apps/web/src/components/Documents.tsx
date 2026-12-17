@@ -328,7 +328,9 @@ export function Documents({
           {q.error.message}
         </p>
       ) : (
-        <div className="table-scroll" style={{ overflowX: "auto" }}>
+        <>
+          <div className="direct-cig-table-desktop">
+            <div className="table-scroll" style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead>
               {/* Row 1: Column Headings */}
@@ -610,7 +612,111 @@ export function Documents({
               )}
             </tbody>
           </table>
-        </div>
+            </div>
+          </div>
+
+          <div className="direct-cig-cards-mobile">
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 105px", gap: 6, marginBottom: 10 }}>
+              <input
+                type="search"
+                placeholder="Search #…"
+                value={colRecord}
+                onChange={(e) => {
+                  setColRecord(e.target.value);
+                  setOffset(0);
+                }}
+                style={{
+                  width: "100%",
+                  boxSizing: "border-box",
+                  padding: "8px 8px",
+                  fontSize: 12,
+                  borderRadius: 8,
+                  border: "1px solid #cbd5e1",
+                  background: "#ffffff",
+                }}
+              />
+              <input
+                type="search"
+                placeholder="Search name…"
+                value={colPerson}
+                onChange={(e) => {
+                  setColPerson(e.target.value);
+                  setOffset(0);
+                }}
+                style={{
+                  width: "100%",
+                  boxSizing: "border-box",
+                  padding: "8px 8px",
+                  fontSize: 12,
+                  borderRadius: 8,
+                  border: "1px solid #cbd5e1",
+                  background: "#ffffff",
+                }}
+              />
+              <select
+                value={colType}
+                onChange={(e) => {
+                  setColType(e.target.value);
+                  setOffset(0);
+                }}
+                style={{
+                  width: "100%",
+                  boxSizing: "border-box",
+                  padding: "8px 8px",
+                  fontSize: 12,
+                  borderRadius: 8,
+                  border: "1px solid #cbd5e1",
+                  background: "#ffffff",
+                }}
+              >
+                <option value="">All Types</option>
+                {availableTypes.map(({ key, label }) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {paginatedRows.length === 0 ? (
+              <div style={{ padding: 20, textAlign: "center", color: "#64748b", fontSize: 13 }}>
+                No matching records found.
+              </div>
+            ) : (
+              paginatedRows.map((r, i) => (
+                <div
+                  key={str(r.id) || i}
+                  className="customer-mobile-card"
+                  onClick={() => onSelect(str(r.id))}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                        <span style={{ fontWeight: 700, color: "#2563eb", fontSize: 13 }}>
+                          {str(r.number)}
+                        </span>
+                        <span className="badge" style={{ fontSize: 10 }}>
+                          {str(r.type_label || r.kind)}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 14, fontWeight: 600, color: "#0f172a", marginTop: 4, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {r.is_transfer_or_deposit && r.dest_name ? str(r.dest_name) : str(r.person_name)}
+                      </div>
+                    </div>
+                    <div style={{ textAlign: "right", flexShrink: 0 }}>
+                      <div style={{ fontSize: 15, fontWeight: 800, color: "#0f172a" }}>
+                        {rupees(r.amount)}
+                      </div>
+                      <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
+                        {str(r.formatted_date)}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </>
       )}
 
       {paginatedRows.length > 0 && (

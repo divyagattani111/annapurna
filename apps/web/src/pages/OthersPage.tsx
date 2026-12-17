@@ -144,8 +144,10 @@ export function OthersPage({
         <div
           style={{
             display: "flex",
-            flexWrap: "wrap",
-            gap: 12,
+            flexWrap: "nowrap",
+            overflowX: "auto",
+            WebkitOverflowScrolling: "touch",
+            gap: 8,
             borderBottom: "1px solid #e7e5e4",
             paddingBottom: 4,
           }}
@@ -173,6 +175,8 @@ export function OthersPage({
                   display: "flex",
                   alignItems: "center",
                   gap: 8,
+                  flexShrink: 0,
+                  whiteSpace: "nowrap",
                   transition: "all 0.15s ease",
                 }}
               >
@@ -937,7 +941,7 @@ function FoodsCollectionTab({
               </div>
             )}
 
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+            <div className="form-grid-mobile" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
               <Field label="Foods Salesman *">
                 <select
                   value={selectedSalesman}
@@ -991,6 +995,7 @@ function FoodsCollectionTab({
               }}
             >
               <div
+                className="form-grid-mobile"
                 style={{
                   display: "grid",
                   gridTemplateColumns: "1fr 1fr",
@@ -1123,6 +1128,7 @@ function FoodsCollectionTab({
 
               {showOptionalDetails && (
                 <div
+                  className="form-grid-mobile"
                   style={{
                     display: "grid",
                     gridTemplateColumns: "1fr 1fr",
@@ -2013,7 +2019,7 @@ function ExpensesAndSalaryTab({
               >
                 Staff &amp; Employee
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 6 }}>
                 {[
                   { id: "staff_advance", label: "Staff Advance" },
                   { id: "staff_salary", label: "Staff Salary" },
@@ -2039,6 +2045,7 @@ function ExpensesAndSalaryTab({
                         justifyContent: "space-between",
                         gap: 6,
                         width: "100%",
+                        minWidth: 0,
                         minHeight: 34,
                         padding: "6px 10px",
                         borderRadius: 8,

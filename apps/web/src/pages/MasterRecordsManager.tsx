@@ -35,6 +35,7 @@ export function MasterRecordsManager({
   setAction: (n: CommandName) => void;
 }) {
   const [activeTab, setActiveTab] = useState<"products" | "confectionery" | "salesmen" | "employees" | "foods_salesmen">("products");
+  const [searchQuery, setSearchQuery] = useState("");
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingItem, setEditingItem] = useState<{ type: string; id: string } | null>(null);
   const [status, setStatus] = useState("");
@@ -232,7 +233,16 @@ export function MasterRecordsManager({
 
       {/* Sub Tabs: Products, Confectionery, Salesmen, Staff, Foods Salesmen */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #e7e5e4", marginBottom: 18, flexWrap: "wrap", gap: 8 }}>
-        <div style={{ display: "flex", gap: 20 }}>
+        <div
+          style={{
+            display: "flex",
+            gap: 20,
+            overflowX: "auto",
+            WebkitOverflowScrolling: "touch",
+            maxWidth: "100%",
+            scrollbarWidth: "none",
+          }}
+        >
           {(
             [
               ["products", "Cigarette Products", cigaretteProducts.length],
@@ -249,6 +259,7 @@ export function MasterRecordsManager({
                 type="button"
                 onClick={() => {
                   setActiveTab(k);
+                  setSearchQuery("");
                   setShowAddForm(false);
                   setEditingItem(null);
                   setStatus("");
@@ -266,6 +277,8 @@ export function MasterRecordsManager({
                   borderBottom: active ? "2.5px solid #c2410c" : "2.5px solid transparent",
                   padding: "10px 4px",
                   fontWeight: active ? 700 : 500,
+                  flexShrink: 0,
+                  whiteSpace: "nowrap",
                   fontSize: "0.92rem",
                   color: active ? "#9a3412" : "#78716c",
                   cursor: "pointer",
@@ -476,6 +489,41 @@ export function MasterRecordsManager({
       )}
 
       {/* Tab 1: Products */}
+      <div style={{ marginBottom: 12, display: "flex", alignItems: "center", gap: 8 }}>
+        <input
+          type="search"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder={`Search ${activeTab === "products" ? "cigarette products (name, code, brand, category)" : activeTab === "confectionery" ? "confectionery (name, code, brand, category)" : activeTab === "salesmen" ? "salesmen (name, ITC ID, beat, phone)" : activeTab === "foods_salesmen" ? "foods salesmen (name, territory, phone)" : "staff (name, role, phone)"}...`}
+          style={{
+            flex: 1,
+            maxWidth: 420,
+            padding: "6px 10px",
+            borderRadius: 6,
+            border: "1px solid #cbd5e1",
+            fontSize: "0.85rem",
+            background: "#fff",
+          }}
+        />
+        {searchQuery && (
+          <button
+            type="button"
+            onClick={() => setSearchQuery("")}
+            style={{
+              padding: "5px 10px",
+              borderRadius: 6,
+              border: "1px solid #cbd5e1",
+              background: "#f8fafc",
+              fontSize: "0.8rem",
+              cursor: "pointer",
+              color: "#475569",
+            }}
+          >
+            Clear
+          </button>
+        )}
+      </div>
+
       {activeTab === "products" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           {(() => {
@@ -548,7 +596,13 @@ export function MasterRecordsManager({
                   </div>
                 </div>
 
-                {displayProducts.map((p) => {
+                {displayProducts
+                  .filter((p) => {
+                    const q = searchQuery.trim().toLowerCase();
+                    if (!q) return true;
+                    return [p.name, p.code, p.brand, p.category, p.barcode].some((f) => str(f).toLowerCase().includes(q));
+                  })
+                  .map((p) => {
                   const isEditing = editingItem?.type === "products" && editingItem?.id === str(p.id);
                   return (
                     <div
@@ -684,7 +738,13 @@ export function MasterRecordsManager({
               No confectionery items in master yet. Click <b>+ Add new confectionery item</b> above to create one.
             </div>
           ) : (
-            confectioneryProducts.map((p) => {
+            confectioneryProducts
+              .filter((p) => {
+                const q = searchQuery.trim().toLowerCase();
+                if (!q) return true;
+                return [p.name, p.code, p.brand, p.category, p.barcode].some((f) => str(f).toLowerCase().includes(q));
+              })
+              .map((p) => {
               const isEditing = editingItem?.type === "products" && editingItem?.id === str(p.id);
               return (
                 <div
@@ -764,7 +824,13 @@ export function MasterRecordsManager({
       {/* Tab 2: Salesmen */}
       {activeTab === "salesmen" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          {salesmen.map((s) => {
+          {salesmen
+            .filter((s) => {
+              const q = searchQuery.trim().toLowerCase();
+              if (!q) return true;
+              return [s.name, s.itc_id, s.beat_code, s.beat_name, s.phone].some((f) => str(f).toLowerCase().includes(q));
+            })
+            .map((s) => {
             const isEditing = editingItem?.type === "salesmen" && editingItem?.id === str(s.id);
             const phone = str(s.phone || (s.details as Row | undefined)?.phone);
             const rawRoute = str((s.details as Row | undefined)?.route || s.route);
@@ -850,7 +916,13 @@ export function MasterRecordsManager({
       {/* Tab 4: Employees */}
       {activeTab === "employees" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          {employees.map((emp) => {
+          {employees
+            .filter((emp) => {
+              const q = searchQuery.trim().toLowerCase();
+              if (!q) return true;
+              return [emp.name, emp.role, emp.phone].some((f) => str(f).toLowerCase().includes(q));
+            })
+            .map((emp) => {
             const isEditing = editingItem?.type === "employees" && editingItem.id === emp.id;
             return (
               <div
@@ -941,7 +1013,13 @@ export function MasterRecordsManager({
       {/* Tab 5: Foods Salesmen */}
       {activeTab === "foods_salesmen" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          {foodsSalesmen.map((fs) => {
+          {foodsSalesmen
+            .filter((fs) => {
+              const q = searchQuery.trim().toLowerCase();
+              if (!q) return true;
+              return [fs.name, fs.territory, fs.phone].some((f) => str(f).toLowerCase().includes(q));
+            })
+            .map((fs) => {
             const isEditing = editingItem?.type === "foods_salesmen" && editingItem.id === fs.id;
             return (
               <div
@@ -1531,6 +1609,7 @@ export function SalesmanPolicyEditor({
     beatName: string;
     isGst: boolean;
   }[]>([]);
+  const [modifiedCustIdMap, setModifiedCustIdMap] = useState<Map<string, string>>(new Map());
   const [modifiedNameMap, setModifiedNameMap] = useState<Map<string, string>>(new Map());
   const [modifiedGstMap, setModifiedGstMap] = useState<Map<string, boolean>>(new Map());
   const [modifiedBeatCodeMap, setModifiedBeatCodeMap] = useState<Map<string, string>>(new Map());
@@ -1569,6 +1648,9 @@ export function SalesmanPolicyEditor({
       .filter((c) => !deletedCustIds.has(str(c.id)))
       .map((c) => ({
         ...c,
+        customer_id: modifiedCustIdMap.has(str(c.id))
+          ? modifiedCustIdMap.get(str(c.id))
+          : str(c.customer_id || ""),
         customer_name: modifiedNameMap.has(str(c.id))
           ? modifiedNameMap.get(str(c.id))
           : str(c.customer_name || ""),
@@ -1592,31 +1674,6 @@ export function SalesmanPolicyEditor({
       isNew: true,
     })),
   ];
-
-  const handleAddCustomer = () => {
-    if (!newCustId.trim() || !newCustName.trim()) {
-      setError("Please enter both Customer ID and Customer Name.");
-      return;
-    }
-    setError("");
-    const newIdx = addedCustomers.length;
-    setAddedCustomers((prev) => [
-      ...prev,
-      {
-        customerId: newCustId.trim(),
-        customerName: newCustName.trim(),
-        beatCode: newCustBeatCode.trim() || beatCode.trim(),
-        beatName: newCustBeatName.trim() || beatName.trim(),
-        isGst: newCustGst,
-      },
-    ]);
-    setSelectedCustId("temp-" + newIdx);
-    setNewCustId("");
-    setNewCustName("");
-    setNewCustBeatCode("");
-    setNewCustBeatName("");
-    setNewCustGst(false);
-  };
 
   return (
     <form
@@ -1676,6 +1733,43 @@ export function SalesmanPolicyEditor({
           }
           if (deletedCustIds.size > 0) changes.push(`Removed ${deletedCustIds.size} customer(s)`);
 
+          // Handle new customer if "Add New Customer" is checked
+          let pendingAddError = "";
+          if (showAddCustomer) {
+            const trimId = newCustId.trim();
+            const trimName = newCustName.trim();
+            if (!trimId || !trimName) {
+              pendingAddError = "New customer not added: both Customer ID and Customer Name are required.";
+            } else if (visibleCustomers.some((vc) => str(vc.customer_id).trim() === trimId)) {
+              pendingAddError = `New customer not added: Customer ID "${trimId}" already exists.`;
+            } else {
+              try {
+                await api(
+                  "itc/customers",
+                  rowSchema,
+                  {
+                    customerId: trimId,
+                    customerName: trimName,
+                    salesmanId: salesman.id,
+                    beatCode: newCustBeatCode.trim() || beatCode || "",
+                    beatName: newCustBeatName.trim() || beatName || "",
+                    isGst: newCustGst,
+                  },
+                  "POST",
+                );
+                changes.push("Added 1 new customer");
+                setNewCustId("");
+                setNewCustName("");
+                setNewCustBeatCode("");
+                setNewCustBeatName("");
+                setNewCustGst(false);
+                setShowAddCustomer(false);
+              } catch (addErr) {
+                pendingAddError = addErr instanceof Error ? addErr.message : "Failed to add new customer.";
+              }
+            }
+          }
+
           // Handle added customers
           for (const addC of addedCustomers) {
             await api(
@@ -1694,8 +1788,26 @@ export function SalesmanPolicyEditor({
           }
           if (addedCustomers.length > 0) changes.push(`Added ${addedCustomers.length} new customer(s)`);
 
-          // Handle modified customers (customerName, GST tag, beatCode, beatName)
+          // Validate modified customer IDs (non-empty and unique)
+          const seenCustIds = new Set<string>();
+          for (const vc of visibleCustomers) {
+            const cid = str(vc.customer_id).trim();
+            if (!cid) {
+              setError("Customer ID cannot be empty.");
+              setBusy(false);
+              return;
+            }
+            if (seenCustIds.has(cid)) {
+              setError(`Duplicate Customer ID "${cid}". Each customer must have a unique ID.`);
+              setBusy(false);
+              return;
+            }
+            seenCustIds.add(cid);
+          }
+
+          // Handle modified customers (customerId, customerName, GST tag, beatCode, beatName)
           const allModifiedIds = new Set([
+            ...modifiedCustIdMap.keys(),
             ...modifiedNameMap.keys(),
             ...modifiedGstMap.keys(),
             ...modifiedBeatCodeMap.keys(),
@@ -1705,6 +1817,7 @@ export function SalesmanPolicyEditor({
           for (const modId of allModifiedIds) {
             if (!deletedCustIds.has(modId)) {
               const payload: Record<string, unknown> = {};
+              if (modifiedCustIdMap.has(modId)) payload.customerId = (modifiedCustIdMap.get(modId) ?? "").trim();
               if (modifiedNameMap.has(modId)) payload.customerName = modifiedNameMap.get(modId);
               if (modifiedGstMap.has(modId)) payload.isGst = modifiedGstMap.get(modId);
               if (modifiedBeatCodeMap.has(modId)) payload.beatCode = modifiedBeatCodeMap.get(modId);
@@ -1720,10 +1833,12 @@ export function SalesmanPolicyEditor({
           await qc.invalidateQueries();
           setDeletedCustIds(new Set());
           setAddedCustomers([]);
+          setModifiedCustIdMap(new Map());
           setModifiedNameMap(new Map());
           setModifiedGstMap(new Map());
           setModifiedBeatCodeMap(new Map());
           setModifiedBeatNameMap(new Map());
+          if (pendingAddError) setError(pendingAddError);
           customersQuery.refetch();
 
           if (changes.length === 0) changes.push("Details saved (no data values modified)");
@@ -1875,6 +1990,26 @@ export function SalesmanPolicyEditor({
 
                     {cust && (
                       <>
+                        <div style={{ flex: "1 1 130px", minWidth: 110 }}>
+                          <label style={{ display: "block", fontSize: "0.72rem", color: "#64748b", fontWeight: 700, marginBottom: 3, textTransform: "uppercase" }}>
+                            Customer ID
+                          </label>
+                          <input
+                            value={str(cust.customer_id || "")}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (effectiveCustId.startsWith("temp-")) {
+                                const idx = parseInt(effectiveCustId.replace("temp-", ""), 10);
+                                setAddedCustomers((prev) => prev.map((a, i) => (i === idx ? { ...a, customerId: val } : a)));
+                              } else {
+                                setModifiedCustIdMap((prev) => new Map(prev).set(effectiveCustId, val));
+                              }
+                            }}
+                            placeholder="Customer ID"
+                            style={{ width: "100%", padding: "5px 8px", borderRadius: 4, border: "1px solid #cbd5e1", fontSize: "0.84rem", height: 32 }}
+                          />
+                        </div>
+
                         <div style={{ flex: "1.5 1 180px", minWidth: 150 }}>
                           <label style={{ display: "block", fontSize: "0.72rem", color: "#64748b", fontWeight: 700, marginBottom: 3, textTransform: "uppercase" }}>
                             Customer Name
@@ -2081,14 +2216,6 @@ export function SalesmanPolicyEditor({
                 GST Customer
               </label>
             </div>
-            <Button
-              className="secondary"
-              type="button"
-              onClick={handleAddCustomer}
-              style={{ fontSize: "0.82rem", padding: "5px 12px", background: "#fff", height: 32 }}
-            >
-              <Plus size={14} /> Add Customer
-            </Button>
           </div>
         )}
       </div>

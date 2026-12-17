@@ -1582,6 +1582,33 @@ input[inputmode="decimal"] {
   font-variant-numeric: tabular-nums;
 }
 
+@media (max-width: 1024px) {
+  .nav-sublist {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 0 2px;
+    margin-left: 0;
+    border-left: none;
+  }
+
+  .nav-subitem {
+    width: auto;
+    padding: 6px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    border: 1px solid #e2e8f0;
+    background: #f8fafc;
+  }
+
+  .nav-subitem.active {
+    border-color: #ea580c;
+    background: #fff7ed;
+    color: #c2410c;
+  }
+}
+
 @media (max-width: 900px) {
   .khata-layout {
     grid-template-columns: 1fr;
@@ -3362,6 +3389,56 @@ main.workflow-main {
     width: 100%;
   }
 
+  .new-bill-section,
+  .panel {
+    padding: 14px 12px !important;
+    border-radius: 12px !important;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+
+  .new-bill-section select,
+  .new-bill-section input,
+  .new-bill-section textarea,
+  .panel select,
+  .panel input,
+  .panel textarea {
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  .form-grid-mobile {
+    grid-template-columns: 1fr !important;
+  }
+
+  .bill-line-card-mobile {
+    padding: 10px 12px !important;
+    margin-bottom: 10px !important;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .form-grid-mobile>*,
+  .bill-line-card-mobile>div {
+    min-width: 0 !important;
+    max-width: 100% !important;
+  }
+
+  .bill-discount-input-wrap {
+    width: 100% !important;
+  }
+
+  .new-bill-actions-mobile {
+    flex-direction: column-reverse !important;
+    align-items: stretch !important;
+  }
+
+  .new-bill-actions-mobile>button {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
   /* Touch-friendly pagination */
   .pagination-mobile {
     flex-direction: column;
@@ -3386,6 +3463,33 @@ main.workflow-main {
   grid-template-columns: minmax(300px, 1fr) minmax(380px, 1.4fr);
   gap: 20px;
   align-items: start;
+}
+
+@media (max-width: 1024px) {
+  .nav-sublist {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 0 2px;
+    margin-left: 0;
+    border-left: none;
+  }
+
+  .nav-subitem {
+    width: auto;
+    padding: 6px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    border: 1px solid #e2e8f0;
+    background: #f8fafc;
+  }
+
+  .nav-subitem.active {
+    border-color: #ea580c;
+    background: #fff7ed;
+    color: #c2410c;
+  }
 }
 
 @media (max-width: 900px) {

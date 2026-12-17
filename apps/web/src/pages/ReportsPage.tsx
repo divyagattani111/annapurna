@@ -3273,6 +3273,7 @@ export function ReportExplorer({
           display: "flex",
           gap: 22,
           overflowX: "auto",
+          WebkitOverflowScrolling: "touch",
           borderBottom: "1px solid #e7e5e4",
           paddingBottom: 2,
           scrollbarWidth: "none",
@@ -3298,6 +3299,7 @@ export function ReportExplorer({
                 fontSize: "0.95rem",
                 color: active ? "#9a3412" : "#78716c",
                 cursor: "pointer",
+                flexShrink: 0,
                 whiteSpace: "nowrap",
                 transition: "all 0.15s ease",
               }}
@@ -4053,7 +4055,8 @@ export function ItcExportPage({
   onSelect?: (id: string) => void;
 }) {
   const exportSectionRef = useRef<HTMLElement>(null);
-  const [exportDate, setExportDate] = useState(initialDate);
+  const [fromDate, setFromDate] = useState(initialDate);
+  const [toDate, setToDate] = useState(initialDate);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [exporting, setExporting] = useState(false);
 
@@ -4062,8 +4065,8 @@ export function ItcExportPage({
   }, []);
 
   const billsQuery = useQuery({
-    queryKey: ["itc-bills", exportDate],
-    queryFn: () => api(`itc/bills?date=${exportDate}`, rowsSchema),
+    queryKey: ["itc-bills", fromDate, toDate],
+    queryFn: () => api(`itc/bills?fromDate=${fromDate}&toDate=${toDate}`, rowsSchema),
   });
 
   const bills = billsQuery.data ?? [];
@@ -4100,14 +4103,15 @@ export function ItcExportPage({
     setExporting(true);
     try {
       const billsParam = Array.from(selectedIds).join(",");
-      const res = await fetch(`/api/v1/export/itc?date=${exportDate}&bills=${encodeURIComponent(billsParam)}`);
+      const res = await fetch(`/api/v1/export/itc?fromDate=${fromDate}&toDate=${toDate}&bills=${encodeURIComponent(billsParam)}`);
       if (!res.ok) {
         alert("Failed to export ITC file. Please try again.");
         return;
       }
       const blob = await res.blob();
       const contentDisposition = res.headers.get("content-disposition");
-      let downloadFilename = `itc_export_${exportDate}.zip`;
+      const dateLabel = fromDate === toDate ? fromDate : `${fromDate}_to_${toDate}`;
+      let downloadFilename = `itc_export_${dateLabel}.zip`;
       if (contentDisposition) {
         const match = contentDisposition.match(/filename=["']?([^"';]+)["']?/i);
         if (match && match[1]) {
@@ -4143,11 +4147,23 @@ export function ItcExportPage({
         </Button>
       </div>
 
-      <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 20 }}>
-        <label style={{ fontSize: 13, fontWeight: 600, color: "#334155" }}>Business Date:</label>
+      <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 20 }}>
+        <label style={{ fontSize: 13, fontWeight: 600, color: "#334155" }}>From Date:</label>
         <DateInput
-          value={exportDate}
-          onChange={setExportDate}
+          value={fromDate}
+          onChange={(v) => {
+            setFromDate(v);
+            if (v > toDate) setToDate(v);
+          }}
+          style={{ padding: "6px 12px", borderRadius: 8, border: "1px solid #cbd5e1", fontSize: 13 }}
+        />
+        <label style={{ fontSize: 13, fontWeight: 600, color: "#334155" }}>To Date:</label>
+        <DateInput
+          value={toDate}
+          onChange={(v) => {
+            setToDate(v);
+            if (v < fromDate) setFromDate(v);
+          }}
           style={{ padding: "6px 12px", borderRadius: 8, border: "1px solid #cbd5e1", fontSize: 13 }}
         />
         <Button
@@ -4161,9 +4177,9 @@ export function ItcExportPage({
       </div>
 
       {billsQuery.isLoading ? (
-        <p>Loading bills for {exportDate}…</p>
+        <p>Loading bills for {fromDate === toDate ? fromDate : `${fromDate} to ${toDate}`}…</p>
       ) : bills.length === 0 ? (
-        <Empty text={`No unreversed cigarette bills found for ${exportDate}.`} />
+        <Empty text={`No unreversed cigarette bills found for ${fromDate === toDate ? fromDate : `${fromDate} to ${toDate}`}.`} />
       ) : (
         <div className="table-scroll">
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
