@@ -3840,13 +3840,13 @@ export function DirectCigSalesPage({
                               {p.quantity.toString()} {p.unit}
                             </div>
                             <div style={{ fontSize: 12, fontWeight: 700, color: "#166534", marginTop: 2 }}>
-                              {rupees(p.totalValue)}
+                              {rupees(p.amount.toString())}
                             </div>
                           </div>
                         </div>
                         <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "#64748b", marginTop: 6, paddingTop: 6, borderTop: "1px solid #f1f5f9" }}>
                           <span>Rate: {rupees(p.rate)}</span>
-                          <span>In {p.billCount} {p.billCount === 1 ? "bill" : "bills"}</span>
+                          <span>In {p.billNumbers.length} {p.billNumbers.length === 1 ? "bill" : "bills"}</span>
                         </div>
                       </div>
                     ))}

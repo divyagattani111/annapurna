@@ -1426,7 +1426,6 @@ export function RetailCigSalesPage({
                 borderRadius: 12,
                 border: "1px solid #e2e8f0",
               }}
-              className="form-grid-mobile"
             >
               <div>
                 <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "#334155", marginBottom: 6 }}>
