@@ -5472,7 +5472,7 @@ function CustomerStatementPage({
                   setOffset(0);
                 }}
                 className="direct-cig-search-input"
-                style={{ width: 220, minHeight: 38 }}
+                style={{ flex: "1 1 180px", minWidth: 0, maxWidth: 240, minHeight: 38 }}
               />
             </div>
           </div>
@@ -5542,55 +5542,140 @@ function CustomerStatementPage({
 
             return (
               <>
-                <div className="table-scroll">
-                  <Table
-                    rows={pageEntries}
-                    columns={[
-                      ["number", "Record"],
-                      ["date", "Date"],
-                      ["displayType", "Type"],
-                      ["account", "Account"],
-                      ["note_icon", "Note"],
-                      ["debit", "Bill (Due Increases)", true],
-                      ["credit", "Paid / Return (Due Reduces)", true],
-                      ["balance", "Balance", true],
-                    ]}
-                    cellRenderers={{
-                      note_icon: (r) => {
-                        const noteText = str(
-                          r.note ||
-                          (r.data as Row)?.note ||
-                          (r.data as Row)?.notes ||
-                          (r.data as Row)?.remarks ||
-                          (r.data as Row)?.reference ||
-                          (r.data as Row)?.reason ||
-                          ""
-                        );
-                        if (!noteText) return <span style={{ color: "#cbd5e1" }}>—</span>;
-                        return (
+                <div className="direct-cig-table-desktop">
+                  <div className="table-scroll">
+                    <Table
+                      rows={pageEntries}
+                      columns={[
+                        ["number", "Record"],
+                        ["date", "Date"],
+                        ["displayType", "Type"],
+                        ["account", "Account"],
+                        ["note_icon", "Note"],
+                        ["debit", "Bill (Due Increases)", true],
+                        ["credit", "Paid / Return (Due Reduces)", true],
+                        ["balance", "Balance", true],
+                      ]}
+                      cellRenderers={{
+                        note_icon: (r) => {
+                          const noteText = str(
+                            r.note ||
+                            (r.data as Row)?.note ||
+                            (r.data as Row)?.notes ||
+                            (r.data as Row)?.remarks ||
+                            (r.data as Row)?.reference ||
+                            (r.data as Row)?.reason ||
+                            ""
+                          );
+                          if (!noteText) return <span style={{ color: "#cbd5e1" }}>—</span>;
+                          return (
+                            <span
+                              title={noteText}
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                width: 24,
+                                height: 24,
+                                borderRadius: 4,
+                                background: "#f1f5f9",
+                                color: "#475569",
+                                cursor: "pointer",
+                                border: "1px solid #e2e8f0",
+                                fontSize: 13,
+                              }}
+                            >
+                              📝
+                            </span>
+                          );
+                        },
+                      }}
+                      onRow={onSelectRecord ? (r) => onSelectRecord(str(r.id)) : undefined}
+                    />
+                  </div>
+                </div>
+                <div className="direct-cig-cards-mobile">
+                  {pageEntries.map((r) => {
+                    const noteText = str(
+                      r.note ||
+                      (r.data as Row)?.note ||
+                      (r.data as Row)?.notes ||
+                      (r.data as Row)?.remarks ||
+                      (r.data as Row)?.reference ||
+                      (r.data as Row)?.reason ||
+                      ""
+                    );
+                    const hasDebit = Number(r.debit || 0) > 0;
+                    const hasCredit = Number(r.credit || 0) > 0;
+                    return (
+                      <div
+                        key={str(r.id)}
+                        className="customer-mobile-card"
+                        onClick={onSelectRecord ? () => onSelectRecord(str(r.id)) : undefined}
+                        style={{ cursor: onSelectRecord ? "pointer" : "default" }}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                          <div>
+                            <div style={{ fontWeight: 700, fontSize: 14, color: "#0f172a" }}>
+                              {str(r.number) || "—"}
+                            </div>
+                            <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
+                              {dateLabel(r.date)}
+                            </div>
+                          </div>
                           <span
-                            title={noteText}
                             style={{
-                              display: "inline-flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              width: 24,
-                              height: 24,
-                              borderRadius: 4,
+                              fontSize: 11,
+                              fontWeight: 700,
+                              padding: "3px 8px",
+                              borderRadius: 999,
                               background: "#f1f5f9",
-                              color: "#475569",
-                              cursor: "pointer",
-                              border: "1px solid #e2e8f0",
-                              fontSize: 13,
+                              color: "#334155",
+                              whiteSpace: "nowrap",
                             }}
                           >
-                            📝
+                            {str(r.displayType)}
                           </span>
-                        );
-                      },
-                    }}
-                    onRow={onSelectRecord ? (r) => onSelectRecord(str(r.id)) : undefined}
-                  />
+                        </div>
+                        {(str(r.account) !== "—" || noteText) && (
+                          <div style={{ fontSize: 12, color: "#475569", marginTop: 8, display: "flex", flexDirection: "column", gap: 2 }}>
+                            {str(r.account) !== "—" && <div>Account: <b>{str(r.account)}</b></div>}
+                            {noteText && <div style={{ color: "#64748b" }}>📝 {noteText}</div>}
+                          </div>
+                        )}
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "flex-end",
+                            gap: 8,
+                            marginTop: 10,
+                            paddingTop: 8,
+                            borderTop: "1px solid #f1f5f9",
+                          }}
+                        >
+                          <div style={{ display: "flex", gap: 12, fontSize: 12 }}>
+                            {hasDebit && (
+                              <div>
+                                <div style={{ color: "#64748b", fontSize: 11 }}>Bill (+)</div>
+                                <div style={{ fontWeight: 600, color: "#dc2626" }}>{rupees(r.debit)}</div>
+                              </div>
+                            )}
+                            {hasCredit && (
+                              <div>
+                                <div style={{ color: "#64748b", fontSize: 11 }}>Paid / Ret (-)</div>
+                                <div style={{ fontWeight: 600, color: "#16a34a" }}>{rupees(r.credit)}</div>
+                              </div>
+                            )}
+                          </div>
+                          <div style={{ textAlign: "right", marginLeft: "auto" }}>
+                            <div style={{ color: "#64748b", fontSize: 11 }}>Balance</div>
+                            <div style={{ fontWeight: 700, fontSize: 14, color: "#0f172a" }}>{rupees(r.balance)}</div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
                 <div className="pagination" style={{ margin: "14px 0" }}>
                   <Button
@@ -5809,7 +5894,7 @@ function StatementPage({
               setOffset(0);
             }}
             className="direct-cig-search-input"
-            style={{ width: 240, minHeight: 40 }}
+            style={{ flex: "1 1 180px", minWidth: 0, maxWidth: 260, minHeight: 40 }}
           />
         </div>
       </div>
@@ -5895,54 +5980,141 @@ function StatementPage({
 
             return (
               <>
-                <Table
-                  rows={pageEntries}
-                  columns={[
-                    ["number", "Record"],
-                    ["date", "Date"],
-                    ["displayType", "Type"],
-                    ["account", "Account"],
-                    ["note_icon", "Note"],
-                    ["debit", "Increases due", true],
-                    ["credit", "Reduces due", true],
-                    ["balance", "Balance", true],
-                  ]}
-                  cellRenderers={{
-                    note_icon: (r) => {
-                      const noteText = str(
-                        (r.data as Row)?.note ||
-                        (r.data as Row)?.notes ||
-                        (r.data as Row)?.remarks ||
-                        (r.data as Row)?.reference ||
-                        (r.data as Row)?.reason ||
-                        r.note ||
-                        ""
-                      );
-                      if (!noteText) return <span style={{ color: "#cbd5e1" }}>—</span>;
-                      return (
-                        <span
-                          title={noteText}
+                <div className="direct-cig-table-desktop">
+                  <div className="table-scroll">
+                    <Table
+                      rows={pageEntries}
+                      columns={[
+                        ["number", "Record"],
+                        ["date", "Date"],
+                        ["displayType", "Type"],
+                        ["account", "Account"],
+                        ["note_icon", "Note"],
+                        ["debit", "Increases due", true],
+                        ["credit", "Reduces due", true],
+                        ["balance", "Balance", true],
+                      ]}
+                      cellRenderers={{
+                        note_icon: (r) => {
+                          const noteText = str(
+                            (r.data as Row)?.note ||
+                            (r.data as Row)?.notes ||
+                            (r.data as Row)?.remarks ||
+                            (r.data as Row)?.reference ||
+                            (r.data as Row)?.reason ||
+                            r.note ||
+                            ""
+                          );
+                          if (!noteText) return <span style={{ color: "#cbd5e1" }}>—</span>;
+                          return (
+                            <span
+                              title={noteText}
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                width: 24,
+                                height: 24,
+                                borderRadius: 4,
+                                background: "#f1f5f9",
+                                color: "#475569",
+                                cursor: "pointer",
+                                border: "1px solid #e2e8f0",
+                                fontSize: 13,
+                              }}
+                            >
+                              📝
+                            </span>
+                          );
+                        },
+                      }}
+                      onRow={onSelectRecord ? (r) => onSelectRecord(str(r.id)) : undefined}
+                    />
+                  </div>
+                </div>
+                <div className="direct-cig-cards-mobile">
+                  {pageEntries.map((r) => {
+                    const noteText = str(
+                      (r.data as Row)?.note ||
+                      (r.data as Row)?.notes ||
+                      (r.data as Row)?.remarks ||
+                      (r.data as Row)?.reference ||
+                      (r.data as Row)?.reason ||
+                      r.note ||
+                      ""
+                    );
+                    const hasDebit = Number(r.debit || 0) > 0;
+                    const hasCredit = Number(r.credit || 0) > 0;
+                    return (
+                      <div
+                        key={str(r.id)}
+                        className="customer-mobile-card"
+                        onClick={onSelectRecord ? () => onSelectRecord(str(r.id)) : undefined}
+                        style={{ cursor: onSelectRecord ? "pointer" : "default" }}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                          <div>
+                            <div style={{ fontWeight: 700, fontSize: 14, color: "#0f172a" }}>
+                              {str(r.number) || "—"}
+                            </div>
+                            <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
+                              {dateLabel(r.date)}
+                            </div>
+                          </div>
+                          <span
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 700,
+                              padding: "3px 8px",
+                              borderRadius: 999,
+                              background: "#f1f5f9",
+                              color: "#334155",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {str(r.displayType)}
+                          </span>
+                        </div>
+                        {(str(r.account) !== "—" || noteText) && (
+                          <div style={{ fontSize: 12, color: "#475569", marginTop: 8, display: "flex", flexDirection: "column", gap: 2 }}>
+                            {str(r.account) !== "—" && <div>Account: <b>{str(r.account)}</b></div>}
+                            {noteText && <div style={{ color: "#64748b" }}>📝 {noteText}</div>}
+                          </div>
+                        )}
+                        <div
                           style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            width: 24,
-                            height: 24,
-                            borderRadius: 4,
-                            background: "#f1f5f9",
-                            color: "#475569",
-                            cursor: "pointer",
-                            border: "1px solid #e2e8f0",
-                            fontSize: 13,
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "flex-end",
+                            gap: 8,
+                            marginTop: 10,
+                            paddingTop: 8,
+                            borderTop: "1px solid #f1f5f9",
                           }}
                         >
-                          📝
-                        </span>
-                      );
-                    },
-                  }}
-                  onRow={onSelectRecord ? (r) => onSelectRecord(str(r.id)) : undefined}
-                />
+                          <div style={{ display: "flex", gap: 12, fontSize: 12 }}>
+                            {hasDebit && (
+                              <div>
+                                <div style={{ color: "#64748b", fontSize: 11 }}>Increases due</div>
+                                <div style={{ fontWeight: 600, color: "#dc2626" }}>{rupees(r.debit)}</div>
+                              </div>
+                            )}
+                            {hasCredit && (
+                              <div>
+                                <div style={{ color: "#64748b", fontSize: 11 }}>Reduces due</div>
+                                <div style={{ fontWeight: 600, color: "#16a34a" }}>{rupees(r.credit)}</div>
+                              </div>
+                            )}
+                          </div>
+                          <div style={{ textAlign: "right", marginLeft: "auto" }}>
+                            <div style={{ color: "#64748b", fontSize: 11 }}>Balance</div>
+                            <div style={{ fontWeight: 700, fontSize: 14, color: "#0f172a" }}>{rupees(r.balance)}</div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
                 <div className="pagination" style={{ margin: "14px 0" }}>
                   <Button
                     disabled={!offset}
