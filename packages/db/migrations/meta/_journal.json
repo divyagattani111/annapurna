@@ -162,6 +162,20 @@
       "when": 1793955807468,
       "tag": "0022_online_rechecks_grants",
       "breakpoints": false
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1793955807469,
+      "tag": "0023_godown_stock_ledger",
+      "breakpoints": false
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1793955807470,
+      "tag": "0024_product_group_nickname",
+      "breakpoints": false
     }
   ]
 }

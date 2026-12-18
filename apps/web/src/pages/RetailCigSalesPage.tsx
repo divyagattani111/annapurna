@@ -45,6 +45,7 @@ import {
   ConfectionerySearchableSelect, BarcodeScannerInput,
   type ConfectioneryRowItem,
 } from "../components/selectors";
+import { StockSplitBanner, findReplacementSplitSuggestion } from "../components/StockSplitBanner";
 import {
   RETAIL_BILL_LOCAL_DRAFT_KEY,
   loadLocalBillDraft,
@@ -196,6 +197,7 @@ export function RetailCigSalesPage({
     setBillDate(date);
   }, [date]);
   const [billRowIds, setBillRowIds] = useState<string[]>(() => (initialLocalDraft?.rowIds?.length ? initialLocalDraft.rowIds : [crypto.randomUUID()]));
+  const [dismissedSplitKeys, setDismissedSplitKeys] = useState<Record<string, boolean>>({});
   const [autoOpenRowId, setAutoOpenRowId] = useState<string | null>(null);
   const [billRowProducts, setBillRowProducts] = useState<Record<string, string>>(() => initialLocalDraft?.rowProducts || {});
   const billRowProductsRef = useRef(billRowProducts);
@@ -1539,9 +1541,19 @@ export function RetailCigSalesPage({
                         ...billRowIds.filter((id) => id !== rowId && billRowProducts[id]).map((id) => billRowProducts[id]),
                         ...confectioneryRows.map((r) => r.productId).filter(Boolean),
                       ];
+                      const splitKey = `${rowId}:${productId}:${quantity}`;
+                      const splitSuggestion = dismissedSplitKeys[splitKey]
+                        ? null
+                        : findReplacementSplitSuggestion(
+                            cigaretteProducts,
+                            productId,
+                            quantity,
+                            new Set(disabledProductIds),
+                          );
 
                       return (
-                        <tr key={rowId} style={{ borderBottom: "1px solid #f1f5f9", background: index % 2 === 0 ? "#ffffff" : "#fafafa" }}>
+                        <React.Fragment key={rowId}>
+                        <tr style={{ borderBottom: "1px solid #f1f5f9", background: index % 2 === 0 ? "#ffffff" : "#fafafa" }}>
                           <td style={{ textAlign: "center", color: "#94a3b8", fontSize: 13, fontWeight: 500 }}>
                             {index + 1}
                           </td>
@@ -1623,6 +1635,38 @@ export function RetailCigSalesPage({
                             </button>
                           </td>
                         </tr>
+                        {splitSuggestion && (
+                          <tr>
+                            <td colSpan={7} style={{ padding: "0 12px 10px" }}>
+                              <StockSplitBanner
+                                suggestion={splitSuggestion}
+                                onDismiss={() =>
+                                  setDismissedSplitKeys((prev) => ({ ...prev, [splitKey]: true }))
+                                }
+                                onApplySplit={(s) => {
+                                  const nextRowId = crypto.randomUUID();
+                                  const nextPid = str(s.nextProduct.id);
+                                  setBillRowIds((prev) => {
+                                    const idx = prev.indexOf(rowId);
+                                    const copy = [...prev];
+                                    copy.splice(idx + 1, 0, nextRowId);
+                                    return copy;
+                                  });
+                                  setBillRowProducts((prev) => ({
+                                    ...prev,
+                                    [nextRowId]: nextPid,
+                                  }));
+                                  setQuantities((prev) => ({
+                                    ...prev,
+                                    [rowId]: s.keepQty,
+                                    [nextRowId]: s.remainderQty,
+                                  }));
+                                }}
+                              />
+                            </td>
+                          </tr>
+                        )}
+                        </React.Fragment>
                       );
                     })}
                   </tbody>

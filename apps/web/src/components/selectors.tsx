@@ -448,16 +448,24 @@ export function ProductIdSearchableSelect({
     return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, [open]);
 
-  const filtered = products.filter((p) => {
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
-    const barcodes = getProductBarcodes(p);
-    return (
-      str(p.code).toLowerCase().includes(q) ||
-      str(p.name).toLowerCase().includes(q) ||
-      barcodes.some((bc) => bc.includes(q))
-    );
-  });
+  const filtered = products
+    .filter((p) => {
+      if (!search.trim()) return true;
+      const q = search.toLowerCase();
+      const barcodes = getProductBarcodes(p);
+      return (
+        str(p.code).toLowerCase().includes(q) ||
+        str(p.name).toLowerCase().includes(q) ||
+        barcodes.some((bc) => bc.includes(q))
+      );
+    })
+    .sort((a, b) => {
+      const aStock = Number(a.stock_qty_pac ?? 0);
+      const bStock = Number(b.stock_qty_pac ?? 0);
+      if (aStock > 0 && bStock <= 0) return -1;
+      if (aStock <= 0 && bStock > 0) return 1;
+      return 0;
+    });
 
   return (
     <div ref={containerRef} style={{ position: "relative", width: "100%", minWidth: 0 }}>
@@ -583,6 +591,20 @@ export function ProductIdSearchableSelect({
                         <strong style={{ fontFamily: "monospace", color: isAlreadyAdded ? "#94a3b8" : "#0f172a", fontSize: 14 }}>
                           {str(p.code)}
                         </strong>
+                        {p.stock_qty_pac !== undefined && (
+                          <span
+                            style={{
+                              fontSize: 10,
+                              background: Number(p.stock_qty_pac) > 0 ? "#dcfce7" : "#f1f5f9",
+                              color: Number(p.stock_qty_pac) > 0 ? "#166534" : "#64748b",
+                              padding: "1px 5px",
+                              borderRadius: 4,
+                              fontWeight: 700,
+                            }}
+                          >
+                            {Math.round(Number(p.stock_qty_pac) * 10000) / 10000} m
+                          </span>
+                        )}
                         {isAlreadyAdded && (
                           <span style={{ fontSize: 10, background: "#e2e8f0", color: "#64748b", padding: "1px 5px", borderRadius: 4, fontWeight: 600 }}>
                             Already in bill
@@ -634,16 +656,24 @@ export function ProductSearchableSelect({
     return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, [open]);
 
-  const filtered = products.filter((p) => {
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
-    const barcodes = getProductBarcodes(p);
-    return (
-      str(p.name).toLowerCase().includes(q) ||
-      str(p.code).toLowerCase().includes(q) ||
-      barcodes.some((bc) => bc.includes(q))
-    );
-  });
+  const filtered = products
+    .filter((p) => {
+      if (!search.trim()) return true;
+      const q = search.toLowerCase();
+      const barcodes = getProductBarcodes(p);
+      return (
+        str(p.name).toLowerCase().includes(q) ||
+        str(p.code).toLowerCase().includes(q) ||
+        barcodes.some((bc) => bc.includes(q))
+      );
+    })
+    .sort((a, b) => {
+      const aStock = Number(a.stock_qty_pac ?? 0);
+      const bStock = Number(b.stock_qty_pac ?? 0);
+      if (aStock > 0 && bStock <= 0) return -1;
+      if (aStock <= 0 && bStock > 0) return 1;
+      return 0;
+    });
 
   return (
     <div ref={containerRef} style={{ position: "relative", width: "100%", minWidth: 0 }}>
@@ -772,6 +802,21 @@ export function ProductSearchableSelect({
                         <div style={{ fontWeight: 700, color: isAlreadyAdded ? "#94a3b8" : "#0f172a", fontSize: 14 }}>
                           {str(p.name)}
                         </div>
+                        {p.stock_qty_pac !== undefined && (
+                          <span
+                            style={{
+                              fontSize: 10,
+                              background: Number(p.stock_qty_pac) > 0 ? "#dcfce7" : "#f1f5f9",
+                              color: Number(p.stock_qty_pac) > 0 ? "#166534" : "#64748b",
+                              padding: "1px 6px",
+                              borderRadius: 4,
+                              fontWeight: 700,
+                              flexShrink: 0,
+                            }}
+                          >
+                            {Math.round(Number(p.stock_qty_pac) * 10000) / 10000} m
+                          </span>
+                        )}
                         {isAlreadyAdded && (
                           <span style={{ fontSize: 10, background: "#e2e8f0", color: "#64748b", padding: "1px 5px", borderRadius: 4, fontWeight: 600 }}>
                             Already in bill

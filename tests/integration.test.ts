@@ -3065,6 +3065,127 @@ test("Dashboard ownerAlerts returns transaction-level category, subtext, note, a
   expect(adjRevAlert?.subtext).toBe("Cash Over / Short");
 });
 
+test("Godown Stock Ledger: Morning ITC Sync, replacement linking, bill dispatch, return inward, and reversal", async () => {
+  const f = await fixture();
+  const cookie = await authCookie(f, "owner");
+  const date = businessDate();
+
+  const [prodRow] = await rows<{ code: string }>(
+    db,
+    sql`select code from products where id=${f.product}`,
+  );
+  const pCode = prodRow.code;
+
+  // 1. Upload Morning ITC CSV with existing product and a new replacement code (3785)
+  const csvText = [
+    "Available Book Stock (new)",
+    `As on Date :  ,${date}`,
+    'Warehouse: ,"MAIN_WHS"',
+    '"Category","Sub Category","Item Code","Item Description","Item Status","MRP - Latest","Base UOM","Saleable Qty (PAC)","Damage Qty (PAC)"',
+    `"CG","CGFKS","${pCode}","Product 1","ACTIVE","120.00","20","2000","1"`,
+    `"CG","CGFKS","3785","Product 1 Replacement","ACTIVE","120.00","1000","100000","0"`,
+  ].join("\n");
+
+  const prevRes = await request(cookie, "stock/sync/preview", { csvText });
+  expect(prevRes.status).toBe(200);
+  const prev = await prevRes.json();
+  expect(prev.matchedCount).toBe(1);
+  expect(prev.newCodesCount).toBe(1);
+
+  const commitRes = await request(cookie, "stock/sync/commit", {
+    date,
+    sourceFilename: "morning.csv",
+    asOnDate: prev.asOnDate,
+    warehouse: prev.warehouse,
+    items: [
+      {
+        itemCode: pCode,
+        itemDescription: "Product 1",
+        mrp: "120.00",
+        saleableQtyPac: "20",
+        damageQtyPac: "1",
+        action: "update",
+      },
+      {
+        itemCode: "3785",
+        itemDescription: "Product 1 Replacement",
+        mrp: "120.00",
+        saleableQtyPac: "1000",
+        damageQtyPac: "0",
+        action: "link_replaces",
+        replacesProductId: f.product,
+      },
+    ],
+  });
+  expect(commitRes.status).toBe(201);
+  const commit = await commitRes.json();
+  expect(commit.newProductsLinked).toBe(1);
+
+  // 2. Post a bill for 5 of P1 -> P1 closing stock becomes 15
+  const bill = await f.bill("5");
+  const billLinesRows = await rows<{ id: string }>(
+    db,
+    sql`select id from bill_lines where document_id=${bill.id}`,
+  );
+  const [stAfterBill] = await rows<{ qty: string; dmg: string }>(
+    db,
+    sql`select coalesce(sum(qty_pac), 0)::text qty, coalesce(sum(damage_qty_pac), 0)::text dmg from stock_movements where org=${f.org} and product_id=${f.product}`,
+  );
+  expect(Number(stAfterBill.qty)).toBe(15);
+  expect(Number(stAfterBill.dmg)).toBe(1);
+
+  const godownAfterBill = await (await request(cookie, `reports/godown-stock?date=${date}`)).json();
+  const repRow = godownAfterBill.items.find((i: { code: string }) => i.code === "3785");
+  expect(repRow).toBeDefined();
+  expect(Number(repRow.closing_pac)).toBe(1000);
+
+  // 3. Return 2 of P1 -> P1 closing stock becomes 17
+  await f.run("return", {
+    date,
+    lineId: billLinesRows[0].id,
+    quantity: "2",
+    reason: "Damaged outer box",
+  });
+  const [stAfterReturn] = await rows<{ qty: string }>(
+    db,
+    sql`select coalesce(sum(qty_pac), 0)::text qty from stock_movements where org=${f.org} and product_id=${f.product}`,
+  );
+  expect(Number(stAfterReturn.qty)).toBe(17);
+
+  // 3b. Preview omitting 3785 (which has 1000 PAC) flags it as missing_from_csv
+  const omitCsv = [
+    '"Item Code","Item Description","Saleable Qty (PAC)","Damage Qty (PAC)"',
+    `"${pCode}","Product 1","17","1"`,
+  ].join("\n");
+  const omitPrev = await (await request(cookie, "stock/sync/preview", { csvText: omitCsv })).json();
+  expect(omitPrev.missingFromCsvCount).toBeGreaterThanOrEqual(1);
+  const missing3785 = omitPrev.items.find(
+    (i: { itemCode: string; status: string }) => i.itemCode === "3785" && i.status === "missing_from_csv",
+  );
+  expect(missing3785).toBeDefined();
+  expect(Number(missing3785.currentStockPac)).toBe(1000);
+
+  // 4. Close the day -> stock adjustment on closed date must be blocked
+  const cashAccounts = await rows<{ id: string }>(
+    db,
+    sql`select id from money_accounts where org=${f.org} and type='cash' and active=true`,
+  );
+  await f.run("close", {
+    date,
+    counts: cashAccounts.map((ca) => ({ accountId: ca.id, counted: "0.00" })),
+  });
+  const closedAdjRes = await request(cookie, "stock/adjustment", {
+    productId: f.product,
+    date,
+    movementType: "adjustment",
+    qtyPac: "5",
+    damageQtyPac: "0",
+    note: "Should fail on closed date",
+  });
+  expect(closedAdjRes.status).toBe(409);
+});
+
+
 
 
 

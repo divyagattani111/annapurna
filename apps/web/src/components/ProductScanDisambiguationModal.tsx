@@ -275,8 +275,8 @@ export function ProductScanDisambiguationModal({
                 </div>
 
                 <div>
-                  {/* Code pill */}
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
+                  {/* Code pill & live stock badge */}
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8, flexWrap: "wrap" }}>
                     <span
                       style={{
                         fontFamily: "monospace",
@@ -291,6 +291,20 @@ export function ProductScanDisambiguationModal({
                     >
                       {pCode || `ID: ${str(p.id)}`}
                     </span>
+                    {p.stock_qty_pac !== undefined && (
+                      <span
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 700,
+                          padding: "2px 7px",
+                          borderRadius: 6,
+                          background: Number(p.stock_qty_pac) > 0 ? "#dcfce7" : "#f1f5f9",
+                          color: Number(p.stock_qty_pac) > 0 ? "#166534" : "#64748b",
+                        }}
+                      >
+                        {Math.round(Number(p.stock_qty_pac) * 10000) / 10000} m
+                      </span>
+                    )}
                     {pCategory && (
                       <span
                         style={{

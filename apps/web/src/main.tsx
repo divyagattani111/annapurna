@@ -20,6 +20,7 @@ import { Documents } from "./components/Documents";
 import { ReportExplorer, BookExplorer, ItcExportPage, PublicDocumentView } from "./pages/ReportsPage";
 import { NoteDenominationCounter, emptyDenominationCounts, type DenominationCounts } from "./components/NoteDenominationCounter";
 import { ProductIdSearchableSelect, ProductSearchableSelect } from "./components/selectors";
+import { StockSplitBanner, findReplacementSplitSuggestion } from "./components/StockSplitBanner";
 import {
   QueryClientProvider,
   useQuery,
@@ -3522,6 +3523,7 @@ function CommandPage({
     }),
     [quantities, setQuantities] = useState<Record<string, string>>({}),
     [billRowIds, setBillRowIds] = useState<string[]>(() => [crypto.randomUUID()]),
+    [dismissedSplitKeys, setDismissedSplitKeys] = useState<Record<string, boolean>>({}),
     [billRowProducts, setBillRowProducts] = useState<Record<string, string>>({}),
     [lineEdits, setLineEdits] = useState<
       Record<string, Record<string, string>>
@@ -4164,9 +4166,19 @@ function CommandPage({
                           const disabledProductIds = billRowIds
                             .filter((id) => id !== rowId && billRowProducts[id])
                             .map((id) => billRowProducts[id]);
+                          const splitKey = `${rowId}:${productId}:${quantity}`;
+                          const splitSuggestion = dismissedSplitKeys[splitKey]
+                            ? null
+                            : findReplacementSplitSuggestion(
+                                arr(masters.products),
+                                productId,
+                                quantity,
+                                new Set(disabledProductIds),
+                              );
 
                           return (
-                            <tr key={rowId} style={{ background: "#ffffff" }}>
+                            <React.Fragment key={rowId}>
+                            <tr style={{ background: "#ffffff" }}>
                               <td style={{ textAlign: "center", color: "#a8a29e", fontSize: 13, fontWeight: 500 }}>
                                 {index + 1}
                               </td>
@@ -4274,6 +4286,38 @@ function CommandPage({
                                 </button>
                               </td>
                             </tr>
+                            {splitSuggestion && (
+                              <tr>
+                                <td colSpan={7} style={{ padding: "0 8px 8px" }}>
+                                  <StockSplitBanner
+                                    suggestion={splitSuggestion}
+                                    onDismiss={() =>
+                                      setDismissedSplitKeys((prev) => ({ ...prev, [splitKey]: true }))
+                                    }
+                                    onApplySplit={(s) => {
+                                      const nextRowId = crypto.randomUUID();
+                                      const nextPid = str(s.nextProduct.id);
+                                      setBillRowIds((prev) => {
+                                        const idx = prev.indexOf(rowId);
+                                        const copy = [...prev];
+                                        copy.splice(idx + 1, 0, nextRowId);
+                                        return copy;
+                                      });
+                                      setBillRowProducts((prev) => ({
+                                        ...prev,
+                                        [nextRowId]: nextPid,
+                                      }));
+                                      setQuantities((prev) => ({
+                                        ...prev,
+                                        [rowId]: s.keepQty,
+                                        [nextRowId]: s.remainderQty,
+                                      }));
+                                    }}
+                                  />
+                                </td>
+                              </tr>
+                            )}
+                            </React.Fragment>
                           );
                         })}
                       </tbody>

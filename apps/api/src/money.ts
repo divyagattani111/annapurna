@@ -117,6 +117,17 @@ export function normalizeDecimal(s: string) {
     throw new MoneyError("Enter a plain or correctly grouped decimal");
   return D(s.replaceAll(",", "")).toFixed();
 }
+export function toStockPac(
+  quantity: string,
+  _unit: string,
+  _baseUnit: string,
+  conversion: string,
+) {
+  return D(quantity)
+    .times(conversion || "1")
+    .toDecimalPlaces(8, Decimal.ROUND_HALF_UP)
+    .toFixed();
+}
 export { csvCell } from "@ledger/contracts";
 
 export function canonical(v: unknown): string {

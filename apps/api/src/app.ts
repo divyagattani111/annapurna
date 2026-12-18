@@ -13,7 +13,10 @@ import {
   id,
   date as dateSchema,
   cleanIndianPhone,
+  stockSyncCommitSchema,
+  stockAdjustmentSchema,
 } from "@ledger/contracts";
+import { parseItcStockCsv } from "./stockSync";
 import { auth } from "./auth";
 import {
   rows,
@@ -27,6 +30,7 @@ import {
   balance,
   customerBalance,
   ensureDirectRouteAccounts,
+  checkDate,
   type Actor,
   type Row,
 } from "./engine";
@@ -216,7 +220,7 @@ app.get("/api/v1/masters", async (c) => {
     rows(db, sql`select * from salesmen where org=${a.org} order by code`),
     rows(
       db,
-      sql`select p.*,c.id configuration_id,c.unit,c.base_unit,c.conversion,c.basis,c.rate,c.fractional,c.confirmed,c.effective_date from products p left join lateral(select * from product_configurations x where x.org=p.org and x.product_id=p.id and x.effective_date<=${businessDate()} order by effective_date desc,created_at desc limit 1)c on true where p.org=${a.org} and p.code not in ('DEMO-A', 'DEMO-B', 'DEMO-C') order by p.code`,
+      sql`select p.*,c.id configuration_id,c.unit,c.base_unit,c.conversion,c.basis,c.rate,c.fractional,c.confirmed,c.effective_date,ppp.pcs_per_pack,coalesce(st.stock_qty_pac, 0)::text stock_qty_pac,coalesce(st.damage_qty_pac, 0)::text damage_qty_pac from products p left join lateral(select * from product_configurations x where x.org=p.org and x.product_id=p.id and x.effective_date<=${businessDate()} order by effective_date desc,created_at desc limit 1)c on true left join product_pack_pcs ppp on ppp.org=p.org and ppp.product_id=p.id left join lateral(select coalesce(sum(qty_pac), 0) stock_qty_pac, coalesce(sum(damage_qty_pac), 0) damage_qty_pac from stock_movements sm where sm.org=p.org and sm.product_id=p.id)st on true where p.org=${a.org} and p.code not in ('DEMO-A', 'DEMO-B', 'DEMO-C') order by p.code`,
     ),
     rows(
       db,
@@ -281,7 +285,7 @@ app.post("/api/v1/products", async (c) => {
         ensure(!conflict, `Product code "${p.code}" is already in use`, "CONFLICT", 409);
       }
       await t.execute(
-        sql`update products set code=${p.code}, name=${p.name}, barcode=${p.barcode !== undefined ? p.barcode : sql`barcode`}, itc_multiple=${p.itcMultiple !== undefined ? p.itcMultiple : sql`itc_multiple`}, is_focus_brand=${p.isFocusBrand !== undefined ? p.isFocusBrand : sql`is_focus_brand`}, category=${p.category !== undefined ? p.category : sql`category`} where org=${a.org} and id=${productId}`,
+        sql`update products set code=${p.code}, name=${p.name}, barcode=${p.barcode !== undefined ? p.barcode : sql`barcode`}, itc_multiple=${p.itcMultiple !== undefined ? p.itcMultiple : sql`itc_multiple`}, is_focus_brand=${p.isFocusBrand !== undefined ? p.isFocusBrand : sql`is_focus_brand`}, category=${p.category !== undefined ? p.category : sql`category`}, replaces_product_id=${p.replacesProductId !== undefined ? p.replacesProductId : sql`replaces_product_id`}, group_nickname=${p.groupNickname !== undefined ? p.groupNickname : sql`group_nickname`} where org=${a.org} and id=${productId}`,
       );
     } else {
       const [existing] = await rows<{ id: string }>(
@@ -291,11 +295,11 @@ app.post("/api/v1/products", async (c) => {
       productId = existing?.id ?? crypto.randomUUID();
       if (!existing)
         await t.execute(
-          sql`insert into products(id,org,code,name,barcode,itc_multiple,is_focus_brand,category) values(${productId},${a.org},${p.code},${p.name},${p.barcode ?? null},${p.itcMultiple ?? null},${p.isFocusBrand ?? false},${p.category ?? 'CG-01 CIGARETTE'})`,
+          sql`insert into products(id,org,code,name,barcode,itc_multiple,is_focus_brand,category,replaces_product_id,group_nickname) values(${productId},${a.org},${p.code},${p.name},${p.barcode ?? null},${p.itcMultiple ?? null},${p.isFocusBrand ?? false},${p.category ?? 'CG-01 CIGARETTE'},${p.replacesProductId ?? null},${p.groupNickname ?? null})`,
         );
       else
         await t.execute(
-          sql`update products set name=${p.name}, barcode=${p.barcode !== undefined ? p.barcode : sql`barcode`}, itc_multiple=${p.itcMultiple !== undefined ? p.itcMultiple : sql`itc_multiple`}, is_focus_brand=${p.isFocusBrand !== undefined ? p.isFocusBrand : sql`is_focus_brand`}, category=${p.category !== undefined ? p.category : sql`category`} where org=${a.org} and id=${productId}`,
+          sql`update products set name=${p.name}, barcode=${p.barcode !== undefined ? p.barcode : sql`barcode`}, itc_multiple=${p.itcMultiple !== undefined ? p.itcMultiple : sql`itc_multiple`}, is_focus_brand=${p.isFocusBrand !== undefined ? p.isFocusBrand : sql`is_focus_brand`}, category=${p.category !== undefined ? p.category : sql`category`}, replaces_product_id=${p.replacesProductId !== undefined ? p.replacesProductId : sql`replaces_product_id`}, group_nickname=${p.groupNickname !== undefined ? p.groupNickname : sql`group_nickname`} where org=${a.org} and id=${productId}`,
         );
     }
     await t.execute(
@@ -305,6 +309,32 @@ app.post("/api/v1/products", async (c) => {
     return { id: productId };
   });
   return c.json(r, 201);
+});
+
+app.patch("/api/v1/products/:id/group-nickname", async (c) => {
+  const a = c.get("actor");
+  ownerOrManager(a);
+  const productId = id.parse(c.req.param("id"));
+  const body = z
+    .object({
+      groupNickname: z.string().max(120).nullable(),
+    })
+    .strict()
+    .parse(await c.req.json());
+
+  await db.transaction(async (t) => {
+    const [existing] = await rows<{ id: string }>(
+      t,
+      sql`select id from products where org=${a.org} and id=${productId}`,
+    );
+    ensure(existing, "Product not found", "NOT_FOUND", 404);
+    await t.execute(
+      sql`update products set group_nickname=${body.groupNickname?.trim() || null} where org=${a.org} and id=${productId}`,
+    );
+    await auditEvent(t, a, "product_group_nickname", productId, body);
+  });
+
+  return c.json({ ok: true });
 });
 app.post("/api/v1/accounts", async (c) => {
   const a = c.get("actor");
@@ -324,6 +354,32 @@ app.post("/api/v1/accounts", async (c) => {
     return r;
   });
   return c.json(r, 201);
+});
+
+app.patch("/api/v1/products/:id/group-nickname", async (c) => {
+  const a = c.get("actor");
+  ownerOrManager(a);
+  const productId = id.parse(c.req.param("id"));
+  const body = z
+    .object({
+      groupNickname: z.string().max(120).nullable(),
+    })
+    .strict()
+    .parse(await c.req.json());
+
+  await db.transaction(async (t) => {
+    const [existing] = await rows<{ id: string }>(
+      t,
+      sql`select id from products where org=${a.org} and id=${productId}`,
+    );
+    ensure(existing, "Product not found", "NOT_FOUND", 404);
+    await t.execute(
+      sql`update products set group_nickname=${body.groupNickname?.trim() || null} where org=${a.org} and id=${productId}`,
+    );
+    await auditEvent(t, a, "product_group_nickname", productId, body);
+  });
+
+  return c.json({ ok: true });
 });
 app.patch("/api/v1/masters/:type/:id", async (c) => {
   const a = c.get("actor");
@@ -1625,6 +1681,32 @@ app.post("/api/v1/requests", async (c) => {
     sql`insert into requests(org,actor,payload,reason) values(${a.org},${a.id},${JSON.stringify({ command: p.command, payload })}::jsonb,${p.reason}) returning id`,
   );
   return c.json(r, 201);
+});
+
+app.patch("/api/v1/products/:id/group-nickname", async (c) => {
+  const a = c.get("actor");
+  ownerOrManager(a);
+  const productId = id.parse(c.req.param("id"));
+  const body = z
+    .object({
+      groupNickname: z.string().max(120).nullable(),
+    })
+    .strict()
+    .parse(await c.req.json());
+
+  await db.transaction(async (t) => {
+    const [existing] = await rows<{ id: string }>(
+      t,
+      sql`select id from products where org=${a.org} and id=${productId}`,
+    );
+    ensure(existing, "Product not found", "NOT_FOUND", 404);
+    await t.execute(
+      sql`update products set group_nickname=${body.groupNickname?.trim() || null} where org=${a.org} and id=${productId}`,
+    );
+    await auditEvent(t, a, "product_group_nickname", productId, body);
+  });
+
+  return c.json({ ok: true });
 });
 app.get("/api/v1/requests", async (c) => {
   const a = c.get("actor");
@@ -4874,6 +4956,68 @@ app.get("/api/v1/reports/day_ledger", async (c) => {
   });
 });
 
+app.get("/api/v1/reports/godown-stock", async (c) => {
+  const a = c.get("actor");
+  const dateParam = c.req.query("date");
+  const targetDate = dateParam ? dateSchema.parse(dateParam) : businessDate();
+
+  const [items, recentBatches] = await Promise.all([
+    rows(
+      db,
+      sql`
+        select
+          p.id,
+          p.code,
+          p.name,
+          p.category,
+          p.active,
+          p.replaces_product_id,
+          rep.code replaces_code,
+          rep.name replaces_name,
+          p.latest_mrp::text,
+          c.rate::text selling_rate,
+          c.unit,
+          c.conversion::text,
+          coalesce(sum(sm.qty_pac) filter (where sm.business_date < ${targetDate}::date), 0)::text opening_pac,
+          coalesce(sum(sm.qty_pac) filter (where sm.business_date = ${targetDate}::date and sm.movement_type in ('opening', 'morning_sync', 'purchase_inward', 'adjustment')), 0)::text inward_pac,
+          coalesce(-sum(sm.qty_pac) filter (where sm.business_date = ${targetDate}::date and sm.movement_type in ('bill_dispatch', 'bill_reversal')), 0)::text billed_pac,
+          coalesce(sum(sm.qty_pac) filter (where sm.business_date = ${targetDate}::date and sm.movement_type in ('return_inward', 'return_reversal')), 0)::text returned_pac,
+          coalesce(sum(sm.qty_pac) filter (where sm.business_date <= ${targetDate}::date), 0)::text closing_pac,
+          coalesce(sum(sm.damage_qty_pac) filter (where sm.business_date <= ${targetDate}::date), 0)::text damage_pac
+        from products p
+        left join products rep on rep.id = p.replaces_product_id and rep.org = p.org
+        left join stock_movements sm on sm.org = p.org and sm.product_id = p.id
+        left join lateral (
+          select rate, unit, conversion from product_configurations x
+          where x.org = p.org and x.product_id = p.id and x.effective_date <= ${targetDate}::date
+          order by effective_date desc, created_at desc limit 1
+        ) c on true
+        where p.org = ${a.org}
+          and p.code not in ('DEMO-A', 'DEMO-B', 'DEMO-C')
+          and coalesce(p.category, 'CG-01 CIGARETTE') in ('CG-01 CIGARETTE', 'cigarette')
+        group by p.id, rep.code, rep.name, c.rate, c.unit, c.conversion
+        order by p.category, p.code
+      `,
+    ),
+    rows(
+      db,
+      sql`
+        select id, business_date::text, source_filename, as_on_date, warehouse, total_items, new_products_linked, new_products_created, mrp_changes_count, created_at::text
+        from stock_sync_batches
+        where org = ${a.org}
+        order by created_at desc
+        limit 10
+      `,
+    ),
+  ]);
+
+  return c.json({
+    date: targetDate,
+    items,
+    recentBatches,
+  });
+});
+
 app.get("/api/v1/reports/:name", async (c) => {
   const a = c.get("actor"),
     name = z
@@ -6056,4 +6200,383 @@ delete from online_rechecks
   });
 
   return c.json({ success: true, count: p.documentIds.length });
+});
+
+app.post("/api/v1/stock/sync/preview", async (c) => {
+  const a = c.get("actor");
+  ownerOrManager(a);
+  const body = z
+    .object({
+      csvText: z.string().min(10).max(5 * 1024 * 1024),
+    })
+    .strict()
+    .parse(await c.req.json());
+
+  let parsed;
+  try {
+    parsed = parseItcStockCsv(body.csvText);
+  } catch (err) {
+    return c.json(
+      {
+        code: "INVALID_CSV",
+        message: err instanceof Error ? err.message : "Failed to parse ITC CSV",
+      },
+      400,
+    );
+  }
+
+  const existingProducts = await rows<{
+    id: string;
+    code: string;
+    name: string;
+    category: string;
+    active: boolean;
+    latest_mrp: string | null;
+    replaces_product_id: string | null;
+    stock_qty_pac: string;
+    damage_qty_pac: string;
+    rate: string | null;
+    unit: string | null;
+    base_unit: string | null;
+    conversion: string | null;
+    basis: string | null;
+  }>(
+    db,
+    sql`
+      select p.id, p.code, p.name, p.category, p.active, p.latest_mrp::text, p.replaces_product_id,
+        coalesce(st.stock_qty_pac, 0)::text stock_qty_pac,
+        coalesce(st.damage_qty_pac, 0)::text damage_qty_pac,
+        c.rate::text, c.unit, c.base_unit, c.conversion::text, c.basis::text
+      from products p
+      left join lateral (
+        select coalesce(sum(qty_pac), 0) stock_qty_pac, coalesce(sum(damage_qty_pac), 0) damage_qty_pac
+        from stock_movements sm where sm.org = p.org and sm.product_id = p.id
+      ) st on true
+      left join lateral (
+        select rate, unit, base_unit, conversion, basis
+        from product_configurations x
+        where x.org = p.org and x.product_id = p.id and x.effective_date <= ${businessDate()}
+        order by effective_date desc, created_at desc limit 1
+      ) c on true
+      where p.org = ${a.org}
+        and p.code not in ('DEMO-A', 'DEMO-B', 'DEMO-C')
+        and coalesce(p.category, 'CG-01 CIGARETTE') in ('CG-01 CIGARETTE', 'cigarette')
+      order by p.code
+    `,
+  );
+
+  const byCode = new Map<string, (typeof existingProducts)[number]>();
+  for (const prod of existingProducts) {
+    byCode.set(prod.code.trim().toUpperCase(), prod);
+  }
+
+  const items = parsed.rows.map((row) => {
+    const match = byCode.get(row.itemCode.trim().toUpperCase());
+    if (match) {
+      const currentStockPac = D(match.stock_qty_pac || "0").toFixed();
+      const currentDamagePac = D(match.damage_qty_pac || "0").toFixed();
+      const qtyDiffPac = D(row.saleableQtyPac).minus(currentStockPac).toFixed();
+      const damageDiffPac = D(row.damageQtyPac).minus(currentDamagePac).toFixed();
+      const mrpChanged =
+        Boolean(row.mrp) &&
+        Boolean(match.latest_mrp) &&
+        !D(row.mrp!).eq(match.latest_mrp!);
+
+      return {
+        status: "matched" as const,
+        itemCode: row.itemCode,
+        itemDescription: row.itemDescription,
+        itemStatus: row.itemStatus,
+        mrp: row.mrp,
+        baseUomQty: row.baseUomQty,
+        excelSaleablePac: row.saleableQtyPac,
+        excelDamagePac: row.damageQtyPac,
+        existingProductId: match.id,
+        existingCode: match.code,
+        existingName: match.name,
+        existingRate: match.rate,
+        currentStockPac,
+        currentDamagePac,
+        currentMrp: match.latest_mrp,
+        qtyDiffPac,
+        damageDiffPac,
+        mrpChanged,
+      };
+    }
+    return {
+      status: "new_code" as const,
+      itemCode: row.itemCode,
+      itemDescription: row.itemDescription,
+      itemStatus: row.itemStatus,
+      mrp: row.mrp,
+      baseUomQty: row.baseUomQty,
+      excelSaleablePac: row.saleableQtyPac,
+      excelDamagePac: row.damageQtyPac,
+      existingProductId: null,
+      existingCode: null,
+      existingName: null,
+      existingRate: null,
+      currentStockPac: "0",
+      currentDamagePac: "0",
+      currentMrp: null,
+      qtyDiffPac: row.saleableQtyPac,
+      damageDiffPac: row.damageQtyPac,
+      mrpChanged: false,
+    };
+  });
+
+  const seenCodes = new Set(
+    parsed.rows.map((r) => r.itemCode.trim().toUpperCase()),
+  );
+
+  const missingItems = existingProducts
+    .filter(
+      (prod) =>
+        !seenCodes.has(prod.code.trim().toUpperCase()) &&
+        (D(prod.stock_qty_pac || "0").gt(0) || D(prod.damage_qty_pac || "0").gt(0)),
+    )
+    .map((match) => {
+      const currentStockPac = D(match.stock_qty_pac || "0").toFixed();
+      const currentDamagePac = D(match.damage_qty_pac || "0").toFixed();
+      return {
+        status: "missing_from_csv" as const,
+        itemCode: match.code,
+        itemDescription: match.name,
+        itemStatus: match.active ? "ACTIVE" : "INACTIVE",
+        mrp: match.latest_mrp,
+        baseUomQty: "0",
+        excelSaleablePac: "0",
+        excelDamagePac: "0",
+        existingProductId: match.id,
+        existingCode: match.code,
+        existingName: match.name,
+        existingRate: match.rate,
+        currentStockPac,
+        currentDamagePac,
+        currentMrp: match.latest_mrp,
+        qtyDiffPac: D(0).minus(currentStockPac).toFixed(),
+        damageDiffPac: D(0).minus(currentDamagePac).toFixed(),
+        mrpChanged: false,
+      };
+    });
+
+  const allItems = [...items, ...missingItems];
+
+  return c.json({
+    asOnDate: parsed.asOnDate,
+    warehouse: parsed.warehouse,
+    totalParsed: items.length,
+    matchedCount: items.filter((i) => i.status === "matched").length,
+    newCodesCount: items.filter((i) => i.status === "new_code").length,
+    mrpChangesCount: items.filter((i) => i.mrpChanged).length,
+    missingFromCsvCount: missingItems.length,
+    items: allItems,
+  });
+});
+
+app.post("/api/v1/stock/sync/commit", async (c) => {
+  const a = c.get("actor");
+  ownerOrManager(a);
+  const p = stockSyncCommitSchema.parse(await c.req.json());
+
+  const result = await db.transaction(async (t) => {
+    await lock(t, a.org);
+    await checkDate(t, a, p.date, "stock_sync");
+    const batchId = crypto.randomUUID();
+    let newProductsLinked = 0;
+    let newProductsCreated = 0;
+    let mrpChangesCount = 0;
+    let movementsPosted = 0;
+
+    await t.execute(sql`
+      insert into stock_sync_batches(id, org, business_date, source_filename, as_on_date, warehouse, total_items, actor)
+      values(${batchId}, ${a.org}, ${p.date}, ${p.sourceFilename ?? null}, ${p.asOnDate ?? null}, ${p.warehouse ?? null}, ${p.items.length}, ${a.id})
+    `);
+
+    for (const item of p.items) {
+      if (item.action === "skip") continue;
+
+      if (item.action === "update") {
+        const [prod] = await rows<{ id: string; latest_mrp: string | null }>(
+          t,
+          sql`select id, latest_mrp::text from products where org=${a.org} and upper(trim(code))=upper(trim(${item.itemCode})) limit 1`,
+        );
+        if (!prod) continue;
+
+        if (item.mrp) {
+          if (prod.latest_mrp && !D(item.mrp).eq(prod.latest_mrp)) {
+            mrpChangesCount++;
+          }
+          await t.execute(
+            sql`update products set latest_mrp=${item.mrp} where org=${a.org} and id=${prod.id}`,
+          );
+        }
+
+        const [cur] = await rows<{ stock_qty_pac: string; damage_qty_pac: string }>(
+          t,
+          sql`select coalesce(sum(qty_pac), 0)::text stock_qty_pac, coalesce(sum(damage_qty_pac), 0)::text damage_qty_pac from stock_movements where org=${a.org} and product_id=${prod.id}`,
+        );
+        const diffSaleable = D(item.saleableQtyPac).minus(cur?.stock_qty_pac || "0");
+        const diffDamage = D(item.damageQtyPac || "0").minus(cur?.damage_qty_pac || "0");
+        if (!diffSaleable.isZero() || !diffDamage.isZero()) {
+          await t.execute(sql`
+            insert into stock_movements(org, product_id, movement_type, business_date, qty_pac, damage_qty_pac, mrp, sync_batch_id, note, actor)
+            values(${a.org}, ${prod.id}, 'morning_sync', ${p.date}, ${diffSaleable.toFixed()}, ${diffDamage.toFixed()}, ${item.mrp ?? null}, ${batchId}, ${p.asOnDate ? `Morning ITC Sync (${p.asOnDate})` : "Morning ITC Sync"}, ${a.id})
+          `);
+          movementsPosted++;
+        }
+      } else if (item.action === "link_replaces") {
+        ensure(item.replacesProductId, "Replacement product must be selected to link");
+        const [replaced] = await rows<{
+          id: string;
+          category: string;
+          itc_multiple: string | null;
+          is_focus_brand: boolean;
+          unit: string;
+          base_unit: string;
+          conversion: string;
+          basis: string;
+          rate: string;
+          fractional: boolean;
+        }>(
+          t,
+          sql`
+            select p.id, p.category, p.itc_multiple::text, p.is_focus_brand,
+              coalesce(c.unit, 'PAC') unit, coalesce(c.base_unit, 'PAC') base_unit,
+              coalesce(c.conversion::text, '1') conversion, coalesce(c.basis::text, '1') basis,
+              coalesce(c.rate::text, '0') rate, coalesce(c.fractional, false) fractional
+            from products p
+            left join lateral (
+              select * from product_configurations x
+              where x.org = p.org and x.product_id = p.id and x.effective_date <= ${p.date}
+              order by effective_date desc, created_at desc limit 1
+            ) c on true
+            where p.org = ${a.org} and p.id = ${item.replacesProductId!}
+          `,
+        );
+        ensure(replaced, "Target product to replace was not found", "NOT_FOUND", 404);
+
+        const [existingCode] = await rows<{ id: string }>(
+          t,
+          sql`select id from products where org=${a.org} and upper(trim(code))=upper(trim(${item.itemCode})) limit 1`,
+        );
+        const newId = existingCode?.id ?? crypto.randomUUID();
+        if (!existingCode) {
+          await t.execute(sql`
+            insert into products(id, org, code, name, category, itc_multiple, is_focus_brand, replaces_product_id, latest_mrp)
+            values(${newId}, ${a.org}, ${item.itemCode}, ${item.itemDescription}, ${replaced.category}, ${replaced.itc_multiple}, ${replaced.is_focus_brand}, ${replaced.id}, ${item.mrp ?? null})
+          `);
+          await t.execute(sql`
+            insert into product_configurations(org, product_id, effective_date, unit, base_unit, conversion, basis, rate, fractional, confirmed)
+            values(${a.org}, ${newId}, ${p.date}, ${item.unit ?? replaced.unit}, ${item.baseUnit ?? replaced.base_unit}, ${item.conversion ?? replaced.conversion}, ${item.basis ?? replaced.basis}, ${item.rate ?? replaced.rate}, ${replaced.fractional}, true)
+          `);
+          newProductsLinked++;
+        }
+
+        const [cur] = await rows<{ stock_qty_pac: string; damage_qty_pac: string }>(
+          t,
+          sql`select coalesce(sum(qty_pac), 0)::text stock_qty_pac, coalesce(sum(damage_qty_pac), 0)::text damage_qty_pac from stock_movements where org=${a.org} and product_id=${newId}`,
+        );
+        const diffSaleable = D(item.saleableQtyPac).minus(cur?.stock_qty_pac || "0");
+        const diffDamage = D(item.damageQtyPac || "0").minus(cur?.damage_qty_pac || "0");
+        if (!diffSaleable.isZero() || !diffDamage.isZero()) {
+          await t.execute(sql`
+            insert into stock_movements(org, product_id, movement_type, business_date, qty_pac, damage_qty_pac, mrp, sync_batch_id, note, actor)
+            values(${a.org}, ${newId}, 'opening', ${p.date}, ${diffSaleable.toFixed()}, ${diffDamage.toFixed()}, ${item.mrp ?? null}, ${batchId}, ${`Linked as replacement for ${replaced.id}`}, ${a.id})
+          `);
+          movementsPosted++;
+        }
+      } else if (item.action === "create_new") {
+        const [existingCode] = await rows<{ id: string }>(
+          t,
+          sql`select id from products where org=${a.org} and upper(trim(code))=upper(trim(${item.itemCode})) limit 1`,
+        );
+        const newId = existingCode?.id ?? crypto.randomUUID();
+        if (!existingCode) {
+          await t.execute(sql`
+            insert into products(id, org, code, name, category, latest_mrp)
+            values(${newId}, ${a.org}, ${item.itemCode}, ${item.itemDescription}, ${item.category ?? "CG-01 CIGARETTE"}, ${item.mrp ?? null})
+          `);
+          const rateVal = item.rate ?? item.mrp ?? "0";
+          await t.execute(sql`
+            insert into product_configurations(org, product_id, effective_date, unit, base_unit, conversion, basis, rate, fractional, confirmed)
+            values(${a.org}, ${newId}, ${p.date}, ${item.unit ?? "m"}, ${item.baseUnit ?? "m"}, ${item.conversion ?? "1"}, ${item.basis ?? "1"}, ${rateVal}, true, ${Boolean(item.rate)})
+          `);
+          newProductsCreated++;
+        }
+
+        const [cur] = await rows<{ stock_qty_pac: string; damage_qty_pac: string }>(
+          t,
+          sql`select coalesce(sum(qty_pac), 0)::text stock_qty_pac, coalesce(sum(damage_qty_pac), 0)::text damage_qty_pac from stock_movements where org=${a.org} and product_id=${newId}`,
+        );
+        const diffSaleable = D(item.saleableQtyPac).minus(cur?.stock_qty_pac || "0");
+        const diffDamage = D(item.damageQtyPac || "0").minus(cur?.damage_qty_pac || "0");
+        if (!diffSaleable.isZero() || !diffDamage.isZero()) {
+          await t.execute(sql`
+            insert into stock_movements(org, product_id, movement_type, business_date, qty_pac, damage_qty_pac, mrp, sync_batch_id, note, actor)
+            values(${a.org}, ${newId}, 'opening', ${p.date}, ${diffSaleable.toFixed()}, ${diffDamage.toFixed()}, ${item.mrp ?? null}, ${batchId}, 'Added via Morning ITC Sync', ${a.id})
+          `);
+          movementsPosted++;
+        }
+      }
+    }
+
+    await t.execute(sql`
+      update stock_sync_batches
+      set new_products_linked = ${newProductsLinked}, new_products_created = ${newProductsCreated}, mrp_changes_count = ${mrpChangesCount}
+      where id = ${batchId}
+    `);
+
+    await auditEvent(t, a, "stock_sync_commit", batchId, {
+      date: p.date,
+      totalItems: p.items.length,
+      newProductsLinked,
+      newProductsCreated,
+      mrpChangesCount,
+      movementsPosted,
+    });
+
+    return {
+      batchId,
+      newProductsLinked,
+      newProductsCreated,
+      mrpChangesCount,
+      movementsPosted,
+    };
+  });
+
+  return c.json(result, 201);
+});
+
+app.post("/api/v1/stock/adjustment", async (c) => {
+  const a = c.get("actor");
+  ownerOrManager(a);
+  const p = stockAdjustmentSchema.parse(await c.req.json());
+
+  const result = await db.transaction(async (t) => {
+    await lock(t, a.org);
+    await checkDate(t, a, p.date, "stock_adjustment");
+    const [prod] = await rows<{ id: string; code: string; name: string }>(
+      t,
+      sql`select id, code, name from products where org=${a.org} and id=${p.productId}`,
+    );
+    ensure(prod, "Product not found", "NOT_FOUND", 404);
+    ensure(
+      !D(p.qtyPac).isZero() || !D(p.damageQtyPac).isZero(),
+      "Quantity or damage quantity must be non-zero",
+    );
+
+    const [inserted] = await rows<{ id: string }>(
+      t,
+      sql`
+        insert into stock_movements(org, product_id, movement_type, business_date, qty_pac, damage_qty_pac, note, actor)
+        values(${a.org}, ${p.productId}, ${p.movementType}, ${p.date}, ${D(p.qtyPac).toFixed()}, ${D(p.damageQtyPac).toFixed()}, ${p.note || null}, ${a.id})
+        returning id
+      `,
+    );
+    await auditEvent(t, a, "stock_adjustment", String(inserted.id), p);
+    return { id: inserted.id };
+  });
+
+  return c.json(result, 201);
 });

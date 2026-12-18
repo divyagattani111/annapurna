@@ -495,6 +495,47 @@ export const productSchema = z
     effectiveDate: date,
     itcMultiple: decimal.optional().nullable(),
     isFocusBrand: z.boolean().optional().default(false),
+    replacesProductId: id.optional().nullable(),
+    groupNickname: z.string().max(120).optional().nullable(),
+  })
+  .strict();
+
+export const stockSyncCommitItemSchema = z
+  .object({
+    itemCode: z.string().min(1).max(30),
+    itemDescription: z.string().min(1).max(200),
+    mrp: money.optional().nullable(),
+    saleableQtyPac: decimal,
+    damageQtyPac: decimal.default("0"),
+    action: z.enum(["update", "link_replaces", "create_new", "skip"]),
+    replacesProductId: id.optional().nullable(),
+    category: z.string().min(1).max(100).optional(),
+    unit: z.string().min(1).max(50).optional(),
+    baseUnit: z.string().min(1).max(50).optional(),
+    conversion: decimal.optional(),
+    basis: decimal.optional(),
+    rate: decimal.optional(),
+  })
+  .strict();
+
+export const stockSyncCommitSchema = z
+  .object({
+    date: date,
+    sourceFilename: z.string().max(300).optional().nullable(),
+    asOnDate: z.string().max(50).optional().nullable(),
+    warehouse: z.string().max(200).optional().nullable(),
+    items: z.array(stockSyncCommitItemSchema).min(1).max(2000),
+  })
+  .strict();
+
+export const stockAdjustmentSchema = z
+  .object({
+    productId: id,
+    date: date,
+    movementType: z.enum(["opening", "purchase_inward", "adjustment", "damage_update"]),
+    qtyPac: z.union([decimal, z.string().regex(/^-?\d+(\.\d+)?$/)]),
+    damageQtyPac: z.union([decimal, z.string().regex(/^-?\d+(\.\d+)?$/)]).optional().default("0"),
+    note: z.string().max(500).optional().default(""),
   })
   .strict();
 export const accountSchema = z

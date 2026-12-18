@@ -116,6 +116,28 @@ export function MasterRecordsManager({
   const accounts = arr(masters.accounts);
 
   const [productFilter, setProductFilter] = useState<"all" | "focus" | "standard">("all");
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [groupNicknameDraft, setGroupNicknameDraft] = useState("");
+  const [savingGroup, setSavingGroup] = useState(false);
+
+  const saveGroupNickname = async (rootProductId: string) => {
+    setSavingGroup(true);
+    try {
+      await api(
+        `products/${rootProductId}/group-nickname`,
+        rowSchema,
+        { groupNickname: groupNicknameDraft.trim() || null },
+        "PATCH",
+      );
+      setEditingGroupId(null);
+      await qc.invalidateQueries();
+      showSuccess("Group nickname updated.");
+    } catch (e) {
+      showError(e);
+    } finally {
+      setSavingGroup(false);
+    }
+  };
 
   const toggleFocus = async (productId: string, currentIsFocus: boolean) => {
     setStatus("");
@@ -596,128 +618,341 @@ export function MasterRecordsManager({
                   </div>
                 </div>
 
-                {displayProducts
-                  .filter((p) => {
-                    const q = searchQuery.trim().toLowerCase();
+                {(() => {
+                  const q = searchQuery.trim().toLowerCase();
+                  // Build connected components across all cigaretteProducts via replaces_product_id
+                  const visibleSet = new Set(displayProducts.map((p) => str(p.id)));
+                  const visited = new Set<string>();
+                  const components: Row[][] = [];
+
+                  for (const seed of displayProducts) {
+                    const seedId = str(seed.id);
+                    if (visited.has(seedId)) continue;
+                    const comp: Row[] = [];
+                    const queue: string[] = [seedId];
+                    visited.add(seedId);
+                    while (queue.length > 0) {
+                      const curId = queue.shift()!;
+                      const curProd = cigaretteProducts.find((x) => str(x.id) === curId);
+                      if (curProd && visibleSet.has(curId)) comp.push(curProd);
+                      for (const cand of cigaretteProducts) {
+                        const cid = str(cand.id);
+                        if (visited.has(cid)) continue;
+                        const linked =
+                          str(cand.replaces_product_id) === curId ||
+                          (curProd ? str(curProd.replaces_product_id) === cid : false);
+                        if (linked) {
+                          visited.add(cid);
+                          queue.push(cid);
+                        }
+                      }
+                    }
+                    if (comp.length > 0) {
+                      // Sort inside group: root (no replaces_product_id) first, then by code
+                      comp.sort((a, b) => {
+                        const aRoot = !a.replaces_product_id ? 0 : 1;
+                        const bRoot = !b.replaces_product_id ? 0 : 1;
+                        if (aRoot !== bRoot) return aRoot - bRoot;
+                        return str(a.code).localeCompare(str(b.code));
+                      });
+                      components.push(comp);
+                    }
+                  }
+
+                  const filteredGroups = components.filter((group) => {
                     if (!q) return true;
-                    return [p.name, p.code, p.brand, p.category, p.barcode].some((f) => str(f).toLowerCase().includes(q));
-                  })
-                  .map((p) => {
-                  const isEditing = editingItem?.type === "products" && editingItem?.id === str(p.id);
-                  return (
-                    <div
-                      key={str(p.id)}
-                      style={{
-                        border: "1px solid #e7e5e4",
-                        borderRadius: 12,
-                        padding: "14px 18px",
-                        background: p.active ? "#ffffff" : "#fafaf9",
-                        opacity: p.active ? 1 : 0.75,
-                      }}
-                    >
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                          <div>
-                            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                              <strong style={{ fontSize: "1rem" }}>{str(p.name)}</strong>
-                              <span style={{ fontSize: "0.78rem", background: "#f5f5f4", padding: "2px 6px", borderRadius: 4, fontFamily: "monospace", color: "#57534e" }}>
-                                {str(p.code)}
-                              </span>
-                              {p.is_focus_brand === true && (
+                    return group.some((p) =>
+                      [p.name, p.code, p.brand, p.category, p.barcode, p.group_nickname].some((f) =>
+                        str(f).toLowerCase().includes(q),
+                      ),
+                    );
+                  });
+
+                  const renderProductCard = (p: Row, inGroup: boolean) => {
+                    const isEditing = editingItem?.type === "products" && editingItem?.id === str(p.id);
+                    const replacedProd = p.replaces_product_id
+                      ? cigaretteProducts.find((x) => str(x.id) === str(p.replaces_product_id))
+                      : null;
+                    return (
+                      <div
+                        key={str(p.id)}
+                        style={{
+                          border: inGroup ? "1px solid #fed7aa" : "1px solid #e7e5e4",
+                          borderRadius: inGroup ? 10 : 12,
+                          padding: inGroup ? "10px 14px" : "14px 18px",
+                          background: p.active ? "#ffffff" : "#fafaf9",
+                          opacity: p.active ? 1 : 0.75,
+                        }}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                            <div>
+                              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                                {inGroup && replacedProd && (
+                                  <span style={{ fontSize: "0.78rem", color: "#c2410c", fontWeight: 700 }}>
+                                    ↳ Replaces {str(replacedProd.code)}
+                                  </span>
+                                )}
+                                <strong style={{ fontSize: "1rem" }}>{str(p.name)}</strong>
+                                <span style={{ fontSize: "0.78rem", background: "#f5f5f4", padding: "2px 6px", borderRadius: 4, fontFamily: "monospace", color: "#57534e" }}>
+                                  {str(p.code)}
+                                </span>
+                                {p.stock_qty_pac !== undefined && (
+                                  <span
+                                    style={{
+                                      fontSize: "0.75rem",
+                                      fontWeight: 700,
+                                      padding: "2px 8px",
+                                      borderRadius: 12,
+                                      background: Number(p.stock_qty_pac) > 0 ? "#dcfce7" : "#f1f5f9",
+                                      color: Number(p.stock_qty_pac) > 0 ? "#166534" : "#64748b",
+                                    }}
+                                  >
+                                    {Math.round(Number(p.stock_qty_pac) * 10000) / 10000} m
+                                  </span>
+                                )}
+                                {p.is_focus_brand === true && (
+                                  <span
+                                    style={{
+                                      fontSize: "0.75rem",
+                                      fontWeight: 700,
+                                      padding: "2px 8px",
+                                      borderRadius: 12,
+                                      background: "#fef3c7",
+                                      color: "#92400e",
+                                      border: "1px solid #fde68a",
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      gap: 3,
+                                    }}
+                                  >
+                                    ⭐ Focus Brand
+                                  </span>
+                                )}
                                 <span
                                   style={{
                                     fontSize: "0.75rem",
-                                    fontWeight: 700,
+                                    fontWeight: 600,
                                     padding: "2px 8px",
                                     borderRadius: 12,
-                                    background: "#fef3c7",
-                                    color: "#92400e",
-                                    border: "1px solid #fde68a",
-                                    display: "inline-flex",
-                                    alignItems: "center",
-                                    gap: 3,
+                                    background: p.active ? "#dcfce7" : "#f1f5f9",
+                                    color: p.active ? "#166534" : "#64748b",
                                   }}
                                 >
-                                  ⭐ Focus Brand
+                                  {p.active ? "Active" : "Inactive"}
                                 </span>
-                              )}
-                              <span
-                                style={{
-                                  fontSize: "0.75rem",
-                                  fontWeight: 600,
-                                  padding: "2px 8px",
-                                  borderRadius: 12,
-                                  background: p.active ? "#dcfce7" : "#f1f5f9",
-                                  color: p.active ? "#166534" : "#64748b",
-                                }}
-                              >
-                                {p.active ? "Active" : "Inactive"}
-                              </span>
-                            </div>
-                            <div style={{ fontSize: "0.85rem", color: "#78716c", marginTop: 4, display: "flex", gap: 14, flexWrap: "wrap" }}>
-                              <span>Rate: <b>₹{str(p.rate)}</b> / {str(p.unit)}</span>
-                              <span>Effective: <b>{p.effective_date ? dateLabel(p.effective_date) : "Original"}</b></span>
-                              <span>Base: <b>{str(p.conversion)}</b> {str(p.base_unit)}</span>
-                              <span>Fractional: <b>{p.fractional ? "Yes" : "No"}</b></span>
-                              <span>Confirmed: <b>{p.confirmed ? "Yes" : "No"}</b></span>
-                              {Boolean(p.itc_multiple) && <span>ITC Split: <b>{str(p.itc_multiple)} multiple</b></span>}
-                              {Boolean(p.barcode) && (
-                                <span>
-                                  {str(p.barcode).split(/[\s,;]+/).filter(Boolean).length > 1 ? "Barcodes: " : "Barcode: "}
-                                  <b style={{ fontFamily: "monospace" }}>
-                                    {str(p.barcode).split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean).join(", ")}
-                                  </b>
-                                </span>
-                              )}
+                              </div>
+                              <div style={{ fontSize: "0.85rem", color: "#78716c", marginTop: 4, display: "flex", gap: 14, flexWrap: "wrap" }}>
+                                <span>Rate: <b>₹{str(p.rate)}</b> / {str(p.unit)}</span>
+                                <span>Effective: <b>{p.effective_date ? dateLabel(p.effective_date) : "Original"}</b></span>
+                                <span>Base: <b>{str(p.conversion)}</b> {str(p.base_unit)}</span>
+                                <span>Fractional: <b>{p.fractional ? "Yes" : "No"}</b></span>
+                                <span>Confirmed: <b>{p.confirmed ? "Yes" : "No"}</b></span>
+                                {Boolean(p.itc_multiple) && <span>ITC Split: <b>{str(p.itc_multiple)} multiple</b></span>}
+                                {Boolean(p.barcode) && (
+                                  <span>
+                                    {str(p.barcode).split(/[\s,;]+/).filter(Boolean).length > 1 ? "Barcodes: " : "Barcode: "}
+                                    <b style={{ fontFamily: "monospace" }}>
+                                      {str(p.barcode).split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean).join(", ")}
+                                    </b>
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </div>
+                          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                            <Button
+                              className="secondary"
+                              onClick={() => toggleFocus(str(p.id), p.is_focus_brand === true)}
+                              title={p.is_focus_brand ? "Remove from focus brands" : "Set as focus brand (prioritize to CDM first)"}
+                              aria-label={p.is_focus_brand ? "Remove from focus brands" : "Set as focus brand"}
+                              style={{
+                                padding: "5px 10px",
+                                fontSize: "0.82rem",
+                                background: p.is_focus_brand ? "#fffbeb" : undefined,
+                                borderColor: p.is_focus_brand ? "#fcd34d" : undefined,
+                                color: p.is_focus_brand ? "#b45309" : undefined,
+                              }}
+                            >
+                              <Star size={14} fill={p.is_focus_brand ? "#f59e0b" : "none"} color={p.is_focus_brand ? "#f59e0b" : "currentColor"} />
+                            </Button>
+                            <Button
+                              className="secondary"
+                              onClick={() => {
+                                setEditingItem(isEditing ? null : { type: "products", id: str(p.id) });
+                              }}
+                              style={{ fontSize: "0.82rem", padding: "5px 12px" }}
+                            >
+                              {isEditing ? "Close" : "Edit"}
+                            </Button>
+                            <Button
+                              className="secondary"
+                              onClick={() => toggleStatus("products", str(p.id), Boolean(p.active))}
+                              style={{ fontSize: "0.82rem", padding: "5px 12px" }}
+                            >
+                              {p.active ? "Deactivate" : "Reactivate"}
+                            </Button>
+                          </div>
                         </div>
-                        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                          <Button
-                            className="secondary"
-                            onClick={() => toggleFocus(str(p.id), p.is_focus_brand === true)}
-                            title={p.is_focus_brand ? "Remove from focus brands" : "Set as focus brand (prioritize to CDM first)"}
-                            aria-label={p.is_focus_brand ? "Remove from focus brands" : "Set as focus brand"}
-                            style={{
-                              padding: "5px 10px",
-                              fontSize: "0.82rem",
-                              background: p.is_focus_brand ? "#fffbeb" : undefined,
-                              borderColor: p.is_focus_brand ? "#fcd34d" : undefined,
-                              color: p.is_focus_brand ? "#b45309" : undefined,
-                            }}
-                          >
-                            <Star size={14} fill={p.is_focus_brand ? "#f59e0b" : "none"} color={p.is_focus_brand ? "#f59e0b" : "currentColor"} />
-                          </Button>
-                          <Button
-                            className="secondary"
-                            onClick={() => {
-                              setEditingItem(isEditing ? null : { type: "products", id: str(p.id) });
-                            }}
-                            style={{ fontSize: "0.82rem", padding: "5px 12px" }}
-                          >
-                            {isEditing ? "Close" : "Edit"}
-                          </Button>
-                          <Button
-                            className="secondary"
-                            onClick={() => toggleStatus("products", str(p.id), Boolean(p.active))}
-                            style={{ fontSize: "0.82rem", padding: "5px 12px" }}
-                          >
-                            {p.active ? "Deactivate" : "Reactivate"}
-                          </Button>
+                        {isEditing && (
+                          <div style={{ marginTop: 14, paddingTop: 14, borderTop: "1px dashed #e7e5e4" }}>
+                            <ProductRateEditor
+                              product={p}
+                              date={date}
+                              existingProducts={cigaretteProducts}
+                              onDone={() => setEditingItem(null)}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  };
+
+                  return filteredGroups.map((group) => {
+                    if (group.length === 1) {
+                      return renderProductCard(group[0], false);
+                    }
+                    const root = group[0];
+                    const rootId = str(root.id);
+                    const nickname =
+                      group.map((g) => str(g.group_nickname)).find((n) => n.trim().length > 0) ||
+                      str(root.name);
+                    const allBarcodes = Array.from(
+                      new Set(
+                        group.flatMap((g) =>
+                          str(g.barcode)
+                            .split(/[\s,;]+/)
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        ),
+                      ),
+                    );
+                    const totalGroupStock = group.reduce(
+                      (sum, g) => sum + Number(g.stock_qty_pac || 0),
+                      0,
+                    );
+                    const isEditingNick = editingGroupId === rootId;
+
+                    return (
+                      <div
+                        key={`group-${rootId}`}
+                        style={{
+                          border: "1.5px solid #fdba74",
+                          borderRadius: 14,
+                          padding: "12px 14px",
+                          background: "#fffaf5",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 8,
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            flexWrap: "wrap",
+                            gap: 10,
+                            paddingBottom: 8,
+                            borderBottom: "1px solid #fed7aa",
+                          }}
+                        >
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                            {isEditingNick ? (
+                              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                                <input
+                                  type="text"
+                                  value={groupNicknameDraft}
+                                  onChange={(e) => setGroupNicknameDraft(e.target.value)}
+                                  placeholder="Group nickname (e.g. GFK RED NBUNDLE)"
+                                  style={{ padding: "4px 8px", borderRadius: 6, border: "1px solid #fb923c", fontSize: "0.88rem", minWidth: 220 }}
+                                  autoFocus
+                                />
+                                <Button
+                                  className="primary"
+                                  disabled={savingGroup}
+                                  onClick={() => void saveGroupNickname(rootId)}
+                                  style={{ padding: "4px 10px", fontSize: "0.78rem" }}
+                                >
+                                  {savingGroup ? "Saving…" : "Save"}
+                                </Button>
+                                <Button
+                                  className="secondary"
+                                  disabled={savingGroup}
+                                  onClick={() => setEditingGroupId(null)}
+                                  style={{ padding: "4px 10px", fontSize: "0.78rem" }}
+                                >
+                                  Cancel
+                                </Button>
+                              </div>
+                            ) : (
+                              <>
+                                <strong style={{ fontSize: "1.02rem", color: "#9a3412" }}>
+                                  {nickname}
+                                </strong>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingGroupId(rootId);
+                                    setGroupNicknameDraft(nickname);
+                                  }}
+                                  style={{
+                                    background: "#fff",
+                                    border: "1px solid #fdba74",
+                                    borderRadius: 6,
+                                    padding: "2px 8px",
+                                    fontSize: "0.74rem",
+                                    fontWeight: 600,
+                                    color: "#9a3412",
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  Rename
+                                </button>
+                              </>
+                            )}
+                            <span
+                              style={{
+                                fontSize: "0.74rem",
+                                fontWeight: 700,
+                                padding: "2px 8px",
+                                borderRadius: 999,
+                                background: "#ffedd5",
+                                color: "#9a3412",
+                              }}
+                            >
+                              {group.length} linked codes · {Math.round(totalGroupStock * 10000) / 10000} m total
+                            </span>
+                          </div>
+                          {allBarcodes.length > 0 && (
+                            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: "0.78rem", color: "#78716c" }}>
+                              <span>Barcodes:</span>
+                              {allBarcodes.map((bc) => (
+                                <span
+                                  key={bc}
+                                  style={{
+                                    fontFamily: "monospace",
+                                    fontWeight: 700,
+                                    background: "#fff",
+                                    border: "1px solid #e7e5e4",
+                                    padding: "1px 6px",
+                                    borderRadius: 5,
+                                    color: "#292524",
+                                  }}
+                                >
+                                  {bc}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                          {group.map((p) => renderProductCard(p, true))}
                         </div>
                       </div>
-                      {isEditing && (
-                        <div style={{ marginTop: 14, paddingTop: 14, borderTop: "1px dashed #e7e5e4" }}>
-                          <ProductRateEditor
-                            product={p}
-                            date={date}
-                            onDone={() => setEditingItem(null)}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+                    );
+                  });
+                })()}
               </>
             );
           })()}
@@ -1280,6 +1515,7 @@ export function ProductRateEditor({
         : "0.10";
   const [itcMultiple, setItcMultiple] = useState(defaultMultiple);
   const [isFocusBrand, setIsFocusBrand] = useState(product?.is_focus_brand === true);
+  const [replacesProductId, setReplacesProductId] = useState(str(product?.replaces_product_id || ""));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -1341,6 +1577,7 @@ export function ProductRateEditor({
             confirmed,
             itcMultiple: itcMultiple ? cleanDecimal(itcMultiple) : itcMultiple,
             isFocusBrand,
+            replacesProductId: replacesProductId || null,
           });
           await qc.invalidateQueries();
           onDone();
@@ -1518,6 +1755,27 @@ export function ProductRateEditor({
           </div>
         </div>
       </div>
+      {!isConf && (
+        <div style={{ marginTop: 10 }}>
+          <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#475569", marginBottom: 4 }}>
+            Replaces Old Product (optional — for Smart Split when old code runs out)
+          </label>
+          <select
+            value={replacesProductId}
+            onChange={(e) => setReplacesProductId(e.target.value)}
+            style={{ width: "100%", padding: "8px 10px", borderRadius: 8, border: "1px solid #cbd5e1", fontSize: 13 }}
+          >
+            <option value="">— None (standalone product) —</option>
+            {existingProducts
+              .filter((p) => str(p.id) !== str(product?.id))
+              .map((p) => (
+                <option key={str(p.id)} value={str(p.id)}>
+                  {str(p.code)} — {str(p.name)}
+                </option>
+              ))}
+          </select>
+        </div>
+      )}
       <div style={{ display: "flex", gap: 16, margin: "10px 0", flexWrap: "wrap" }}>
         <label
           className="checkbox"

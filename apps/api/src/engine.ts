@@ -10,6 +10,7 @@ import {
   returnAmount,
   businessDate,
   quoteFingerprint,
+  toStockPac,
 } from "./money";
 export class DomainError extends Error {
   constructor(
@@ -410,7 +411,7 @@ async function bankIdentity(
     sql`insert into bank_identities(org,account_id,identity,document_id) values(${a.org},${accountId},${identity.trim()},${documentId})`,
   );
 }
-async function checkDate(t: Tx, a: Actor, date: string, name?: CommandName) {
+export async function checkDate(t: Tx, a: Actor, date: string, name?: CommandName | string) {
   ensure(date <= businessDate(), "Future completed postings are blocked");
   if (a.role === "manager") {
     if (name === "close") {
@@ -1087,10 +1088,25 @@ async function execute<K extends CommandName>(
         ],
         b.salesmanId,
       );
-      for (const l of lines)
+      for (const l of lines) {
         await t.execute(
           sql`insert into bill_lines(org,document_id,product_id,quantity,amount,snapshot) values(${a.org},${r.id},${l.productId ?? null},${l.quantity},${l.amount},${JSON.stringify(l.snapshot)}::jsonb)`,
         );
+        if (l.productId) {
+          const snap = l.snapshot as Row;
+          const pacQty = toStockPac(
+            String(l.quantity),
+            String(snap.unit || "m"),
+            String(snap.base_unit || "m"),
+            String(snap.conversion || "1"),
+          );
+          if (D(pacQty).gt(0)) {
+            await t.execute(
+              sql`insert into stock_movements(org,product_id,movement_type,business_date,qty_pac,damage_qty_pac,document_id,note,actor) values(${a.org},${l.productId},'bill_dispatch',${date},${D(pacQty).negated().toFixed()},0,${r.id},${`Bill ${r.number}`},${a.id})`,
+            );
+          }
+        }
+      }
       const receipts = [];
       for (const child of b.receipts)
         receipts.push(
@@ -1365,6 +1381,19 @@ async function execute<K extends CommandName>(
         String(bill.salesman_id),
       );
       await allocate(t, a, String(bill.salesman_id));
+      if (line.product_id) {
+        const pacQty = toStockPac(
+          String(r.quantity),
+          String(snap.unit || "m"),
+          String(snap.base_unit || "m"),
+          String(snap.conversion || "1"),
+        );
+        if (D(pacQty).gt(0)) {
+          await t.execute(
+            sql`insert into stock_movements(org,product_id,movement_type,business_date,qty_pac,damage_qty_pac,document_id,note,actor) values(${a.org},${String(line.product_id)},'return_inward',${date},${pacQty},0,${saved.id},${`Return ${saved.number} against ${bill.number}`},${a.id})`,
+          );
+        }
+      }
       return saved;
     }
     case "refund": {
@@ -1910,6 +1939,22 @@ async function execute<K extends CommandName>(
         .filter((l) => l.account.startsWith("trade:"))
         .map((l) => l.account.slice(6));
       for (const id of new Set(trades)) await allocate(t, a, id);
+      if (original.kind === "bill" || original.kind === "return") {
+        const stockRows = await rows<{
+          product_id: string;
+          qty_pac: string;
+          damage_qty_pac: string;
+        }>(
+          t,
+          sql`select product_id, qty_pac, damage_qty_pac from stock_movements where org=${a.org} and document_id=${r.documentId}`,
+        );
+        const revType = original.kind === "bill" ? "bill_reversal" : "return_reversal";
+        for (const sr of stockRows) {
+          await t.execute(
+            sql`insert into stock_movements(org,product_id,movement_type,business_date,qty_pac,damage_qty_pac,document_id,note,actor) values(${a.org},${sr.product_id},${revType},${date},${D(sr.qty_pac).negated().toFixed()},${D(sr.damage_qty_pac).negated().toFixed()},${saved.id},${`Reversal of ${original.number}: ${r.reason}`},${a.id})`,
+          );
+        }
+      }
       return saved;
     }
     case "resolveCloseException": {

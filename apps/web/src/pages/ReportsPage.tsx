@@ -40,6 +40,7 @@ import {
   type DenominationCounts,
 } from "../components/NoteDenominationCounter";
 import { RojmelSettlementSheet } from "../components/RojmelSettlementSheet";
+import { GodownStockPanel } from "../components/GodownStockPanel";
 import {
   D, str, arr, rupees, formatCents, parseCents,
   dateLabel, timeOnlyLabel, resolveTransactionType, isDirectRouteAccountRow, type Row,
@@ -2995,6 +2996,7 @@ export function ReportExplorer({
     { id: "online_verification", label: "Online Verification (Recheck)", tableTitle: "ONLINE TRANSACTIONS VERIFICATION & BANK RECHECK" },
     { id: "transactions", label: "All transactions", tableTitle: "ALL TRANSACTIONS REGISTER (BILLS, RECEIPTS, EXPENSES, SALARIES & TRANSFERS)" },
     { id: "stock_verification", label: "Stock Verification (Loading Sheet)", tableTitle: "STOCK VERIFICATION & VEHICLE LOADING DISPATCH SHEET" },
+    { id: "godown_stock", label: "Godown Stock & Morning Sync", tableTitle: "GODOWN STOCK LEDGER & MORNING ITC SYNC" },
     { id: "closes", label: "Daily closes and differences", tableTitle: "DAILY CASH CLOSINGS & DIFFERENCES" },
   ];
 
@@ -3031,7 +3033,7 @@ export function ReportExplorer({
         const sum = res.summary && typeof res.summary === "object" ? (res.summary as Row) : null;
         return { rows: arr(res.rows), summary: sum };
       },
-      enabled: activeTab !== "stock_verification" && activeTab !== "day_ledger" && activeTab !== "online_verification",
+      enabled: activeTab !== "stock_verification" && activeTab !== "godown_stock" && activeTab !== "day_ledger" && activeTab !== "online_verification",
       placeholderData: (prev) => prev,
     });
 
@@ -3241,7 +3243,7 @@ export function ReportExplorer({
             Trial balances, salesman dues registers, and auditable ledger summaries
           </p>
         </div>
-        {activeTab !== "stock_verification" && activeTab !== "day_ledger" && activeTab !== "online_verification" && (
+        {activeTab !== "stock_verification" && activeTab !== "godown_stock" && activeTab !== "day_ledger" && activeTab !== "online_verification" && (
           <Button
             type="button"
             onClick={handleExport}
@@ -3316,6 +3318,8 @@ export function ReportExplorer({
         <OnlineVerificationReport masters={masters} onSelect={onSelect} defaultDate={to || today} />
       ) : activeTab === "stock_verification" ? (
         <StockVerificationReport masters={masters} onSelect={onSelect} defaultDate={today} />
+      ) : activeTab === "godown_stock" ? (
+        <GodownStockPanel masters={masters} defaultDate={today} />
       ) : (
         <section className="panel" style={{ marginTop: 6, borderRadius: 16 }}>
           <div

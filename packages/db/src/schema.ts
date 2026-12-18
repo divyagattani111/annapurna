@@ -115,6 +115,9 @@ export const products = pgTable(
     active: boolean("active").notNull().default(true),
     itcMultiple: numeric("itc_multiple", { precision: 10, scale: 2 }),
     isFocusBrand: boolean("is_focus_brand").notNull().default(false),
+    replacesProductId: uuid("replaces_product_id").references((): AnyPgColumn => products.id),
+    latestMrp: numeric("latest_mrp", { precision: 18, scale: 2 }),
+    groupNickname: text("group_nickname"),
   },
   (t) => [uniqueIndex("product_code").on(t.org, t.code)],
 );
@@ -474,4 +477,56 @@ export const onlineRechecks = pgTable(
     createdAt: stamp(),
   },
   (t) => [uniqueIndex("online_rechecks_org_doc_idx").on(t.org, t.documentId)],
+);
+
+export const stockSyncBatches = pgTable(
+  "stock_sync_batches",
+  {
+    id: id(),
+    org: uuid("org")
+      .notNull()
+      .references(() => organizations.id),
+    businessDate: date("business_date").notNull(),
+    sourceFilename: text("source_filename"),
+    asOnDate: text("as_on_date"),
+    warehouse: text("warehouse"),
+    totalItems: integer("total_items").notNull().default(0),
+    newProductsLinked: integer("new_products_linked").notNull().default(0),
+    newProductsCreated: integer("new_products_created").notNull().default(0),
+    mrpChangesCount: integer("mrp_changes_count").notNull().default(0),
+    actor: text("actor")
+      .notNull()
+      .references(() => user.id),
+    createdAt: stamp(),
+  },
+  (t) => [index("stock_sync_batches_org_date_idx").on(t.org, t.businessDate)],
+);
+
+export const stockMovements = pgTable(
+  "stock_movements",
+  {
+    id: id(),
+    org: uuid("org")
+      .notNull()
+      .references(() => organizations.id),
+    productId: uuid("product_id")
+      .notNull()
+      .references(() => products.id),
+    movementType: text("movement_type").notNull(),
+    businessDate: date("business_date").notNull(),
+    qtyPac: numeric("qty_pac", { precision: 24, scale: 8 }).notNull().default("0"),
+    damageQtyPac: numeric("damage_qty_pac", { precision: 24, scale: 8 }).notNull().default("0"),
+    mrp: numeric("mrp", { precision: 18, scale: 2 }),
+    documentId: uuid("document_id").references(() => documents.id),
+    syncBatchId: uuid("sync_batch_id").references(() => stockSyncBatches.id),
+    note: text("note"),
+    actor: text("actor")
+      .notNull()
+      .references(() => user.id),
+    createdAt: stamp(),
+  },
+  (t) => [
+    index("stock_movements_org_product_idx").on(t.org, t.productId, t.businessDate),
+    index("stock_movements_org_doc_idx").on(t.org, t.documentId),
+  ],
 );

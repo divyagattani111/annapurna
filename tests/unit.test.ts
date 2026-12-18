@@ -644,4 +644,92 @@ describe("H5 canonical fingerprinting & C4 UUID safety", () => {
     expect(parseDdmmyyyyToIso("14/12/2026", { max: "2026-12-14" })).toBe("2026-12-14");
     expect(parseDdmmyyyyToIso("01/11/2026", { min: "2026-11-15" })).toBeNull();
   });
+
+  test("parseItcStockCsv parses ITC Available Book Stock CSV including missing leading quote", async () => {
+    const { parseItcStockCsv } = await import("../apps/api/src/stockSync");
+    const sampleCsv = [
+      "Available Book Stock (new)",
+      "As on Date :  ,17/12/2026",
+      'Warehouse: ,"MAIN_WHS - MAIN WAREHOUSE"',
+      'UOM: ,"BASE UOM"',
+      'Category","Sub Category","Item Code","Item Description","Product Description","Item Status","MRP - Latest","Base UOM","CFC","PAC","Saleable Qty (PAC)","Saleable Stock Value","Saleable Stock Value with Tax Group","Damage Qty (PAC)"',
+      '"CG","CGFKS","3756","GFK RED NBUNDLE+NPCT1 10RC_3756","GFK RED NBUNDLE+NPCT1 10RC_3756","ACTIVE","240.0000","20.7000","0","0","20.000000","305577.63","447520.49","0.000000"',
+      '"CG","CGFKS","3785","GFK RED NBUNDLE+NPCT1-PI 10RC_3785","GFK RED NBUNDLE+NPCT1-PI 10RC_3785","ACTIVE","240.0000","10.0000","0","0","1000.000000","146662.41","215233.84","2.000000"',
+    ].join("\n");
+
+    const parsed = parseItcStockCsv(sampleCsv);
+    expect(parsed.asOnDate).toBe("17/12/2026");
+    expect(parsed.warehouse).toBe("MAIN_WHS - MAIN WAREHOUSE");
+    expect(parsed.rows.length).toBe(2);
+    expect(parsed.rows[0].itemCode).toBe("3756");
+    expect(parsed.rows[0].baseUomQty).toBe("20.7");
+    expect(parsed.rows[0].saleableQtyPac).toBe("20.7");
+    expect(parsed.rows[0].mrp).toBe("240.00");
+    expect(parsed.rows[1].itemCode).toBe("3785");
+    expect(parsed.rows[1].saleableQtyPac).toBe("10");
+    expect(parsed.rows[1].damageQtyPac).toBe("2");
+
+    // Duplicate Item Code rows in same CSV should sum quantities
+    const dupCsv = [
+      '"Item Code","Item Description","Base UOM","Saleable Qty (PAC)","Damage Qty (PAC)"',
+      '"3756","GFK RED","0.10","10","1"',
+      '"3756","GFK RED","0.15","15","2"',
+    ].join("\n");
+    const dupParsed = parseItcStockCsv(dupCsv);
+    expect(dupParsed.rows.length).toBe(1);
+    expect(dupParsed.rows[0].saleableQtyPac).toBe("0.25");
+    expect(dupParsed.rows[0].damageQtyPac).toBe("3");
+    expect(dupParsed.rows[0].baseUomQty).toBe("0.25");
+  });
+
+  test("toStockPac and findReplacementSplitSuggestion compute exact splits only for explicit replacement links", async () => {
+    const { toStockPac } = await import("../apps/api/src/money");
+    const { findReplacementSplitSuggestion } = await import("../apps/web/src/components/StockSplitBanner");
+
+    expect(toStockPac("0.2", "m", "m", "1")).toBe("0.2");
+    expect(toStockPac("2", "CFC", "m", "100")).toBe("200");
+
+    const products = [
+      { id: "p-3756", code: "3756", name: "GFK RED", unit: "m", conversion: "1", active: true, stock_qty_pac: "0.2", replaces_product_id: null },
+      { id: "p-3785", code: "3785", name: "GFK RED -PI", unit: "m", conversion: "1", active: true, stock_qty_pac: "10", replaces_product_id: "p-3756" },
+      { id: "p-blue", code: "3759", name: "GFK BLUE", unit: "m", conversion: "1", active: true, stock_qty_pac: "5", replaces_product_id: null },
+    ];
+
+    // .25 m on 3756 (0.2 m left) -> suggests 0.2 on 3756 + 0.05 on 3785
+    const split = findReplacementSplitSuggestion(products, "p-3756", ".25", new Set());
+    expect(split).not.toBeNull();
+    expect(split?.keepQty).toBe("0.2");
+    expect(split?.remainderQty).toBe("0.05");
+    expect(split?.nextProduct.code).toBe("3785");
+
+    // 0.15 m on 3756 (0.2 m left) -> no split needed
+    expect(findReplacementSplitSuggestion(products, "p-3756", "0.15", new Set())).toBeNull();
+
+    // Blue has no replacement link -> never suggests 3756 or 3785
+    expect(findReplacementSplitSuggestion(products, "p-blue", "6", new Set())).toBeNull();
+
+    // Chained replacement (3785 is 0 -> walks to 3900)
+    const mProducts = [
+      { id: "p-3756", code: "3756", name: "GFK RED", unit: "m", conversion: "1", active: true, stock_qty_pac: "0.2", replaces_product_id: null },
+      { id: "p-3785", code: "3785", name: "GFK RED -PI", unit: "m", conversion: "1", active: true, stock_qty_pac: "0", replaces_product_id: "p-3756" },
+      { id: "p-3900", code: "3900", name: "GFK RED -V2", unit: "m", conversion: "1", active: true, stock_qty_pac: "5", replaces_product_id: "p-3785" },
+    ];
+    const mSplit = findReplacementSplitSuggestion(mProducts, "p-3756", ".25", new Set());
+    expect(mSplit).not.toBeNull();
+    expect(mSplit?.keepQty).toBe("0.2");
+    expect(mSplit?.remainderQty).toBe("0.05");
+    expect(mSplit?.nextProduct.code).toBe("3900");
+  });
+
+  test("findSimilarProducts suggests closest name matches for new ITC codes", async () => {
+    const { findSimilarProducts } = await import("../apps/web/src/components/GodownStockPanel");
+    const products = [
+      { id: "1", code: "3756", name: "GFK RED NBUNDLE+NPCT1 10RC_3756" },
+      { id: "2", code: "3759", name: "GFK BLUE NBUNDLE+NPCT1 20BE_3759" },
+      { id: "3", code: "3738", name: "BRISTOL FT TIP 10BE-FFT_3738" },
+    ];
+    const matches = findSimilarProducts("GFK RED NBUNDLE+NPCT1-PI 10RC_3785", products);
+    expect(matches.length).toBeGreaterThanOrEqual(1);
+    expect(matches[0].code).toBe("3756");
+  });
 });
