@@ -5478,8 +5478,8 @@ function CustomerStatementPage({
           </div>
 
           {(() => {
-            const rawEntries = arr(q.data.ledger)
-              .map((row: Row) => {
+            const rawEntries: Row[] = arr(q.data.ledger)
+              .map((row: Row): Row => {
                 const rowData = ((row.details || row.data || {}) as Row) || {};
                 const method = str(rowData.method || row.method || "").toLowerCase();
                 let displayType = str(row.kind).toUpperCase();
@@ -5912,8 +5912,8 @@ function StatementPage({
             </p>
           </div>
           {(() => {
-            const rawEntries = arr(q.data.entries)
-              .map((e) => {
+            const rawEntries: (Row & { searchIndex: string })[] = arr(q.data.entries)
+              .map((e): Row & { searchIndex: string } => {
                 const rowData = ((e.data as Row | undefined) || {}) as Row;
                 const method = rowData.method;
                 let displayType = str(e.kind);
