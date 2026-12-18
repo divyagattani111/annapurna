@@ -1580,20 +1580,7 @@ function DocumentRecordDetail({
             </Button>
 
             {showPrintMenu && (
-              <div
-                style={{
-                  position: "absolute",
-                  top: "calc(100% + 6px)",
-                  right: 0,
-                  zIndex: 100,
-                  background: "#ffffff",
-                  border: "1px solid #e2e8f0",
-                  borderRadius: 10,
-                  boxShadow: "0 10px 25px -3px rgba(15, 23, 42, 0.1), 0 4px 6px -4px rgba(15, 23, 42, 0.05)",
-                  minWidth: 280,
-                  padding: "6px",
-                }}
-              >
+              <div className="print-menu-dropdown">
                 {isBill && (
                   <>
                     <button

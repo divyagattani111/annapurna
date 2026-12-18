@@ -397,6 +397,19 @@ main {
   width: 100%;
 }
 
+.print-menu-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 100;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  box-shadow: 0 10px 25px -3px rgba(15, 23, 42, 0.1), 0 4px 6px -4px rgba(15, 23, 42, 0.05);
+  min-width: 280px;
+  padding: 6px;
+}
+
 .table-scroll {
   overflow-x: auto;
   width: 100%;
@@ -1137,6 +1150,16 @@ footer {
 
   .print-only {
     display: block !important;
+  }
+
+  .direct-cig-table-desktop,
+  .bill-lines-desktop {
+    display: block !important;
+  }
+
+  .direct-cig-cards-mobile,
+  .bill-lines-mobile {
+    display: none !important;
   }
 
   .main-wrap,
@@ -3396,6 +3419,26 @@ main.workflow-main {
     min-width: 0;
     max-width: 100%;
     overflow-x: hidden;
+    overflow-x: clip;
+  }
+
+  .section-title {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .section-title .actions {
+    flex-wrap: wrap;
+    width: 100%;
+    gap: 8px;
+  }
+
+  .print-menu-dropdown {
+    left: 0;
+    right: auto;
+    min-width: 240px;
+    width: max-content;
+    max-width: calc(100vw - 56px);
   }
 
   .new-bill-section select,
@@ -3582,6 +3625,16 @@ main.workflow-main {
 
   .print-only {
     display: block !important;
+  }
+
+  .direct-cig-table-desktop,
+  .bill-lines-desktop {
+    display: block !important;
+  }
+
+  .direct-cig-cards-mobile,
+  .bill-lines-mobile {
+    display: none !important;
   }
 
   /* Completely clear sidebar margin-left offset on all main containers */

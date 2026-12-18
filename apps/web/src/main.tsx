@@ -5491,10 +5491,21 @@ function CustomerStatementPage({
                   rowData.accountName ||
                   (method === "online" ? "Demo receiving bank" : method === "cash" ? "Demo manager cash" : "—")
                 );
+                const resolvedNote = str(
+                  row.note ||
+                  rowData.note ||
+                  rowData.notes ||
+                  rowData.remarks ||
+                  rowData.reference ||
+                  rowData.paperReference ||
+                  rowData.reason ||
+                  ""
+                );
                 return {
                   ...row,
                   displayType,
                   account,
+                  note: resolvedNote,
                 };
               })
               .slice()
@@ -5509,14 +5520,7 @@ function CustomerStatementPage({
                 const num = str(row.number).toLowerCase();
                 const type = str(row.displayType).toLowerCase();
                 const acc = str(row.account).toLowerCase();
-                const note = str(
-                  row.note ||
-                  (row.data as Row)?.note ||
-                  (row.data as Row)?.notes ||
-                  (row.data as Row)?.remarks ||
-                  (row.data as Row)?.reference ||
-                  ""
-                ).toLowerCase();
+                const note = str(row.note).toLowerCase();
                 const dVal = str(row.date).toLowerCase();
                 const dFmt = dateLabel(row.date).toLowerCase();
                 if (!num.includes(term) && !type.includes(term) && !acc.includes(term) && !note.includes(term) && !dVal.includes(term) && !dFmt.includes(term)) {
@@ -5558,15 +5562,7 @@ function CustomerStatementPage({
                       ]}
                       cellRenderers={{
                         note_icon: (r) => {
-                          const noteText = str(
-                            r.note ||
-                            (r.data as Row)?.note ||
-                            (r.data as Row)?.notes ||
-                            (r.data as Row)?.remarks ||
-                            (r.data as Row)?.reference ||
-                            (r.data as Row)?.reason ||
-                            ""
-                          );
+                          const noteText = str(r.note);
                           if (!noteText) return <span style={{ color: "#cbd5e1" }}>—</span>;
                           return (
                             <span
@@ -5596,15 +5592,7 @@ function CustomerStatementPage({
                 </div>
                 <div className="direct-cig-cards-mobile">
                   {pageEntries.map((r) => {
-                    const noteText = str(
-                      r.note ||
-                      (r.data as Row)?.note ||
-                      (r.data as Row)?.notes ||
-                      (r.data as Row)?.remarks ||
-                      (r.data as Row)?.reference ||
-                      (r.data as Row)?.reason ||
-                      ""
-                    );
+                    const noteText = str(r.note);
                     const hasDebit = Number(r.debit || 0) > 0;
                     const hasCredit = Number(r.credit || 0) > 0;
                     return (
